@@ -78,7 +78,7 @@ class Preferences:
 		if _g is None:
 			return None
 		#print(f"GOT GEOM FOR {winname}: {_g}")
-		_p = re.compile('^\s*(\d+)[Xx](\d+)\+(-?\d+)\+(-?\d+)\s*$');
+		_p = re.compile(r'^\s*(\d+)[Xx](\d+)\+(-?\d+)\+(-?\d+)\s*$');
 		_m = _p.match(_g)
 		#print(f"MATCH: {_m.groups()}")
 		if not _m:

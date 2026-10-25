@@ -108,16 +108,6 @@ static void test_conopt(const char *filenamestem){
 	char env1[2*PATH_MAX];
 	int solver_index;
 
-#ifdef ASC_CONOPT_API4
-	{
-		int license_status = asc_conopt_license_status(NULL);
-		if(license_status == ASC_CONOPT_LICENSE_ABSENT){
-			CU_SKIP("No CONOPT license was configured; licensed solve skipped.");
-		}
-		CU_ASSERT_EQUAL_FATAL(ASC_CONOPT_LICENSE_APPLIED,license_status);
-	}
-#endif
-
 	Asc_CompilerInit(1);
 
 	/* set the needed environment variables so that models, solvers can be found */
@@ -132,9 +122,24 @@ static void test_conopt(const char *filenamestem){
 	/* load the CONOPT solver, presumably from the ASCENDSOLVERS path */
 	if(0 != package_load("conopt",NULL)){
 		Asc_CompilerDestroy();
-		CU_SKIP("CONOPT solver package is not available at runtime.");
+		CU_SKIP("CONOPT is not installed or could not be loaded; solve skipped.");
 		return;
 	}
+
+	/* A missing installation takes precedence over missing license configuration. */
+#ifdef ASC_CONOPT_API4
+	{
+		int license_status = asc_conopt_license_status(NULL);
+		if(license_status != ASC_CONOPT_LICENSE_APPLIED){
+			Asc_CompilerDestroy();
+			if(license_status == ASC_CONOPT_LICENSE_ABSENT){
+				CU_SKIP("No CONOPT license was configured; licensed solve skipped.");
+			}
+			CU_ASSERT_EQUAL_FATAL(ASC_CONOPT_LICENSE_APPLIED,license_status);
+			return;
+		}
+	}
+#endif
 	solver_index = slv_lookup_client("CONOPT");
 	if(solver_index==-1){
 		Asc_CompilerDestroy();

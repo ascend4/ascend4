@@ -1562,45 +1562,45 @@ static const yytype_int16 yyrline[] =
     1094,  1102,  1123,  1135,  1143,  1196,  1207,  1216,  1222,  1228,
     1236,  1244,  1255,  1295,  1329,  1334,  1340,  1344,  1366,  1372,
     1378,  1386,  1394,  1405,  1447,  1456,  1469,  1478,  1481,  1489,
-    1492,  1500,  1503,  1554,  1557,  1564,  1594,  1603,  1608,  1625,
-    1651,  1654,  1661,  1682,  1695,  1702,  1709,  1714,  1716,  1721,
-    1733,  1746,  1750,  1757,  1766,  1768,  1772,  1773,  1777,  1781,
-    1785,  1789,  1793,  1797,  1804,  1808,  1812,  1816,  1820,  1827,
-    1834,  1836,  1843,  1844,  1848,  1855,  1856,  1860,  1861,  1862,
-    1863,  1868,  1867,  1877,  1879,  1880,  1890,  1891,  1895,  1902,
-    1906,  1913,  1917,  1924,  1928,  1935,  1940,  1949,  1952,  1960,
-    1963,  1970,  1977,  1980,  1988,  1996,  1999,  2007,  2012,  2022,
-    2026,  2025,  2040,  2043,  2051,  2059,  2062,  2087,  2101,  2110,
-    2118,  2121,  2193,  2201,  2209,  2210,  2211,  2212,  2213,  2214,
-    2215,  2216,  2217,  2218,  2219,  2220,  2221,  2222,  2223,  2224,
-    2225,  2227,  2228,  2229,  2230,  2231,  2232,  2233,  2234,  2235,
-    2236,  2237,  2238,  2239,  2240,  2241,  2242,  2243,  2244,  2245,
-    2246,  2247,  2248,  2249,  2250,  2251,  2252,  2253,  2254,  2255,
-    2259,  2264,  2297,  2327,  2331,  2382,  2385,  2392,  2404,  2431,
-    2436,  2444,  2449,  2458,  2461,  2469,  2472,  2480,  2483,  2488,
-    2496,  2503,  2507,  2511,  2518,  2522,  2529,  2538,  2547,  2554,
-    2561,  2568,  2572,  2579,  2586,  2593,  2606,  2623,  2633,  2641,
-    2652,  2673,  2680,  2688,  2691,  2728,  2750,  2753,  2757,  2764,
-    2768,  2772,  2776,  2783,  2787,  2794,  2802,  2816,  2823,  2831,
-    2838,  2846,  2851,  2858,  2865,  2873,  2876,  2884,  2883,  2900,
-    2903,  2911,  2913,  2921,  2930,  2943,  2945,  2949,  2957,  2959,
-    2967,  2969,  2977,  2979,  2986,  2993,  3004,  3015,  3021,  3031,
-    3041,  3044,  3051,  3062,  3074,  3081,  3091,  3098,  3102,  3106,
-    3110,  3117,  3120,  3127,  3130,  3130,  3138,  3141,  3141,  3149,
-    3153,  3157,  3161,  3165,  3172,  3179,  3190,  3200,  3207,  3211,
-    3215,  3219,  3226,  3237,  3247,  3254,  3258,  3262,  3266,  3273,
-    3283,  3320,  3329,  3344,  3349,  3358,  3369,  3373,  3378,  3391,
-    3398,  3402,  3407,  3417,  3421,  3428,  3448,  3452,  3457,  3462,
-    3477,  3482,  3487,  3492,  3497,  3502,  3507,  3512,  3517,  3522,
-    3527,  3532,  3537,  3542,  3551,  3554,  3562,  3565,  3572,  3577,
-    3583,  3587,  3591,  3595,  3600,  3605,  3613,  3620,  3629,  3634,
-    3659,  3664,  3687,  3691,  3696,  3702,  3706,  3713,  3717,  3721,
-    3725,  3729,  3733,  3740,  3747,  3751,  3759,  3762,  3766,  3773,
-    3777,  3781,  3785,  3789,  3793,  3797,  3801,  3805,  3809,  3813,
-    3817,  3822,  3827,  3832,  3837,  3842,  3847,  3852,  3856,  3861,
-    3866,  3871,  3876,  3881,  3885,  3889,  3902,  3906,  3910,  3917,
-    3921,  3928,  3932,  3939,  3943,  3950,  3954,  3961,  3965,  3972,
-    3976,  3998,  4005,  4009,  4013,  4017,  4021,  4025,  4032,  4036
+    1492,  1500,  1503,  1554,  1557,  1564,  1594,  1603,  1615,  1632,
+    1658,  1661,  1668,  1689,  1702,  1709,  1716,  1721,  1723,  1728,
+    1740,  1753,  1757,  1764,  1773,  1775,  1779,  1780,  1784,  1788,
+    1792,  1796,  1800,  1804,  1811,  1815,  1819,  1823,  1827,  1834,
+    1841,  1843,  1850,  1851,  1855,  1862,  1863,  1867,  1868,  1869,
+    1870,  1875,  1874,  1884,  1886,  1887,  1897,  1898,  1902,  1909,
+    1913,  1920,  1924,  1931,  1935,  1942,  1947,  1956,  1959,  1967,
+    1970,  1977,  1984,  1987,  1995,  2003,  2006,  2014,  2019,  2029,
+    2033,  2032,  2047,  2050,  2058,  2066,  2069,  2094,  2108,  2117,
+    2125,  2128,  2200,  2208,  2216,  2217,  2218,  2219,  2220,  2221,
+    2222,  2223,  2224,  2225,  2226,  2227,  2228,  2229,  2230,  2231,
+    2232,  2234,  2235,  2236,  2237,  2238,  2239,  2240,  2241,  2242,
+    2243,  2244,  2245,  2246,  2247,  2248,  2249,  2250,  2251,  2252,
+    2253,  2254,  2255,  2256,  2257,  2258,  2259,  2260,  2261,  2262,
+    2266,  2271,  2304,  2334,  2338,  2389,  2392,  2399,  2411,  2438,
+    2443,  2451,  2456,  2465,  2468,  2476,  2479,  2487,  2490,  2495,
+    2503,  2510,  2514,  2518,  2525,  2529,  2536,  2545,  2554,  2561,
+    2568,  2575,  2579,  2586,  2593,  2600,  2613,  2630,  2640,  2648,
+    2659,  2680,  2687,  2695,  2698,  2735,  2757,  2760,  2764,  2771,
+    2775,  2779,  2783,  2790,  2794,  2801,  2809,  2823,  2830,  2838,
+    2845,  2853,  2858,  2865,  2872,  2880,  2883,  2891,  2890,  2907,
+    2910,  2918,  2920,  2928,  2937,  2950,  2952,  2956,  2964,  2966,
+    2974,  2976,  2984,  2986,  2993,  3000,  3011,  3022,  3028,  3038,
+    3048,  3051,  3058,  3069,  3081,  3088,  3098,  3105,  3109,  3113,
+    3117,  3124,  3127,  3134,  3137,  3137,  3145,  3148,  3148,  3156,
+    3160,  3164,  3168,  3172,  3179,  3186,  3197,  3207,  3214,  3218,
+    3222,  3226,  3233,  3244,  3254,  3261,  3265,  3269,  3273,  3280,
+    3290,  3327,  3336,  3351,  3356,  3365,  3376,  3380,  3385,  3398,
+    3405,  3409,  3414,  3424,  3428,  3435,  3455,  3459,  3464,  3469,
+    3484,  3489,  3494,  3499,  3504,  3509,  3514,  3519,  3524,  3529,
+    3534,  3539,  3544,  3549,  3558,  3561,  3569,  3572,  3579,  3584,
+    3590,  3594,  3598,  3602,  3607,  3612,  3620,  3627,  3636,  3641,
+    3666,  3671,  3694,  3698,  3703,  3709,  3713,  3720,  3724,  3728,
+    3732,  3736,  3740,  3747,  3754,  3758,  3766,  3769,  3773,  3780,
+    3784,  3788,  3792,  3796,  3800,  3804,  3808,  3812,  3816,  3820,
+    3824,  3829,  3834,  3839,  3844,  3849,  3854,  3859,  3863,  3868,
+    3873,  3878,  3883,  3888,  3892,  3896,  3909,  3913,  3917,  3924,
+    3928,  3935,  3939,  3946,  3950,  3957,  3961,  3968,  3972,  3979,
+    3983,  4005,  4012,  4016,  4020,  4024,  4028,  4032,  4039,  4043
 };
 #endif
 
@@ -3733,12 +3733,19 @@ yyreduce:
 
   case 67: /* units_def: units_statement ';'  */
 #line 1604 "ascend/compiler/ascParse.y"
-        { /* nothing to do. just cruft to fix ; problem */ }
-#line 3738 "ascend/compiler/ascParse.c"
+        {
+	  /* This is a complete top-level definition. Its errors have already
+	   * been reported and must not invalidate the next type definition.
+	   * Do not reset in units_statement: units nested inside a MODEL must
+	   * still cause that enclosing definition to be rejected.
+	   */
+	  g_untrapped_error = 0;
+	}
+#line 3745 "ascend/compiler/ascParse.c"
     break;
 
   case 68: /* units_statement: UNITS_TOK unitdeflist end  */
-#line 1609 "ascend/compiler/ascParse.y"
+#line 1616 "ascend/compiler/ascParse.y"
         {
 	  struct UnitDefinition *ud;
 	  unsigned long c,len;
@@ -3755,11 +3762,11 @@ yyreduce:
 	  gl_destroy((yyvsp[-1].listp));
 	  (yyval.statptr) = NULL;
 	}
-#line 3759 "ascend/compiler/ascParse.c"
+#line 3766 "ascend/compiler/ascParse.c"
     break;
 
   case 69: /* units_statement: UNITS_TOK LADDER_TOK unitladderitemlist end optional_ladder_end  */
-#line 1626 "ascend/compiler/ascParse.y"
+#line 1633 "ascend/compiler/ascParse.y"
         {
 	  struct UnitLadderItem *item;
 	  unsigned long c,len;
@@ -3781,27 +3788,27 @@ yyreduce:
 	  gl_destroy((yyvsp[-2].listp));
 	  (yyval.statptr) = NULL;
 	}
-#line 3785 "ascend/compiler/ascParse.c"
+#line 3792 "ascend/compiler/ascParse.c"
     break;
 
   case 70: /* optional_ladder_end: %empty  */
-#line 1651 "ascend/compiler/ascParse.y"
+#line 1658 "ascend/compiler/ascParse.y"
         {
 	  (yyval.int_value) = 0;
 	}
-#line 3793 "ascend/compiler/ascParse.c"
+#line 3800 "ascend/compiler/ascParse.c"
     break;
 
   case 71: /* optional_ladder_end: LADDER_TOK  */
-#line 1655 "ascend/compiler/ascParse.y"
+#line 1662 "ascend/compiler/ascParse.y"
         {
 	  (yyval.int_value) = 1;
 	}
-#line 3801 "ascend/compiler/ascParse.c"
+#line 3808 "ascend/compiler/ascParse.c"
     break;
 
   case 72: /* table_statement: TABLE_TOK fname table_begin table_decl_opt table_options ';' table_mode_on table_body END_TOK TABLE_TOK table_mode_off  */
-#line 1662 "ascend/compiler/ascParse.y"
+#line 1669 "ascend/compiler/ascParse.y"
         {
 	  char *table_body;
 	  table_body = TableParseFinish();
@@ -3822,11 +3829,11 @@ yyreduce:
 	  g_table_parse.units = NULL;
 	  g_table_parse.default_expr = NULL;
 	}
-#line 3826 "ascend/compiler/ascParse.c"
+#line 3833 "ascend/compiler/ascParse.c"
     break;
 
   case 73: /* table_statement: TABLE_TOK fname table_begin table_decl_opt table_options ';' table_mode_on error END_TOK TABLE_TOK table_mode_off  */
-#line 1683 "ascend/compiler/ascParse.y"
+#line 1690 "ascend/compiler/ascParse.y"
         {
 	  DestroyName((yyvsp[-9].nptr));
 	  TableParseAbort();
@@ -3835,35 +3842,35 @@ yyreduce:
 	  yyerrok;
 	  (yyval.statptr) = NULL;
 	}
-#line 3839 "ascend/compiler/ascParse.c"
+#line 3846 "ascend/compiler/ascParse.c"
     break;
 
   case 74: /* table_begin: %empty  */
-#line 1695 "ascend/compiler/ascParse.y"
+#line 1702 "ascend/compiler/ascParse.y"
         {
 	  TableParseBegin();
 	}
-#line 3847 "ascend/compiler/ascParse.c"
+#line 3854 "ascend/compiler/ascParse.c"
     break;
 
   case 75: /* table_mode_on: %empty  */
-#line 1702 "ascend/compiler/ascParse.y"
+#line 1709 "ascend/compiler/ascParse.y"
         {
 	  Asc_ScannerSetTableMode(1);
 	}
-#line 3855 "ascend/compiler/ascParse.c"
+#line 3862 "ascend/compiler/ascParse.c"
     break;
 
   case 76: /* table_mode_off: %empty  */
-#line 1709 "ascend/compiler/ascParse.y"
+#line 1716 "ascend/compiler/ascParse.y"
         {
 	  Asc_ScannerSetTableMode(0);
 	}
-#line 3863 "ascend/compiler/ascParse.c"
+#line 3870 "ascend/compiler/ascParse.c"
     break;
 
   case 79: /* table_decl_opt: %empty  */
-#line 1721 "ascend/compiler/ascParse.y"
+#line 1728 "ascend/compiler/ascParse.y"
         {
 	  g_table_parse.decl_type = NULL;
 	  g_table_parse.decl_set_type = NULL;
@@ -3876,11 +3883,11 @@ yyreduce:
 	  }
 	  g_table_parse.decl_typeargs = NULL;
 	}
-#line 3880 "ascend/compiler/ascParse.c"
+#line 3887 "ascend/compiler/ascParse.c"
     break;
 
   case 80: /* table_decl_opt: ISA_TOK type_identifier optional_of  */
-#line 1734 "ascend/compiler/ascParse.y"
+#line 1741 "ascend/compiler/ascParse.y"
         {
 	  if (g_table_parse.decl_typeargs != NULL) {
 	    DestroySetList(g_table_parse.decl_typeargs);
@@ -3890,425 +3897,425 @@ yyreduce:
 	  g_table_parse.decl_typeargs = g_typeargs;
 	  g_typeargs = NULL;
 	}
-#line 3894 "ascend/compiler/ascParse.c"
+#line 3901 "ascend/compiler/ascParse.c"
     break;
 
   case 81: /* table_option: POSITIONAL_TOK  */
-#line 1747 "ascend/compiler/ascParse.y"
+#line 1754 "ascend/compiler/ascParse.y"
         {
 	  g_table_parse.positional = 1;
 	}
-#line 3902 "ascend/compiler/ascParse.c"
+#line 3909 "ascend/compiler/ascParse.c"
     break;
 
   case 82: /* table_option: DEFAULT_TOK expr  */
-#line 1751 "ascend/compiler/ascParse.y"
+#line 1758 "ascend/compiler/ascParse.y"
         {
 	  if (g_table_parse.default_expr != NULL) {
 	    DestroyExprList(g_table_parse.default_expr);
 	  }
 	  g_table_parse.default_expr = (yyvsp[0].eptr);
 	}
-#line 3913 "ascend/compiler/ascParse.c"
+#line 3920 "ascend/compiler/ascParse.c"
     break;
 
   case 83: /* table_option: UNITS_TOK BRACEDTEXT_TOK  */
-#line 1758 "ascend/compiler/ascParse.y"
+#line 1765 "ascend/compiler/ascParse.y"
         {
 	  if (g_table_parse.units != NULL) {
 	    ascfree(g_table_parse.units);
 	  }
 	  g_table_parse.units = ASC_STRDUP((yyvsp[0].braced_ptr));
 	}
-#line 3924 "ascend/compiler/ascParse.c"
+#line 3931 "ascend/compiler/ascParse.c"
     break;
 
   case 87: /* table_body_item: ':'  */
-#line 1774 "ascend/compiler/ascParse.y"
+#line 1781 "ascend/compiler/ascParse.y"
         {
 	  TableParseAppendToken(":",0);
 	}
-#line 3932 "ascend/compiler/ascParse.c"
+#line 3939 "ascend/compiler/ascParse.c"
     break;
 
   case 88: /* table_body_item: '='  */
-#line 1778 "ascend/compiler/ascParse.y"
+#line 1785 "ascend/compiler/ascParse.y"
         {
 	  TableParseAppendToken("=",0);
 	}
-#line 3940 "ascend/compiler/ascParse.c"
+#line 3947 "ascend/compiler/ascParse.c"
     break;
 
   case 89: /* table_body_item: ','  */
-#line 1782 "ascend/compiler/ascParse.y"
+#line 1789 "ascend/compiler/ascParse.y"
         {
 	  TableParseAppendToken(",",0);
 	}
-#line 3948 "ascend/compiler/ascParse.c"
+#line 3955 "ascend/compiler/ascParse.c"
     break;
 
   case 90: /* table_body_item: '+'  */
-#line 1786 "ascend/compiler/ascParse.y"
+#line 1793 "ascend/compiler/ascParse.y"
         {
 	  TableParseAppendToken("+",0);
 	}
-#line 3956 "ascend/compiler/ascParse.c"
+#line 3963 "ascend/compiler/ascParse.c"
     break;
 
   case 91: /* table_body_item: '-'  */
-#line 1790 "ascend/compiler/ascParse.y"
+#line 1797 "ascend/compiler/ascParse.y"
         {
 	  TableParseAppendToken("-",0);
 	}
-#line 3964 "ascend/compiler/ascParse.c"
+#line 3971 "ascend/compiler/ascParse.c"
     break;
 
   case 92: /* table_body_item: ';'  */
-#line 1794 "ascend/compiler/ascParse.y"
+#line 1801 "ascend/compiler/ascParse.y"
         {
 	  TableParseEndRow();
 	}
-#line 3972 "ascend/compiler/ascParse.c"
+#line 3979 "ascend/compiler/ascParse.c"
     break;
 
   case 93: /* table_body_item: EOL_TOK  */
-#line 1798 "ascend/compiler/ascParse.y"
+#line 1805 "ascend/compiler/ascParse.y"
         {
 	  TableParseEndRow();
 	}
-#line 3980 "ascend/compiler/ascParse.c"
+#line 3987 "ascend/compiler/ascParse.c"
     break;
 
   case 94: /* table_scalar: IDENTIFIER_TOK  */
-#line 1805 "ascend/compiler/ascParse.y"
+#line 1812 "ascend/compiler/ascParse.y"
         {
 	  TableParseAppendToken(SCP((yyvsp[0].id_ptr)),1);
 	}
-#line 3988 "ascend/compiler/ascParse.c"
+#line 3995 "ascend/compiler/ascParse.c"
     break;
 
   case 95: /* table_scalar: SYMBOL_TOK  */
-#line 1809 "ascend/compiler/ascParse.y"
+#line 1816 "ascend/compiler/ascParse.y"
         {
 	  TableParseAppendSymbol((yyvsp[0].sym_ptr));
 	}
-#line 3996 "ascend/compiler/ascParse.c"
+#line 4003 "ascend/compiler/ascParse.c"
     break;
 
   case 96: /* table_scalar: INTEGER_TOK  */
-#line 1813 "ascend/compiler/ascParse.y"
+#line 1820 "ascend/compiler/ascParse.y"
         {
 	  TableParseAppendInteger((yyvsp[0].int_value));
 	}
-#line 4004 "ascend/compiler/ascParse.c"
+#line 4011 "ascend/compiler/ascParse.c"
     break;
 
   case 97: /* table_scalar: REAL_TOK  */
-#line 1817 "ascend/compiler/ascParse.y"
+#line 1824 "ascend/compiler/ascParse.y"
         {
 	  TableParseAppendReal((yyvsp[0].real_value));
 	}
-#line 4012 "ascend/compiler/ascParse.c"
+#line 4019 "ascend/compiler/ascParse.c"
     break;
 
   case 98: /* table_scalar: BRACEDTEXT_TOK  */
-#line 1821 "ascend/compiler/ascParse.y"
+#line 1828 "ascend/compiler/ascParse.y"
         {
 	  TableParseAppendBraced((yyvsp[0].braced_ptr));
 	}
-#line 4020 "ascend/compiler/ascParse.c"
+#line 4027 "ascend/compiler/ascParse.c"
     break;
 
   case 99: /* values_statement: VALUES_TOK fname values_default_opt ';' values_entries END_TOK VALUES_TOK  */
-#line 1828 "ascend/compiler/ascParse.y"
+#line 1835 "ascend/compiler/ascParse.y"
         {
 	  DestroyName((yyvsp[-5].nptr));
 	  (yyval.statptr) = NULL;
 	}
-#line 4029 "ascend/compiler/ascParse.c"
+#line 4036 "ascend/compiler/ascParse.c"
     break;
 
   case 101: /* values_default_opt: DEFAULT_TOK expr  */
-#line 1837 "ascend/compiler/ascParse.y"
+#line 1844 "ascend/compiler/ascParse.y"
         {
 	  DestroyExprList((yyvsp[0].eptr));
 	}
-#line 4037 "ascend/compiler/ascParse.c"
+#line 4044 "ascend/compiler/ascParse.c"
     break;
 
   case 104: /* values_entry: values_key_list '=' expr  */
-#line 1849 "ascend/compiler/ascParse.y"
+#line 1856 "ascend/compiler/ascParse.y"
         {
 	  DestroyExprList((yyvsp[0].eptr));
 	}
-#line 4045 "ascend/compiler/ascParse.c"
+#line 4052 "ascend/compiler/ascParse.c"
     break;
 
   case 111: /* $@1: %empty  */
-#line 1868 "ascend/compiler/ascParse.y"
+#line 1875 "ascend/compiler/ascParse.y"
         {
 	  DatasetParseBegin((yyvsp[-3].id_ptr),(yyvsp[-1].dquote_ptr));
 	}
-#line 4053 "ascend/compiler/ascParse.c"
+#line 4060 "ascend/compiler/ascParse.c"
     break;
 
   case 112: /* dataset_statement: DATASET_TOK IDENTIFIER_TOK FROM_TOK DQUOTE_TOK ';' $@1 dataset_items END_TOK DATASET_TOK  */
-#line 1872 "ascend/compiler/ascParse.y"
+#line 1879 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = DatasetParseFinish();
 	}
-#line 4061 "ascend/compiler/ascParse.c"
+#line 4068 "ascend/compiler/ascParse.c"
     break;
 
   case 115: /* dataset_items: dataset_items error ';'  */
-#line 1881 "ascend/compiler/ascParse.y"
+#line 1888 "ascend/compiler/ascParse.y"
         {
 	  ErrMsg_Generic("Error in DATASET item.");
 	  ErrMsg_Generic("Check DATASET statement syntax.");
 	  g_untrapped_error++;
 	  yyerrok;
 	}
-#line 4072 "ascend/compiler/ascParse.c"
+#line 4079 "ascend/compiler/ascParse.c"
     break;
 
   case 118: /* dataset_index_item: INDEX_TOK IDENTIFIER_TOK FROM_TOK COLUMN_TOK dataset_column_ref ISA_TOK IDENTIFIER_TOK  */
-#line 1896 "ascend/compiler/ascParse.y"
+#line 1903 "ascend/compiler/ascParse.y"
         {
 	  DatasetParseAddIndex((yyvsp[-5].id_ptr),(yyvsp[-2].id_ptr),(yyvsp[0].id_ptr));
 	}
-#line 4080 "ascend/compiler/ascParse.c"
+#line 4087 "ascend/compiler/ascParse.c"
     break;
 
   case 119: /* dataset_map_item: dataset_target FROM_TOK dataset_column_selector dataset_units_opt dataset_type_opt  */
-#line 1903 "ascend/compiler/ascParse.y"
+#line 1910 "ascend/compiler/ascParse.y"
         {
 	  DatasetParseAddMap((yyvsp[-4].nptr),(yyvsp[-2].id_ptr),(yyvsp[-1].braced_ptr),(yyvsp[0].id_ptr));
 	}
-#line 4088 "ascend/compiler/ascParse.c"
+#line 4095 "ascend/compiler/ascParse.c"
     break;
 
   case 120: /* dataset_map_item: dataset_target dataset_type_req FROM_TOK dataset_column_selector dataset_units_opt  */
-#line 1907 "ascend/compiler/ascParse.y"
+#line 1914 "ascend/compiler/ascParse.y"
         {
 	  DatasetParseAddMap((yyvsp[-4].nptr),(yyvsp[-1].id_ptr),(yyvsp[0].braced_ptr),(yyvsp[-3].id_ptr));
 	}
-#line 4096 "ascend/compiler/ascParse.c"
+#line 4103 "ascend/compiler/ascParse.c"
     break;
 
   case 121: /* dataset_column_selector: COLUMN_TOK dataset_column_ref  */
-#line 1914 "ascend/compiler/ascParse.y"
+#line 1921 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
 	}
-#line 4104 "ascend/compiler/ascParse.c"
+#line 4111 "ascend/compiler/ascParse.c"
     break;
 
   case 122: /* dataset_column_selector: dataset_column_ref  */
-#line 1918 "ascend/compiler/ascParse.y"
-        {
-	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
-	}
-#line 4112 "ascend/compiler/ascParse.c"
-    break;
-
-  case 123: /* dataset_column_ref: IDENTIFIER_TOK  */
 #line 1925 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
 	}
-#line 4120 "ascend/compiler/ascParse.c"
+#line 4119 "ascend/compiler/ascParse.c"
+    break;
+
+  case 123: /* dataset_column_ref: IDENTIFIER_TOK  */
+#line 1932 "ascend/compiler/ascParse.y"
+        {
+	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
+	}
+#line 4127 "ascend/compiler/ascParse.c"
     break;
 
   case 124: /* dataset_column_ref: SYMBOL_TOK  */
-#line 1929 "ascend/compiler/ascParse.y"
+#line 1936 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = (yyvsp[0].sym_ptr);
 	}
-#line 4128 "ascend/compiler/ascParse.c"
+#line 4135 "ascend/compiler/ascParse.c"
     break;
 
   case 125: /* dataset_target: IDENTIFIER_TOK '[' fvarlist ']'  */
-#line 1936 "ascend/compiler/ascParse.y"
+#line 1943 "ascend/compiler/ascParse.y"
         {
 	  (yyval.nptr) = DatasetAppendIndices(CreateIdName((yyvsp[-3].id_ptr)),(yyvsp[-1].lptr));
 	  DestroyVariableList((yyvsp[-1].lptr));
 	}
-#line 4137 "ascend/compiler/ascParse.c"
+#line 4144 "ascend/compiler/ascParse.c"
     break;
 
   case 126: /* dataset_target: dataset_target '[' fvarlist ']'  */
-#line 1941 "ascend/compiler/ascParse.y"
+#line 1948 "ascend/compiler/ascParse.y"
         {
 	  (yyval.nptr) = DatasetAppendIndices((yyvsp[-3].nptr),(yyvsp[-1].lptr));
 	  DestroyVariableList((yyvsp[-1].lptr));
 	}
-#line 4146 "ascend/compiler/ascParse.c"
+#line 4153 "ascend/compiler/ascParse.c"
     break;
 
   case 127: /* dataset_units_opt: %empty  */
-#line 1949 "ascend/compiler/ascParse.y"
+#line 1956 "ascend/compiler/ascParse.y"
         {
 	  (yyval.braced_ptr) = NULL;
 	}
-#line 4154 "ascend/compiler/ascParse.c"
+#line 4161 "ascend/compiler/ascParse.c"
     break;
 
   case 128: /* dataset_units_opt: BRACEDTEXT_TOK  */
-#line 1953 "ascend/compiler/ascParse.y"
+#line 1960 "ascend/compiler/ascParse.y"
         {
 	  (yyval.braced_ptr) = (yyvsp[0].braced_ptr);
 	}
-#line 4162 "ascend/compiler/ascParse.c"
+#line 4169 "ascend/compiler/ascParse.c"
     break;
 
   case 129: /* dataset_type_opt: %empty  */
-#line 1960 "ascend/compiler/ascParse.y"
+#line 1967 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = NULL;
 	}
-#line 4170 "ascend/compiler/ascParse.c"
+#line 4177 "ascend/compiler/ascParse.c"
     break;
 
   case 130: /* dataset_type_opt: ISA_TOK IDENTIFIER_TOK  */
-#line 1964 "ascend/compiler/ascParse.y"
-        {
-	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
-	}
-#line 4178 "ascend/compiler/ascParse.c"
-    break;
-
-  case 131: /* dataset_type_req: ISA_TOK IDENTIFIER_TOK  */
 #line 1971 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
 	}
-#line 4186 "ascend/compiler/ascParse.c"
+#line 4185 "ascend/compiler/ascParse.c"
+    break;
+
+  case 131: /* dataset_type_req: ISA_TOK IDENTIFIER_TOK  */
+#line 1978 "ascend/compiler/ascParse.y"
+        {
+	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
+	}
+#line 4193 "ascend/compiler/ascParse.c"
     break;
 
   case 132: /* unitdeflist: %empty  */
-#line 1977 "ascend/compiler/ascParse.y"
+#line 1984 "ascend/compiler/ascParse.y"
                 {
 		  (yyval.listp) = gl_create(100L);
 	}
-#line 4194 "ascend/compiler/ascParse.c"
+#line 4201 "ascend/compiler/ascParse.c"
     break;
 
   case 133: /* unitdeflist: unitdeflist unitdef  */
-#line 1981 "ascend/compiler/ascParse.y"
+#line 1988 "ascend/compiler/ascParse.y"
         {
 	  gl_append_ptr((yyvsp[-1].listp),(char *)(yyvsp[0].udefptr));
 	  (yyval.listp) = (yyvsp[-1].listp);
 	}
-#line 4203 "ascend/compiler/ascParse.c"
+#line 4210 "ascend/compiler/ascParse.c"
     break;
 
   case 134: /* unitdef: IDENTIFIER_TOK '=' BRACEDTEXT_TOK ';'  */
-#line 1989 "ascend/compiler/ascParse.y"
+#line 1996 "ascend/compiler/ascParse.y"
         {
 	  (yyval.udefptr) = CreateUnitDef((yyvsp[-3].id_ptr),(yyvsp[-1].braced_ptr),Asc_ModuleBestName(Asc_CurrentModule()),
 	                     LineNum());
 	}
-#line 4212 "ascend/compiler/ascParse.c"
+#line 4219 "ascend/compiler/ascParse.c"
     break;
 
   case 135: /* unitladderitemlist: %empty  */
-#line 1996 "ascend/compiler/ascParse.y"
+#line 2003 "ascend/compiler/ascParse.y"
         {
 	  (yyval.listp) = gl_create(20L);
 	}
-#line 4220 "ascend/compiler/ascParse.c"
+#line 4227 "ascend/compiler/ascParse.c"
     break;
 
   case 136: /* unitladderitemlist: unitladderitemlist unitladderitem ';'  */
-#line 2000 "ascend/compiler/ascParse.y"
+#line 2007 "ascend/compiler/ascParse.y"
         {
 	  gl_append_ptr((yyvsp[-2].listp),(char *)(yyvsp[-1].ulitemptr));
 	  (yyval.listp) = (yyvsp[-2].listp);
 	}
-#line 4229 "ascend/compiler/ascParse.c"
+#line 4236 "ascend/compiler/ascParse.c"
     break;
 
   case 137: /* unitladderitem: IDENTIFIER_TOK '=' BRACEDTEXT_TOK  */
-#line 2008 "ascend/compiler/ascParse.y"
+#line 2015 "ascend/compiler/ascParse.y"
         {
 	  (yyval.ulitemptr) = CreateUnitLadderItem((yyvsp[-2].id_ptr),(yyvsp[0].braced_ptr),0,Asc_ModuleBestName(Asc_CurrentModule()),
 	                     LineNum());
 	}
-#line 4238 "ascend/compiler/ascParse.c"
+#line 4245 "ascend/compiler/ascParse.c"
     break;
 
   case 138: /* unitladderitem: IDENTIFIER_TOK  */
-#line 2013 "ascend/compiler/ascParse.y"
+#line 2020 "ascend/compiler/ascParse.y"
         {
 	  (yyval.ulitemptr) = CreateUnitLadderItem((yyvsp[0].id_ptr),NULL,1,Asc_ModuleBestName(Asc_CurrentModule()),
 	                     LineNum());
 	}
-#line 4247 "ascend/compiler/ascParse.c"
+#line 4254 "ascend/compiler/ascParse.c"
     break;
 
   case 139: /* methods: %empty  */
-#line 2022 "ascend/compiler/ascParse.y"
+#line 2029 "ascend/compiler/ascParse.y"
         {
 	  (yyval.listp) = NULL;
 	}
-#line 4255 "ascend/compiler/ascParse.c"
+#line 4262 "ascend/compiler/ascParse.c"
     break;
 
   case 140: /* $@2: %empty  */
-#line 2026 "ascend/compiler/ascParse.y"
+#line 2033 "ascend/compiler/ascParse.y"
         { /* To get rid of this, we will need a global proclist
 	   * that accumulates procs until a MODEL production is
 	   * completed. If any other sort of production is started,
 	   * and proclist is not NULL, it should be discarded.
 	   */
 	}
-#line 4266 "ascend/compiler/ascParse.c"
+#line 4273 "ascend/compiler/ascParse.c"
     break;
 
   case 141: /* methods: METHODS_TOK $@2 proclist  */
-#line 2033 "ascend/compiler/ascParse.y"
+#line 2040 "ascend/compiler/ascParse.y"
         {
 	  (yyval.listp) = (yyvsp[0].listp);
 	}
-#line 4274 "ascend/compiler/ascParse.c"
+#line 4281 "ascend/compiler/ascParse.c"
     break;
 
   case 142: /* initial: %empty  */
-#line 2040 "ascend/compiler/ascParse.y"
+#line 2047 "ascend/compiler/ascParse.y"
         {
 	  (yyval.slptr) = EmptyStatementList();
 	}
-#line 4282 "ascend/compiler/ascParse.c"
+#line 4289 "ascend/compiler/ascParse.c"
     break;
 
   case 143: /* initial: INITIAL_TOK fstatements  */
-#line 2044 "ascend/compiler/ascParse.y"
+#line 2051 "ascend/compiler/ascParse.y"
         {
 	  AddContext((yyvsp[0].slptr),context_INITIAL);
 	  (yyval.slptr) = (yyvsp[0].slptr);
 	}
-#line 4291 "ascend/compiler/ascParse.c"
+#line 4298 "ascend/compiler/ascParse.c"
     break;
 
   case 144: /* proclist: proclistf  */
-#line 2052 "ascend/compiler/ascParse.y"
+#line 2059 "ascend/compiler/ascParse.y"
         {
 	  (yyval.listp) = (yyvsp[0].listp);
 	  gl_sort((yyval.listp),(CmpFunc)CmpProcs);
 	}
-#line 4300 "ascend/compiler/ascParse.c"
+#line 4307 "ascend/compiler/ascParse.c"
     break;
 
   case 145: /* proclistf: %empty  */
-#line 2059 "ascend/compiler/ascParse.y"
+#line 2066 "ascend/compiler/ascParse.y"
         {
 	  (yyval.listp) = gl_create(7L);
 	}
-#line 4308 "ascend/compiler/ascParse.c"
+#line 4315 "ascend/compiler/ascParse.c"
     break;
 
   case 146: /* proclistf: proclistf procedure  */
-#line 2063 "ascend/compiler/ascParse.y"
+#line 2070 "ascend/compiler/ascParse.y"
         {
 	  unsigned long c;
 	  struct InitProcedure *oldproc;
@@ -4330,11 +4337,11 @@ yyreduce:
 	  }
 	  (yyval.listp) = (yyvsp[-1].listp);
 	}
-#line 4334 "ascend/compiler/ascParse.c"
+#line 4341 "ascend/compiler/ascParse.c"
     break;
 
   case 147: /* procedure: procedure_id ';' fstatements end ';'  */
-#line 2088 "ascend/compiler/ascParse.y"
+#line 2095 "ascend/compiler/ascParse.y"
         {
 	  if (((yyvsp[-1].int_value) != IDENTIFIER_TOK) || ((yyvsp[-4].id_ptr) != g_end_identifier)) {
 	    /* all identifier_t are from symbol table, so ptr match
@@ -4345,36 +4352,36 @@ yyreduce:
 	  (yyval.procptr) = CreateProcedure((yyvsp[-4].id_ptr),(yyvsp[-2].slptr));
 	  g_proc_name = NULL;
 	}
-#line 4349 "ascend/compiler/ascParse.c"
+#line 4356 "ascend/compiler/ascParse.c"
     break;
 
   case 148: /* procedure_id: METHOD_TOK IDENTIFIER_TOK  */
-#line 2102 "ascend/compiler/ascParse.y"
+#line 2109 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
 	  g_proc_name = (yyvsp[0].id_ptr);
 	}
-#line 4358 "ascend/compiler/ascParse.c"
+#line 4365 "ascend/compiler/ascParse.c"
     break;
 
   case 149: /* fstatements: statements  */
-#line 2111 "ascend/compiler/ascParse.y"
+#line 2118 "ascend/compiler/ascParse.y"
         {
 	  (yyval.slptr) = CreateStatementList((yyvsp[0].listp));
 	}
-#line 4366 "ascend/compiler/ascParse.c"
+#line 4373 "ascend/compiler/ascParse.c"
     break;
 
   case 150: /* statements: %empty  */
-#line 2118 "ascend/compiler/ascParse.y"
+#line 2125 "ascend/compiler/ascParse.y"
         {
 	  (yyval.listp) = gl_create(7L);
 	}
-#line 4374 "ascend/compiler/ascParse.c"
+#line 4381 "ascend/compiler/ascParse.c"
     break;
 
   case 151: /* statements: statements statement ';'  */
-#line 2122 "ascend/compiler/ascParse.y"
+#line 2129 "ascend/compiler/ascParse.y"
         {
 	  /* this is appending to a gllist of statements, not yet slist. */
 	  if ((yyvsp[-1].statptr) != NULL) {
@@ -4446,11 +4453,11 @@ yyreduce:
 	  }
 	  (yyval.listp) = (yyvsp[-2].listp);
 	}
-#line 4450 "ascend/compiler/ascParse.c"
+#line 4457 "ascend/compiler/ascParse.c"
     break;
 
   case 152: /* statements: statements complex_statement ';'  */
-#line 2194 "ascend/compiler/ascParse.y"
+#line 2201 "ascend/compiler/ascParse.y"
         {
 	  if ((yyvsp[-1].listp) != NULL) {
 	    gl_append_list((yyvsp[-2].listp),(yyvsp[-1].listp));
@@ -4458,20 +4465,20 @@ yyreduce:
 	  }
 	  (yyval.listp) = (yyvsp[-2].listp);
 	}
-#line 4462 "ascend/compiler/ascParse.c"
+#line 4469 "ascend/compiler/ascParse.c"
     break;
 
   case 153: /* statements: statements error ';'  */
-#line 2202 "ascend/compiler/ascParse.y"
+#line 2209 "ascend/compiler/ascParse.y"
         {
 	  ErrMsg_Generic("Error in statement input.");
 	  (yyval.listp) = (yyvsp[-2].listp);
 	}
-#line 4471 "ascend/compiler/ascParse.c"
+#line 4478 "ascend/compiler/ascParse.c"
     break;
 
   case 201: /* isa_statement: fvarlist ISA_TOK type_identifier optional_of optional_with_value  */
-#line 2265 "ascend/compiler/ascParse.y"
+#line 2272 "ascend/compiler/ascParse.y"
         {
 	  struct TypeDescription *tmptype;
 	  tmptype = FindType((yyvsp[-2].id_ptr));
@@ -4501,11 +4508,11 @@ yyreduce:
 	  g_decl_checkkind = ISCV_NONE;
 
 	}
-#line 4505 "ascend/compiler/ascParse.c"
+#line 4512 "ascend/compiler/ascParse.c"
     break;
 
   case 202: /* willbe_statement: fvarlist WILLBE_TOK type_identifier optional_of optional_with_value  */
-#line 2298 "ascend/compiler/ascParse.y"
+#line 2305 "ascend/compiler/ascParse.y"
         {
 	  struct TypeDescription *tmptype;
 	  tmptype = FindType((yyvsp[-2].id_ptr));
@@ -4532,19 +4539,19 @@ yyreduce:
 	  g_typeargs = NULL;
 	  g_decl_checkkind = ISCV_NONE;
 	}
-#line 4536 "ascend/compiler/ascParse.c"
+#line 4543 "ascend/compiler/ascParse.c"
     break;
 
   case 203: /* aliases_statement: fvarlist ALIASES_TOK fname  */
-#line 2328 "ascend/compiler/ascParse.y"
+#line 2335 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateALIASES((yyvsp[-2].lptr),(yyvsp[0].nptr));
 	}
-#line 4544 "ascend/compiler/ascParse.c"
+#line 4551 "ascend/compiler/ascParse.c"
     break;
 
   case 204: /* aliases_statement: fvarlist ALIASES_TOK '(' fvarlist ')' WHERE_TOK fvarlist ISA_TOK IDENTIFIER_TOK OF_TOK IDENTIFIER_TOK optional_set_values  */
-#line 2333 "ascend/compiler/ascParse.y"
+#line 2340 "ascend/compiler/ascParse.y"
         {
 	  int carray_err;
 	  carray_err = 0;
@@ -4590,27 +4597,27 @@ yyreduce:
 	    (yyval.statptr) = CreateARR((yyvsp[-11].lptr),(yyvsp[-8].lptr),(yyvsp[-5].lptr),intset,(yyvsp[0].sptr));
 	  }
 	}
-#line 4594 "ascend/compiler/ascParse.c"
+#line 4601 "ascend/compiler/ascParse.c"
     break;
 
   case 205: /* optional_set_values: %empty  */
-#line 2382 "ascend/compiler/ascParse.y"
+#line 2389 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sptr) = NULL;
 	}
-#line 4602 "ascend/compiler/ascParse.c"
+#line 4609 "ascend/compiler/ascParse.c"
     break;
 
   case 206: /* optional_set_values: WITH_VALUE_T '(' set ')'  */
-#line 2386 "ascend/compiler/ascParse.y"
+#line 2393 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sptr) = (yyvsp[-1].sptr);
 	}
-#line 4610 "ascend/compiler/ascParse.c"
+#line 4617 "ascend/compiler/ascParse.c"
     break;
 
   case 207: /* is_statement: fvarlist _IS_T IDENTIFIER_TOK optional_of  */
-#line 2393 "ascend/compiler/ascParse.y"
+#line 2400 "ascend/compiler/ascParse.y"
         {
 	  if (FindType((yyvsp[-1].id_ptr))) {
 	    (yyval.statptr) = CreateREF((yyvsp[-3].lptr),(yyvsp[-1].id_ptr),(yyvsp[0].id_ptr),1);
@@ -4619,11 +4626,11 @@ yyreduce:
 	    error_reporter_current_line(ASC_USER_WARNING,"_IS_ uses the unbuilt prototype %s.\n",SCP((yyvsp[-1].id_ptr)));
 	  }
 	}
-#line 4623 "ascend/compiler/ascParse.c"
+#line 4630 "ascend/compiler/ascParse.c"
     break;
 
   case 208: /* isrefinedto_statement: fvarlist ISREFINEDTO_TOK type_identifier  */
-#line 2405 "ascend/compiler/ascParse.y"
+#line 2412 "ascend/compiler/ascParse.y"
         {
 	  struct TypeDescription *tmptype;
 	  tmptype = FindType((yyvsp[0].id_ptr));
@@ -4647,229 +4654,229 @@ yyreduce:
 	  }
 	  g_typeargs = NULL;
 	}
-#line 4651 "ascend/compiler/ascParse.c"
+#line 4658 "ascend/compiler/ascParse.c"
     break;
 
   case 209: /* call_identifier: IDENTIFIER_TOK  */
-#line 2432 "ascend/compiler/ascParse.y"
+#line 2439 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
 	  g_callargs = NULL;
 	}
-#line 4660 "ascend/compiler/ascParse.c"
+#line 4667 "ascend/compiler/ascParse.c"
     break;
 
   case 210: /* call_identifier: IDENTIFIER_TOK '(' set ')'  */
-#line 2437 "ascend/compiler/ascParse.y"
+#line 2444 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = (yyvsp[-3].id_ptr);
 	  g_callargs = (yyvsp[-1].sptr);
 	}
-#line 4669 "ascend/compiler/ascParse.c"
+#line 4676 "ascend/compiler/ascParse.c"
     break;
 
   case 211: /* type_identifier: IDENTIFIER_TOK  */
-#line 2445 "ascend/compiler/ascParse.y"
+#line 2452 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
 	  g_typeargs = NULL;
 	}
-#line 4678 "ascend/compiler/ascParse.c"
+#line 4685 "ascend/compiler/ascParse.c"
     break;
 
   case 212: /* type_identifier: IDENTIFIER_TOK '(' set ')'  */
-#line 2450 "ascend/compiler/ascParse.y"
+#line 2457 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = (yyvsp[-3].id_ptr);
 	  g_typeargs = (yyvsp[-1].sptr);
 	}
-#line 4687 "ascend/compiler/ascParse.c"
+#line 4694 "ascend/compiler/ascParse.c"
     break;
 
   case 213: /* optional_method: %empty  */
-#line 2458 "ascend/compiler/ascParse.y"
+#line 2465 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = NULL;
 	}
-#line 4695 "ascend/compiler/ascParse.c"
+#line 4702 "ascend/compiler/ascParse.c"
     break;
 
   case 214: /* optional_method: METHOD_TOK IDENTIFIER_TOK  */
-#line 2462 "ascend/compiler/ascParse.y"
+#line 2469 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
 	}
-#line 4703 "ascend/compiler/ascParse.c"
+#line 4710 "ascend/compiler/ascParse.c"
     break;
 
   case 215: /* optional_of: %empty  */
-#line 2469 "ascend/compiler/ascParse.y"
+#line 2476 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = NULL;
 	}
-#line 4711 "ascend/compiler/ascParse.c"
+#line 4718 "ascend/compiler/ascParse.c"
     break;
 
   case 216: /* optional_of: OF_TOK IDENTIFIER_TOK  */
-#line 2473 "ascend/compiler/ascParse.y"
+#line 2480 "ascend/compiler/ascParse.y"
         {
 	  (yyval.id_ptr) = (yyvsp[0].id_ptr);
 	}
-#line 4719 "ascend/compiler/ascParse.c"
+#line 4726 "ascend/compiler/ascParse.c"
     break;
 
   case 217: /* optional_with_value: %empty  */
-#line 2480 "ascend/compiler/ascParse.y"
+#line 2487 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = NULL;
 	}
-#line 4727 "ascend/compiler/ascParse.c"
+#line 4734 "ascend/compiler/ascParse.c"
     break;
 
   case 218: /* optional_with_value: WITH_VALUE_T expr  */
-#line 2484 "ascend/compiler/ascParse.y"
+#line 2491 "ascend/compiler/ascParse.y"
         {
 	  g_decl_checkkind = ISCV_WITH_VALUE;
 	  (yyval.eptr) = (yyvsp[0].eptr);
 	}
-#line 4736 "ascend/compiler/ascParse.c"
+#line 4743 "ascend/compiler/ascParse.c"
     break;
 
   case 219: /* optional_with_value: DEFAULT_TOK expr  */
-#line 2489 "ascend/compiler/ascParse.y"
+#line 2496 "ascend/compiler/ascParse.y"
         {
 	  g_decl_checkkind = ISCV_DEFAULT;
 	  (yyval.eptr) = (yyvsp[0].eptr);
 	}
-#line 4745 "ascend/compiler/ascParse.c"
+#line 4752 "ascend/compiler/ascParse.c"
     break;
 
   case 220: /* arealike_statement: fvarlist AREALIKE_TOK  */
-#line 2497 "ascend/compiler/ascParse.y"
+#line 2504 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateAA((yyvsp[-1].lptr));
 	}
-#line 4753 "ascend/compiler/ascParse.c"
+#line 4760 "ascend/compiler/ascParse.c"
     break;
 
   case 221: /* link_statement: LINK_TOK '(' IGNORE_TOK ',' SYMBOL_TOK ',' fvarlist ')'  */
-#line 2504 "ascend/compiler/ascParse.y"
+#line 2511 "ascend/compiler/ascParse.y"
         {
 	    (yyval.statptr) = IgnoreLNK((yyvsp[-3].sym_ptr),NULL,(yyvsp[-1].lptr));
 	}
-#line 4761 "ascend/compiler/ascParse.c"
+#line 4768 "ascend/compiler/ascParse.c"
     break;
 
   case 222: /* link_statement: LINK_TOK '(' SYMBOL_TOK ',' fvarlist ')'  */
-#line 2508 "ascend/compiler/ascParse.y"
+#line 2515 "ascend/compiler/ascParse.y"
         {
 	    (yyval.statptr) = CreateLNK((yyvsp[-3].sym_ptr),NULL,(yyvsp[-1].lptr));
 	}
-#line 4769 "ascend/compiler/ascParse.c"
+#line 4776 "ascend/compiler/ascParse.c"
     break;
 
   case 223: /* link_statement: LINK_TOK '(' fname ',' fvarlist ')'  */
-#line 2512 "ascend/compiler/ascParse.y"
+#line 2519 "ascend/compiler/ascParse.y"
         {
 	    (yyval.statptr) = CreateLNK(NULL,(yyvsp[-3].nptr),(yyvsp[-1].lptr));
 	}
-#line 4777 "ascend/compiler/ascParse.c"
+#line 4784 "ascend/compiler/ascParse.c"
     break;
 
   case 224: /* unlink_statement: UNLINK_TOK '(' SYMBOL_TOK ',' fvarlist ')'  */
-#line 2519 "ascend/compiler/ascParse.y"
+#line 2526 "ascend/compiler/ascParse.y"
         {
 	    (yyval.statptr) = CreateUNLNK((yyvsp[-3].sym_ptr),NULL,(yyvsp[-1].lptr));
 	}
-#line 4785 "ascend/compiler/ascParse.c"
+#line 4792 "ascend/compiler/ascParse.c"
     break;
 
   case 225: /* unlink_statement: UNLINK_TOK '(' fname ',' fvarlist ')'  */
-#line 2523 "ascend/compiler/ascParse.y"
+#line 2530 "ascend/compiler/ascParse.y"
         {
 	    (yyval.statptr) = CreateUNLNK(NULL,(yyvsp[-3].nptr),(yyvsp[-1].lptr));
 	}
-#line 4793 "ascend/compiler/ascParse.c"
+#line 4800 "ascend/compiler/ascParse.c"
     break;
 
   case 226: /* der_statement: DERLINK_TOK '(' fvarlist ')'  */
-#line 2530 "ascend/compiler/ascParse.y"
+#line 2537 "ascend/compiler/ascParse.y"
         {
 	    symchar *str;
 	    str = AddSymbol("ode");
 	    (yyval.statptr) = CreateLNK(str,NULL,(yyvsp[-1].lptr));
 	}
-#line 4803 "ascend/compiler/ascParse.c"
+#line 4810 "ascend/compiler/ascParse.c"
     break;
 
   case 227: /* independent_statement: INDEPENDENT_TOK fvarlist  */
-#line 2539 "ascend/compiler/ascParse.y"
+#line 2546 "ascend/compiler/ascParse.y"
         {
 	    symchar *str;
 	    str = AddSymbol("independent");
 	    (yyval.statptr) = CreateLNK(str,NULL,(yyvsp[0].lptr));
 	}
-#line 4813 "ascend/compiler/ascParse.c"
+#line 4820 "ascend/compiler/ascParse.c"
     break;
 
   case 228: /* arethesame_statement: fvarlist ARETHESAME_TOK  */
-#line 2548 "ascend/compiler/ascParse.y"
+#line 2555 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateATS((yyvsp[-1].lptr));
 	}
-#line 4821 "ascend/compiler/ascParse.c"
+#line 4828 "ascend/compiler/ascParse.c"
     break;
 
   case 229: /* willbethesame_statement: fvarlist WILLBETHESAME_TOK  */
-#line 2555 "ascend/compiler/ascParse.y"
+#line 2562 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateWBTS((yyvsp[-1].lptr));
 	}
-#line 4829 "ascend/compiler/ascParse.c"
+#line 4836 "ascend/compiler/ascParse.c"
     break;
 
   case 230: /* willnotbethesame_statement: fvarlist WILLNOTBETHESAME_TOK  */
-#line 2562 "ascend/compiler/ascParse.y"
+#line 2569 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateWNBTS((yyvsp[-1].lptr));
 	}
-#line 4837 "ascend/compiler/ascParse.c"
+#line 4844 "ascend/compiler/ascParse.c"
     break;
 
   case 231: /* assignment_statement: fvarref ASSIGN_TOK expr  */
-#line 2569 "ascend/compiler/ascParse.y"
+#line 2576 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateASSIGN((yyvsp[-2].nptr),(yyvsp[0].eptr));
 	}
-#line 4845 "ascend/compiler/ascParse.c"
+#line 4852 "ascend/compiler/ascParse.c"
     break;
 
   case 232: /* assignment_statement: fvarref CASSIGN_TOK expr  */
-#line 2573 "ascend/compiler/ascParse.y"
+#line 2580 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateCASSIGN((yyvsp[-2].nptr),(yyvsp[0].eptr));
 	}
-#line 4853 "ascend/compiler/ascParse.c"
+#line 4860 "ascend/compiler/ascParse.c"
     break;
 
   case 233: /* reinit_statement: REINIT_TOK '(' fvarref ',' expr ')'  */
-#line 2580 "ascend/compiler/ascParse.y"
+#line 2587 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateREINIT((yyvsp[-3].nptr),(yyvsp[-1].eptr));
 	}
-#line 4861 "ascend/compiler/ascParse.c"
+#line 4868 "ascend/compiler/ascParse.c"
     break;
 
   case 234: /* switchto_statement: SWITCH_TOK TO_TOK expr IF_TOK expr  */
-#line 2587 "ascend/compiler/ascParse.y"
+#line 2594 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateSWITCHTO((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 4869 "ascend/compiler/ascParse.c"
+#line 4876 "ascend/compiler/ascParse.c"
     break;
 
   case 235: /* relation_statement: relation  */
-#line 2594 "ascend/compiler/ascParse.y"
+#line 2601 "ascend/compiler/ascParse.y"
         {
 	  if (IsRelation((yyvsp[0].eptr))) {
 	    if (g_parse_relns == 0) {
@@ -4882,11 +4889,11 @@ yyreduce:
 	    (yyval.statptr) = CreateLOGREL(NULL,(yyvsp[0].eptr));
 	  }
 	}
-#line 4886 "ascend/compiler/ascParse.c"
+#line 4893 "ascend/compiler/ascParse.c"
     break;
 
   case 236: /* relation_statement: fname ':' relation  */
-#line 2607 "ascend/compiler/ascParse.y"
+#line 2614 "ascend/compiler/ascParse.y"
         {
 	  if (IsRelation((yyvsp[0].eptr))) {
 	    if (g_parse_relns == 0) {
@@ -4900,11 +4907,11 @@ yyreduce:
 	    (yyval.statptr) = CreateLOGREL((yyvsp[-2].nptr),(yyvsp[0].eptr));
 	  }
 	}
-#line 4904 "ascend/compiler/ascParse.c"
+#line 4911 "ascend/compiler/ascParse.c"
     break;
 
   case 237: /* relation: expr  */
-#line 2624 "ascend/compiler/ascParse.y"
+#line 2631 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = (yyvsp[0].eptr);
 	  if (NumberOfRelOps((yyvsp[0].eptr)) < 1) {
@@ -4914,11 +4921,11 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	    g_untrapped_error++;
 	  }
 	}
-#line 4918 "ascend/compiler/ascParse.c"
+#line 4925 "ascend/compiler/ascParse.c"
     break;
 
   case 238: /* relation: MINIMIZE_TOK expr  */
-#line 2634 "ascend/compiler/ascParse.y"
+#line 2641 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_minimize));
 	  if (NumberOfRelOps((yyvsp[0].eptr)) > 0) {
@@ -4926,11 +4933,11 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	    g_untrapped_error++;
 	  }
 	}
-#line 4930 "ascend/compiler/ascParse.c"
+#line 4937 "ascend/compiler/ascParse.c"
     break;
 
   case 239: /* relation: MAXIMIZE_TOK expr  */
-#line 2642 "ascend/compiler/ascParse.y"
+#line 2649 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_maximize));
 	  if (NumberOfRelOps((yyvsp[0].eptr))>0) {
@@ -4938,11 +4945,11 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	    g_untrapped_error++;
 	  }
 	}
-#line 4942 "ascend/compiler/ascParse.c"
+#line 4949 "ascend/compiler/ascParse.c"
     break;
 
   case 240: /* blackbox_statement: fname ':' IDENTIFIER_TOK '(' input_args ';' output_args data_args ')'  */
-#line 2653 "ascend/compiler/ascParse.y"
+#line 2660 "ascend/compiler/ascParse.y"
     {
       /*
        * This is the blackbox declarative external relation.
@@ -4960,43 +4967,43 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
       //statement now also knows how many of the variables in vl are inputs/outputs
       (yyval.statptr) = CreateEXTERNBlackBox((yyvsp[-8].nptr),SCP((yyvsp[-6].id_ptr)),vl,(yyvsp[-1].nptr),n_inputs,n_outputs); 
     }
-#line 4964 "ascend/compiler/ascParse.c"
+#line 4971 "ascend/compiler/ascParse.c"
     break;
 
   case 241: /* input_args: fvarlist ':' INPUT_TOK  */
-#line 2674 "ascend/compiler/ascParse.y"
-        {
-	  (yyval.lptr) = (yyvsp[-2].lptr);
-	}
-#line 4972 "ascend/compiler/ascParse.c"
-    break;
-
-  case 242: /* output_args: fvarlist ':' OUTPUT_TOK  */
 #line 2681 "ascend/compiler/ascParse.y"
         {
 	  (yyval.lptr) = (yyvsp[-2].lptr);
 	}
-#line 4980 "ascend/compiler/ascParse.c"
+#line 4979 "ascend/compiler/ascParse.c"
+    break;
+
+  case 242: /* output_args: fvarlist ':' OUTPUT_TOK  */
+#line 2688 "ascend/compiler/ascParse.y"
+        {
+	  (yyval.lptr) = (yyvsp[-2].lptr);
+	}
+#line 4987 "ascend/compiler/ascParse.c"
     break;
 
   case 243: /* data_args: %empty  */
-#line 2688 "ascend/compiler/ascParse.y"
+#line 2695 "ascend/compiler/ascParse.y"
         {
 	  (yyval.nptr) = NULL;
 	}
-#line 4988 "ascend/compiler/ascParse.c"
+#line 4995 "ascend/compiler/ascParse.c"
     break;
 
   case 244: /* data_args: ';' fname ':' DATA_TOK  */
-#line 2692 "ascend/compiler/ascParse.y"
+#line 2699 "ascend/compiler/ascParse.y"
         {
 	  (yyval.nptr) = (yyvsp[-2].nptr);
 	}
-#line 4996 "ascend/compiler/ascParse.c"
+#line 5003 "ascend/compiler/ascParse.c"
     break;
 
   case 245: /* for_statement: FOR_TOK IDENTIFIER_TOK IN_TOK expr optional_direction forexprend fstatements end  */
-#line 2730 "ascend/compiler/ascParse.y"
+#line 2737 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != FOR_TOK ) {
 	    WarnMsg_MismatchEnd("FOR", SCP((yyvsp[-6].id_ptr)), (yyvsp[0].int_value), NULL);
@@ -5013,92 +5020,92 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	    (yyval.statptr) = CreateFOR((yyvsp[-6].id_ptr),(yyvsp[-4].eptr),(yyvsp[-1].slptr),(yyvsp[-3].order),(yyvsp[-2].fkind));
 	  }
 	}
-#line 5017 "ascend/compiler/ascParse.c"
+#line 5024 "ascend/compiler/ascParse.c"
     break;
 
   case 246: /* optional_direction: %empty  */
-#line 2750 "ascend/compiler/ascParse.y"
+#line 2757 "ascend/compiler/ascParse.y"
         {
 	  (yyval.order) = f_random;
 	}
-#line 5025 "ascend/compiler/ascParse.c"
+#line 5032 "ascend/compiler/ascParse.c"
     break;
 
   case 247: /* optional_direction: INCREASING_TOK  */
-#line 2754 "ascend/compiler/ascParse.y"
+#line 2761 "ascend/compiler/ascParse.y"
         {
 	  (yyval.order) = f_increasing;
 	}
-#line 5033 "ascend/compiler/ascParse.c"
+#line 5040 "ascend/compiler/ascParse.c"
     break;
 
   case 248: /* optional_direction: DECREASING_TOK  */
-#line 2758 "ascend/compiler/ascParse.y"
+#line 2765 "ascend/compiler/ascParse.y"
         {
 	  (yyval.order) = f_decreasing;
 	}
-#line 5041 "ascend/compiler/ascParse.c"
+#line 5048 "ascend/compiler/ascParse.c"
     break;
 
   case 249: /* forexprend: CREATE_TOK  */
-#line 2765 "ascend/compiler/ascParse.y"
+#line 2772 "ascend/compiler/ascParse.y"
         {
 	  (yyval.fkind) = fk_create; /* declarative FOR */
 	}
-#line 5049 "ascend/compiler/ascParse.c"
+#line 5056 "ascend/compiler/ascParse.c"
     break;
 
   case 250: /* forexprend: EXPECT_TOK  */
-#line 2769 "ascend/compiler/ascParse.y"
+#line 2776 "ascend/compiler/ascParse.y"
         {
 	  (yyval.fkind) = fk_expect; /* parameter FOR */
 	}
-#line 5057 "ascend/compiler/ascParse.c"
+#line 5064 "ascend/compiler/ascParse.c"
     break;
 
   case 251: /* forexprend: CHECK_TOK  */
-#line 2773 "ascend/compiler/ascParse.y"
+#line 2780 "ascend/compiler/ascParse.y"
         {
 	  (yyval.fkind) = fk_check; /* WHERE FOR */
 	}
-#line 5065 "ascend/compiler/ascParse.c"
+#line 5072 "ascend/compiler/ascParse.c"
     break;
 
   case 252: /* forexprend: DO_TOK  */
-#line 2777 "ascend/compiler/ascParse.y"
+#line 2784 "ascend/compiler/ascParse.y"
         {
 	  (yyval.fkind) = fk_do; /* method FOR */
 	}
-#line 5073 "ascend/compiler/ascParse.c"
+#line 5080 "ascend/compiler/ascParse.c"
     break;
 
   case 253: /* run_statement: RUN_TOK fname  */
-#line 2784 "ascend/compiler/ascParse.y"
+#line 2791 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateRUN((yyvsp[0].nptr),NULL);
 	}
-#line 5081 "ascend/compiler/ascParse.c"
+#line 5088 "ascend/compiler/ascParse.c"
     break;
 
   case 254: /* run_statement: RUN_TOK fname DBLCOLON_TOK fname  */
-#line 2788 "ascend/compiler/ascParse.y"
+#line 2795 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateRUN((yyvsp[0].nptr),(yyvsp[-2].nptr));	  /* type :: name */
 	}
-#line 5089 "ascend/compiler/ascParse.c"
+#line 5096 "ascend/compiler/ascParse.c"
     break;
 
   case 255: /* fix_statement: FIX_TOK method_fvarlist  */
-#line 2795 "ascend/compiler/ascParse.y"
+#line 2802 "ascend/compiler/ascParse.y"
         {
 		/*CONSOLE_DEBUG("GOT 'FIX' STATEMENT...");*/
 		(yyval.statptr) = CreateFIX((yyvsp[0].lptr));
 	}
-#line 5098 "ascend/compiler/ascParse.c"
+#line 5105 "ascend/compiler/ascParse.c"
     break;
 
   case 256: /* fix_and_assign_statement: FIX_TOK assignment_statement  */
-#line 2803 "ascend/compiler/ascParse.y"
+#line 2810 "ascend/compiler/ascParse.y"
         {
 		struct Statement *assign = (yyvsp[0].statptr);
 		struct Name *n = CopyName((yyvsp[0].statptr) -> v.asgn.nptr);
@@ -5109,138 +5116,138 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 		gl_append_ptr(fix_and_assign,(char*)assign);
 		(yyval.listp) = fix_and_assign;
 	}
-#line 5113 "ascend/compiler/ascParse.c"
+#line 5120 "ascend/compiler/ascParse.c"
     break;
 
   case 257: /* free_statement: FREE_TOK method_fvarlist  */
-#line 2817 "ascend/compiler/ascParse.y"
+#line 2824 "ascend/compiler/ascParse.y"
         {
 		(yyval.statptr) = CreateFREE((yyvsp[0].lptr));
 	}
-#line 5121 "ascend/compiler/ascParse.c"
+#line 5128 "ascend/compiler/ascParse.c"
     break;
 
   case 258: /* solver_statement: SOLVER_TOK IDENTIFIER_TOK  */
-#line 2824 "ascend/compiler/ascParse.y"
+#line 2831 "ascend/compiler/ascParse.y"
         {
 		/*CONSOLE_DEBUG("GOT 'SOLVER' STATEMENT WITH '%s'", SCP($2));*/
 		(yyval.statptr) = CreateSOLVER(SCP((yyvsp[0].id_ptr)));
 	}
-#line 5130 "ascend/compiler/ascParse.c"
+#line 5137 "ascend/compiler/ascParse.c"
     break;
 
   case 259: /* integrator_statement: INTEGRATOR_TOK IDENTIFIER_TOK  */
-#line 2832 "ascend/compiler/ascParse.y"
+#line 2839 "ascend/compiler/ascParse.y"
         {
 		(yyval.statptr) = CreateINTEGRATOR(SCP((yyvsp[0].id_ptr)));
 	}
-#line 5138 "ascend/compiler/ascParse.c"
+#line 5145 "ascend/compiler/ascParse.c"
     break;
 
   case 260: /* option_statement: OPTION_TOK IDENTIFIER_TOK expr  */
-#line 2839 "ascend/compiler/ascParse.y"
+#line 2846 "ascend/compiler/ascParse.y"
         {
 		/*CONSOLE_DEBUG("GOT 'OPTION' STATEMENT WITH '%s'", SCP($2));*/
 		(yyval.statptr) = CreateOPTION(SCP((yyvsp[-1].id_ptr)),(yyvsp[0].eptr));
 	}
-#line 5147 "ascend/compiler/ascParse.c"
+#line 5154 "ascend/compiler/ascParse.c"
     break;
 
   case 261: /* solve_statement: SOLVE_TOK  */
-#line 2847 "ascend/compiler/ascParse.y"
+#line 2854 "ascend/compiler/ascParse.y"
         {
 		/*CONSOLE_DEBUG("GOT 'SOLVE' STATEMENT");*/
 		(yyval.statptr) = CreateSOLVE(NULL);
 	}
-#line 5156 "ascend/compiler/ascParse.c"
+#line 5163 "ascend/compiler/ascParse.c"
     break;
 
   case 262: /* solve_statement: SOLVE_TOK fname  */
-#line 2852 "ascend/compiler/ascParse.y"
+#line 2859 "ascend/compiler/ascParse.y"
         {
 		(yyval.statptr) = CreateSOLVE((yyvsp[0].nptr));
 	}
-#line 5164 "ascend/compiler/ascParse.c"
+#line 5171 "ascend/compiler/ascParse.c"
     break;
 
   case 263: /* integrate_statement: INTEGRATE_TOK FROM_TOK expr TO_TOK expr STEPS_TOK INTEGER_TOK  */
-#line 2859 "ascend/compiler/ascParse.y"
+#line 2866 "ascend/compiler/ascParse.y"
         {
 		(yyval.statptr) = CreateINTEGRATE((yyvsp[-4].eptr), (yyvsp[-2].eptr), (yyvsp[0].int_value));
 	}
-#line 5172 "ascend/compiler/ascParse.c"
+#line 5179 "ascend/compiler/ascParse.c"
     break;
 
   case 264: /* observe_statement: OBSERVE_TOK fvarlist observe_as_opt  */
-#line 2866 "ascend/compiler/ascParse.y"
+#line 2873 "ascend/compiler/ascParse.y"
         {
 		(yyval.statptr) = CreateOBSERVE((yyvsp[-1].lptr), (yyvsp[0].id_ptr));
 	}
-#line 5180 "ascend/compiler/ascParse.c"
+#line 5187 "ascend/compiler/ascParse.c"
     break;
 
   case 265: /* observe_as_opt: %empty  */
-#line 2873 "ascend/compiler/ascParse.y"
+#line 2880 "ascend/compiler/ascParse.y"
         {
 		(yyval.id_ptr) = NULL;
 	}
-#line 5188 "ascend/compiler/ascParse.c"
+#line 5195 "ascend/compiler/ascParse.c"
     break;
 
   case 266: /* observe_as_opt: AS_TOK IDENTIFIER_TOK  */
-#line 2877 "ascend/compiler/ascParse.y"
+#line 2884 "ascend/compiler/ascParse.y"
         {
 		(yyval.id_ptr) = (yyvsp[0].id_ptr);
 	}
-#line 5196 "ascend/compiler/ascParse.c"
+#line 5203 "ascend/compiler/ascParse.c"
     break;
 
   case 267: /* $@3: %empty  */
-#line 2884 "ascend/compiler/ascParse.y"
+#line 2891 "ascend/compiler/ascParse.y"
         {
 		g_study_parse = StudyParseEmpty();
 		g_study_run_method = NULL;
 		g_study_now = 0;
 		g_study_filename = NULL;
 	}
-#line 5207 "ascend/compiler/ascParse.c"
+#line 5214 "ascend/compiler/ascParse.c"
     break;
 
   case 268: /* study_statement: STUDY_TOK $@3 study_obs_opt study_vary_opt study_run_opt study_now_opt study_file_opt  */
-#line 2891 "ascend/compiler/ascParse.y"
+#line 2898 "ascend/compiler/ascParse.y"
         {
 		(yyval.statptr) = CreateSTUDY((yyvsp[-4].lptr), g_study_parse.vary, g_study_parse.lower, g_study_parse.upper,
 			g_study_parse.steps, g_study_parse.value, g_study_parse.mode, g_study_parse.dist,
 			g_study_run_method, g_study_now, g_study_filename);
 	}
-#line 5217 "ascend/compiler/ascParse.c"
+#line 5224 "ascend/compiler/ascParse.c"
     break;
 
   case 269: /* study_obs_opt: %empty  */
-#line 2900 "ascend/compiler/ascParse.y"
+#line 2907 "ascend/compiler/ascParse.y"
         {
 		(yyval.lptr) = NULL;
 	}
-#line 5225 "ascend/compiler/ascParse.c"
+#line 5232 "ascend/compiler/ascParse.c"
     break;
 
   case 270: /* study_obs_opt: fvarlist  */
-#line 2904 "ascend/compiler/ascParse.y"
-        {
-		(yyval.lptr) = (yyvsp[0].lptr);
-	}
-#line 5233 "ascend/compiler/ascParse.c"
-    break;
-
-  case 271: /* study_vary_opt: %empty  */
 #line 2911 "ascend/compiler/ascParse.y"
         {
+		(yyval.lptr) = (yyvsp[0].lptr);
 	}
 #line 5240 "ascend/compiler/ascParse.c"
     break;
 
+  case 271: /* study_vary_opt: %empty  */
+#line 2918 "ascend/compiler/ascParse.y"
+        {
+	}
+#line 5247 "ascend/compiler/ascParse.c"
+    break;
+
   case 272: /* study_vary_opt: VARY_TOK fname FROM_TOK expr TO_TOK expr STEPS_TOK INTEGER_TOK study_distribution_opt  */
-#line 2914 "ascend/compiler/ascParse.y"
+#line 2921 "ascend/compiler/ascParse.y"
         {
 		g_study_parse.vary = (yyvsp[-7].nptr);
 		g_study_parse.lower = (yyvsp[-5].eptr);
@@ -5248,11 +5255,11 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 		g_study_parse.steps = (yyvsp[-1].int_value);
 		g_study_parse.mode = study_steps;
 	}
-#line 5252 "ascend/compiler/ascParse.c"
+#line 5259 "ascend/compiler/ascParse.c"
     break;
 
   case 273: /* study_vary_opt: VARY_TOK fname FROM_TOK expr TO_TOK expr STEP_TOK expr  */
-#line 2922 "ascend/compiler/ascParse.y"
+#line 2929 "ascend/compiler/ascParse.y"
         {
 		g_study_parse.vary = (yyvsp[-6].nptr);
 		g_study_parse.lower = (yyvsp[-4].eptr);
@@ -5261,11 +5268,11 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 		g_study_parse.mode = study_step;
 		g_study_parse.dist = study_dist_linear;
 	}
-#line 5265 "ascend/compiler/ascParse.c"
+#line 5272 "ascend/compiler/ascParse.c"
     break;
 
   case 274: /* study_vary_opt: VARY_TOK fname FROM_TOK expr TO_TOK expr RATIO_TOK expr  */
-#line 2931 "ascend/compiler/ascParse.y"
+#line 2938 "ascend/compiler/ascParse.y"
         {
 		g_study_parse.vary = (yyvsp[-6].nptr);
 		g_study_parse.lower = (yyvsp[-4].eptr);
@@ -5274,87 +5281,87 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 		g_study_parse.mode = study_ratio;
 		g_study_parse.dist = study_dist_log;
 	}
-#line 5278 "ascend/compiler/ascParse.c"
-    break;
-
-  case 275: /* study_distribution_opt: %empty  */
-#line 2943 "ascend/compiler/ascParse.y"
-        {
-	}
 #line 5285 "ascend/compiler/ascParse.c"
     break;
 
+  case 275: /* study_distribution_opt: %empty  */
+#line 2950 "ascend/compiler/ascParse.y"
+        {
+	}
+#line 5292 "ascend/compiler/ascParse.c"
+    break;
+
   case 276: /* study_distribution_opt: LINEAR_TOK  */
-#line 2946 "ascend/compiler/ascParse.y"
+#line 2953 "ascend/compiler/ascParse.y"
         {
 		g_study_parse.dist = study_dist_linear;
 	}
-#line 5293 "ascend/compiler/ascParse.c"
+#line 5300 "ascend/compiler/ascParse.c"
     break;
 
   case 277: /* study_distribution_opt: LOG_TOK  */
-#line 2950 "ascend/compiler/ascParse.y"
-        {
-		g_study_parse.dist = study_dist_log;
-	}
-#line 5301 "ascend/compiler/ascParse.c"
-    break;
-
-  case 278: /* study_run_opt: %empty  */
 #line 2957 "ascend/compiler/ascParse.y"
         {
+		g_study_parse.dist = study_dist_log;
 	}
 #line 5308 "ascend/compiler/ascParse.c"
     break;
 
-  case 279: /* study_run_opt: RUN_TOK IDENTIFIER_TOK  */
-#line 2960 "ascend/compiler/ascParse.y"
+  case 278: /* study_run_opt: %empty  */
+#line 2964 "ascend/compiler/ascParse.y"
         {
-		g_study_run_method = (yyvsp[0].id_ptr);
 	}
-#line 5316 "ascend/compiler/ascParse.c"
+#line 5315 "ascend/compiler/ascParse.c"
     break;
 
-  case 280: /* study_file_opt: %empty  */
+  case 279: /* study_run_opt: RUN_TOK IDENTIFIER_TOK  */
 #line 2967 "ascend/compiler/ascParse.y"
         {
+		g_study_run_method = (yyvsp[0].id_ptr);
 	}
 #line 5323 "ascend/compiler/ascParse.c"
     break;
 
-  case 281: /* study_file_opt: FILE_TOK DQUOTE_TOK  */
-#line 2970 "ascend/compiler/ascParse.y"
+  case 280: /* study_file_opt: %empty  */
+#line 2974 "ascend/compiler/ascParse.y"
         {
-		g_study_filename = (yyvsp[0].dquote_ptr);
 	}
-#line 5331 "ascend/compiler/ascParse.c"
+#line 5330 "ascend/compiler/ascParse.c"
     break;
 
-  case 282: /* study_now_opt: %empty  */
+  case 281: /* study_file_opt: FILE_TOK DQUOTE_TOK  */
 #line 2977 "ascend/compiler/ascParse.y"
         {
+		g_study_filename = (yyvsp[0].dquote_ptr);
 	}
 #line 5338 "ascend/compiler/ascParse.c"
     break;
 
+  case 282: /* study_now_opt: %empty  */
+#line 2984 "ascend/compiler/ascParse.y"
+        {
+	}
+#line 5345 "ascend/compiler/ascParse.c"
+    break;
+
   case 283: /* study_now_opt: NOW_TOK  */
-#line 2980 "ascend/compiler/ascParse.y"
+#line 2987 "ascend/compiler/ascParse.y"
         {
 		g_study_now = 1;
 	}
-#line 5346 "ascend/compiler/ascParse.c"
+#line 5353 "ascend/compiler/ascParse.c"
     break;
 
   case 284: /* delete_statement: DELETE_TOK SYSTEM_TOK  */
-#line 2987 "ascend/compiler/ascParse.y"
+#line 2994 "ascend/compiler/ascParse.y"
         {
 		(yyval.statptr) = CreateDELETESYSTEM();
 	}
-#line 5354 "ascend/compiler/ascParse.c"
+#line 5361 "ascend/compiler/ascParse.c"
     break;
 
   case 285: /* external_statement: EXTERNAL_TOK IDENTIFIER_TOK '(' fvarlist ')'  */
-#line 2994 "ascend/compiler/ascParse.y"
+#line 3001 "ascend/compiler/ascParse.y"
         {
 	  /*
 	   * This is procedural external code. Was:
@@ -5362,11 +5369,11 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	   */
 	  (yyval.statptr) = CreateEXTERNMethod(SCP((yyvsp[-3].id_ptr)),(yyvsp[-1].lptr));
 	}
-#line 5366 "ascend/compiler/ascParse.c"
+#line 5373 "ascend/compiler/ascParse.c"
     break;
 
   case 286: /* call_statement: CALL_TOK call_identifier  */
-#line 3005 "ascend/compiler/ascParse.y"
+#line 3012 "ascend/compiler/ascParse.y"
         {
 	  /*
 	   * This is proper procedural external method code.
@@ -5374,57 +5381,57 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	  (yyval.statptr) = CreateCALL((yyvsp[0].id_ptr),g_callargs);
 	  g_callargs = NULL;
 	}
-#line 5378 "ascend/compiler/ascParse.c"
+#line 5385 "ascend/compiler/ascParse.c"
     break;
 
   case 287: /* assert_statement: ASSERT_TOK expr  */
-#line 3016 "ascend/compiler/ascParse.y"
+#line 3023 "ascend/compiler/ascParse.y"
         {
 		(yyval.statptr) = CreateASSERT((yyvsp[0].eptr));
 	}
-#line 5386 "ascend/compiler/ascParse.c"
+#line 5393 "ascend/compiler/ascParse.c"
     break;
 
   case 288: /* if_statement: IF_TOK expr THEN_TOK fstatements optional_else end  */
-#line 3022 "ascend/compiler/ascParse.y"
+#line 3029 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != IF_TOK ) {
 	    WarnMsg_MismatchEnd("IF", NULL, (yyvsp[0].int_value), NULL);
 	  }
 	  (yyval.statptr) = CreateIF((yyvsp[-4].eptr),(yyvsp[-2].slptr),(yyvsp[-1].slptr));
 	}
-#line 5397 "ascend/compiler/ascParse.c"
+#line 5404 "ascend/compiler/ascParse.c"
     break;
 
   case 289: /* while_statement: WHILE_TOK expr DO_TOK fstatements end  */
-#line 3032 "ascend/compiler/ascParse.y"
+#line 3039 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != WHILE_TOK ) {
 	    WarnMsg_MismatchEnd("WHILE", NULL, (yyvsp[0].int_value), NULL);
 	  }
 	  (yyval.statptr) = CreateWhile((yyvsp[-3].eptr),(yyvsp[-1].slptr));
 	}
-#line 5408 "ascend/compiler/ascParse.c"
+#line 5415 "ascend/compiler/ascParse.c"
     break;
 
   case 290: /* optional_else: %empty  */
-#line 3041 "ascend/compiler/ascParse.y"
+#line 3048 "ascend/compiler/ascParse.y"
         {
 	  (yyval.slptr) = NULL;
 	}
-#line 5416 "ascend/compiler/ascParse.c"
+#line 5423 "ascend/compiler/ascParse.c"
     break;
 
   case 291: /* optional_else: ELSE_TOK fstatements  */
-#line 3045 "ascend/compiler/ascParse.y"
+#line 3052 "ascend/compiler/ascParse.y"
         {
 	  (yyval.slptr) = (yyvsp[0].slptr);
 	}
-#line 5424 "ascend/compiler/ascParse.c"
+#line 5431 "ascend/compiler/ascParse.c"
     break;
 
   case 292: /* when_statement: WHEN_TOK fvarlist whenlist end  */
-#line 3052 "ascend/compiler/ascParse.y"
+#line 3059 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != WHEN_TOK ) {
 	    WarnMsg_MismatchEnd("WHEN", NULL, (yyvsp[0].int_value), NULL);
@@ -5435,11 +5442,11 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	  g_untrapped_error++;
 	  (yyval.statptr) = NULL;
 	}
-#line 5439 "ascend/compiler/ascParse.c"
+#line 5446 "ascend/compiler/ascParse.c"
     break;
 
   case 293: /* when_statement: fname ':' WHEN_TOK fvarlist whenlist end  */
-#line 3063 "ascend/compiler/ascParse.y"
+#line 3070 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != WHEN_TOK ) {
 	    WarnMsg_MismatchEnd("WHEN", NULL, (yyvsp[0].int_value), NULL);
@@ -5451,183 +5458,183 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	  g_untrapped_error++;
 	  (yyval.statptr) = NULL;
 	}
-#line 5455 "ascend/compiler/ascParse.c"
+#line 5462 "ascend/compiler/ascParse.c"
     break;
 
   case 294: /* when_statement: WHEN_TOK '(' fvarlist ')' whenlist end  */
-#line 3075 "ascend/compiler/ascParse.y"
+#line 3082 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != WHEN_TOK ) {
 	    WarnMsg_MismatchEnd("WHEN", NULL, (yyvsp[0].int_value), NULL);
 	  }
 	  (yyval.statptr) = CreateWHEN(NULL,(yyvsp[-3].lptr),(yyvsp[-1].wptr));
 	}
-#line 5466 "ascend/compiler/ascParse.c"
+#line 5473 "ascend/compiler/ascParse.c"
     break;
 
   case 295: /* when_statement: fname ':' WHEN_TOK '(' fvarlist ')' whenlist end  */
-#line 3082 "ascend/compiler/ascParse.y"
+#line 3089 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != WHEN_TOK ) {
 	    WarnMsg_MismatchEnd("WHEN", NULL, (yyvsp[0].int_value), NULL);
 	  }
 	  (yyval.statptr) = CreateWHEN((yyvsp[-7].nptr),(yyvsp[-3].lptr),(yyvsp[-1].wptr));
 	}
-#line 5477 "ascend/compiler/ascParse.c"
+#line 5484 "ascend/compiler/ascParse.c"
     break;
 
   case 296: /* whenlist: whenlistf  */
-#line 3092 "ascend/compiler/ascParse.y"
+#line 3099 "ascend/compiler/ascParse.y"
         {
 	  (yyval.wptr) = ReverseWhenCases((yyvsp[0].wptr));
 	}
-#line 5485 "ascend/compiler/ascParse.c"
+#line 5492 "ascend/compiler/ascParse.c"
     break;
 
   case 297: /* whenlistf: CASE_TOK set optional_when_case_if optional_when_case_applies ':' fstatements  */
-#line 3099 "ascend/compiler/ascParse.y"
+#line 3106 "ascend/compiler/ascParse.y"
         {
 	  (yyval.wptr) = CreateWhenIfApplies((yyvsp[-4].sptr),(yyvsp[-3].eptr),(yyvsp[-2].eptr),(yyvsp[0].slptr));
 	}
-#line 5493 "ascend/compiler/ascParse.c"
+#line 5500 "ascend/compiler/ascParse.c"
     break;
 
   case 298: /* whenlistf: OTHERWISE_TOK optional_when_otherwise_label ':' fstatements  */
-#line 3103 "ascend/compiler/ascParse.y"
+#line 3110 "ascend/compiler/ascParse.y"
         {
 	  (yyval.wptr) = CreateWhenOtherwise((yyvsp[-2].sym_ptr),(yyvsp[0].slptr));
 	}
-#line 5501 "ascend/compiler/ascParse.c"
+#line 5508 "ascend/compiler/ascParse.c"
     break;
 
   case 299: /* whenlistf: whenlistf CASE_TOK set optional_when_case_if optional_when_case_applies ':' fstatements  */
-#line 3107 "ascend/compiler/ascParse.y"
+#line 3114 "ascend/compiler/ascParse.y"
         {
 	  (yyval.wptr) = LinkWhenCases(CreateWhenIfApplies((yyvsp[-4].sptr),(yyvsp[-3].eptr),(yyvsp[-2].eptr),(yyvsp[0].slptr)),(yyvsp[-6].wptr));
 	}
-#line 5509 "ascend/compiler/ascParse.c"
+#line 5516 "ascend/compiler/ascParse.c"
     break;
 
   case 300: /* whenlistf: whenlistf OTHERWISE_TOK optional_when_otherwise_label ':' fstatements  */
-#line 3111 "ascend/compiler/ascParse.y"
+#line 3118 "ascend/compiler/ascParse.y"
         {
 	  (yyval.wptr) = LinkWhenCases(CreateWhenOtherwise((yyvsp[-2].sym_ptr),(yyvsp[0].slptr)),(yyvsp[-4].wptr));
 	}
-#line 5517 "ascend/compiler/ascParse.c"
+#line 5524 "ascend/compiler/ascParse.c"
     break;
 
   case 301: /* optional_when_otherwise_label: %empty  */
-#line 3117 "ascend/compiler/ascParse.y"
+#line 3124 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sym_ptr) = NULL;
 	}
-#line 5525 "ascend/compiler/ascParse.c"
+#line 5532 "ascend/compiler/ascParse.c"
     break;
 
   case 302: /* optional_when_otherwise_label: SYMBOL_TOK  */
-#line 3121 "ascend/compiler/ascParse.y"
+#line 3128 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sym_ptr) = (yyvsp[0].sym_ptr);
 	}
-#line 5533 "ascend/compiler/ascParse.c"
+#line 5540 "ascend/compiler/ascParse.c"
     break;
 
   case 303: /* optional_when_case_if: %empty  */
-#line 3127 "ascend/compiler/ascParse.y"
+#line 3134 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = NULL;
 	}
-#line 5541 "ascend/compiler/ascParse.c"
+#line 5548 "ascend/compiler/ascParse.c"
     break;
 
   case 304: /* $@4: %empty  */
-#line 3130 "ascend/compiler/ascParse.y"
+#line 3137 "ascend/compiler/ascParse.y"
              { ++g_classifier_predicate_depth; }
-#line 5547 "ascend/compiler/ascParse.c"
+#line 5554 "ascend/compiler/ascParse.c"
     break;
 
   case 305: /* optional_when_case_if: IF_TOK $@4 expr  */
-#line 3131 "ascend/compiler/ascParse.y"
+#line 3138 "ascend/compiler/ascParse.y"
         {
 	  --g_classifier_predicate_depth;
 	  (yyval.eptr) = (yyvsp[0].eptr);
 	}
-#line 5556 "ascend/compiler/ascParse.c"
+#line 5563 "ascend/compiler/ascParse.c"
     break;
 
   case 306: /* optional_when_case_applies: %empty  */
-#line 3138 "ascend/compiler/ascParse.y"
+#line 3145 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = NULL;
 	}
-#line 5564 "ascend/compiler/ascParse.c"
+#line 5571 "ascend/compiler/ascParse.c"
     break;
 
   case 307: /* $@5: %empty  */
-#line 3141 "ascend/compiler/ascParse.y"
+#line 3148 "ascend/compiler/ascParse.y"
                          { ++g_classifier_predicate_depth; }
-#line 5570 "ascend/compiler/ascParse.c"
+#line 5577 "ascend/compiler/ascParse.c"
     break;
 
   case 308: /* optional_when_case_applies: APPLIES_TOK IF_TOK $@5 expr  */
-#line 3142 "ascend/compiler/ascParse.y"
+#line 3149 "ascend/compiler/ascParse.y"
         {
 	  --g_classifier_predicate_depth;
 	  (yyval.eptr) = (yyvsp[0].eptr);
 	}
-#line 5579 "ascend/compiler/ascParse.c"
+#line 5586 "ascend/compiler/ascParse.c"
     break;
 
   case 309: /* flow_statement: BREAK_TOK  */
-#line 3150 "ascend/compiler/ascParse.y"
+#line 3157 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateFlow(fc_break,NULL);
 	}
-#line 5587 "ascend/compiler/ascParse.c"
+#line 5594 "ascend/compiler/ascParse.c"
     break;
 
   case 310: /* flow_statement: CONTINUE_TOK  */
-#line 3154 "ascend/compiler/ascParse.y"
+#line 3161 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateFlow(fc_continue,NULL);
 	}
-#line 5595 "ascend/compiler/ascParse.c"
+#line 5602 "ascend/compiler/ascParse.c"
     break;
 
   case 311: /* flow_statement: FALLTHRU_TOK  */
-#line 3158 "ascend/compiler/ascParse.y"
+#line 3165 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateFlow(fc_fallthru,NULL);
 	}
-#line 5603 "ascend/compiler/ascParse.c"
+#line 5610 "ascend/compiler/ascParse.c"
     break;
 
   case 312: /* flow_statement: RETURN_TOK  */
-#line 3162 "ascend/compiler/ascParse.y"
+#line 3169 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateFlow(fc_return,NULL);
 	}
-#line 5611 "ascend/compiler/ascParse.c"
+#line 5618 "ascend/compiler/ascParse.c"
     break;
 
   case 313: /* flow_statement: STOP_TOK optional_bracedtext  */
-#line 3166 "ascend/compiler/ascParse.y"
+#line 3173 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateFlow(fc_stop,(yyvsp[0].braced_ptr));
 	}
-#line 5619 "ascend/compiler/ascParse.c"
+#line 5626 "ascend/compiler/ascParse.c"
     break;
 
   case 314: /* use_statement: USE_TOK fname  */
-#line 3173 "ascend/compiler/ascParse.y"
+#line 3180 "ascend/compiler/ascParse.y"
         {
 	  (yyval.statptr) = CreateFNAME((yyvsp[0].nptr));
 	}
-#line 5627 "ascend/compiler/ascParse.c"
+#line 5634 "ascend/compiler/ascParse.c"
     break;
 
   case 315: /* select_statement: SELECT_TOK fvarlist selectlist end  */
-#line 3180 "ascend/compiler/ascParse.y"
+#line 3187 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != SELECT_TOK ) {
 	    WarnMsg_MismatchEnd("SELECT", NULL, (yyvsp[0].int_value), NULL);
@@ -5638,62 +5645,62 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	  g_untrapped_error++;
 	  (yyval.statptr) = NULL;
 	}
-#line 5642 "ascend/compiler/ascParse.c"
+#line 5649 "ascend/compiler/ascParse.c"
     break;
 
   case 316: /* select_statement: SELECT_TOK '(' fvarlist ')' selectlist end  */
-#line 3191 "ascend/compiler/ascParse.y"
+#line 3198 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != SELECT_TOK ) {
 	    WarnMsg_MismatchEnd("SELECT", NULL, (yyvsp[0].int_value), NULL);
 	  }
 	  (yyval.statptr) = CreateSELECT((yyvsp[-3].lptr),(yyvsp[-1].septr));
 	}
-#line 5653 "ascend/compiler/ascParse.c"
+#line 5660 "ascend/compiler/ascParse.c"
     break;
 
   case 317: /* selectlist: selectlistf  */
-#line 3201 "ascend/compiler/ascParse.y"
+#line 3208 "ascend/compiler/ascParse.y"
         {
 	  (yyval.septr) = ReverseSelectCases((yyvsp[0].septr));
 	}
-#line 5661 "ascend/compiler/ascParse.c"
+#line 5668 "ascend/compiler/ascParse.c"
     break;
 
   case 318: /* selectlistf: CASE_TOK set ':' fstatements  */
-#line 3208 "ascend/compiler/ascParse.y"
+#line 3215 "ascend/compiler/ascParse.y"
         {
 	  (yyval.septr) = CreateSelect((yyvsp[-2].sptr),(yyvsp[0].slptr));
 	}
-#line 5669 "ascend/compiler/ascParse.c"
+#line 5676 "ascend/compiler/ascParse.c"
     break;
 
   case 319: /* selectlistf: OTHERWISE_TOK ':' fstatements  */
-#line 3212 "ascend/compiler/ascParse.y"
+#line 3219 "ascend/compiler/ascParse.y"
         {
 	  (yyval.septr) = CreateSelect(NULL,(yyvsp[0].slptr));
 	}
-#line 5677 "ascend/compiler/ascParse.c"
+#line 5684 "ascend/compiler/ascParse.c"
     break;
 
   case 320: /* selectlistf: selectlistf CASE_TOK set ':' fstatements  */
-#line 3216 "ascend/compiler/ascParse.y"
+#line 3223 "ascend/compiler/ascParse.y"
         {
 	  (yyval.septr) = LinkSelectCases(CreateSelect((yyvsp[-2].sptr),(yyvsp[0].slptr)),(yyvsp[-4].septr));
 	}
-#line 5685 "ascend/compiler/ascParse.c"
+#line 5692 "ascend/compiler/ascParse.c"
     break;
 
   case 321: /* selectlistf: selectlistf OTHERWISE_TOK ':' fstatements  */
-#line 3220 "ascend/compiler/ascParse.y"
+#line 3227 "ascend/compiler/ascParse.y"
         {
 	  (yyval.septr) = LinkSelectCases(CreateSelect(NULL,(yyvsp[0].slptr)),(yyvsp[-3].septr));
 	}
-#line 5693 "ascend/compiler/ascParse.c"
+#line 5700 "ascend/compiler/ascParse.c"
     break;
 
   case 322: /* switch_statement: SWITCH_TOK fvarlist switchlist end  */
-#line 3227 "ascend/compiler/ascParse.y"
+#line 3234 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != SWITCH_TOK ) {
 	    WarnMsg_MismatchEnd("SWITCH", NULL, (yyvsp[0].int_value), NULL);
@@ -5704,73 +5711,73 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	  g_untrapped_error++;
 	  (yyval.statptr) = NULL;
 	}
-#line 5708 "ascend/compiler/ascParse.c"
+#line 5715 "ascend/compiler/ascParse.c"
     break;
 
   case 323: /* switch_statement: SWITCH_TOK '(' fvarlist ')' switchlist end  */
-#line 3238 "ascend/compiler/ascParse.y"
+#line 3245 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != SWITCH_TOK ) {
 	    WarnMsg_MismatchEnd("SWITCH", NULL, (yyvsp[0].int_value), NULL);
 	  }
 	  (yyval.statptr) = CreateSWITCH((yyvsp[-3].lptr),(yyvsp[-1].swptr));
 	}
-#line 5719 "ascend/compiler/ascParse.c"
+#line 5726 "ascend/compiler/ascParse.c"
     break;
 
   case 324: /* switchlist: switchlistf  */
-#line 3248 "ascend/compiler/ascParse.y"
+#line 3255 "ascend/compiler/ascParse.y"
         {
 	  (yyval.swptr) = ReverseSwitchCases((yyvsp[0].swptr));
 	}
-#line 5727 "ascend/compiler/ascParse.c"
+#line 5734 "ascend/compiler/ascParse.c"
     break;
 
   case 325: /* switchlistf: CASE_TOK set ':' fstatements  */
-#line 3255 "ascend/compiler/ascParse.y"
+#line 3262 "ascend/compiler/ascParse.y"
         {
 	  (yyval.swptr) = CreateSwitch((yyvsp[-2].sptr),(yyvsp[0].slptr));
 	}
-#line 5735 "ascend/compiler/ascParse.c"
+#line 5742 "ascend/compiler/ascParse.c"
     break;
 
   case 326: /* switchlistf: OTHERWISE_TOK ':' fstatements  */
-#line 3259 "ascend/compiler/ascParse.y"
+#line 3266 "ascend/compiler/ascParse.y"
         {
 	  (yyval.swptr) = CreateSwitch(NULL,(yyvsp[0].slptr));
 	}
-#line 5743 "ascend/compiler/ascParse.c"
+#line 5750 "ascend/compiler/ascParse.c"
     break;
 
   case 327: /* switchlistf: switchlistf CASE_TOK set ':' fstatements  */
-#line 3263 "ascend/compiler/ascParse.y"
+#line 3270 "ascend/compiler/ascParse.y"
         {
 	  (yyval.swptr) = LinkSwitchCases(CreateSwitch((yyvsp[-2].sptr),(yyvsp[0].slptr)),(yyvsp[-4].swptr));
 	}
-#line 5751 "ascend/compiler/ascParse.c"
+#line 5758 "ascend/compiler/ascParse.c"
     break;
 
   case 328: /* switchlistf: switchlistf OTHERWISE_TOK ':' fstatements  */
-#line 3267 "ascend/compiler/ascParse.y"
+#line 3274 "ascend/compiler/ascParse.y"
         {
 	  (yyval.swptr) = LinkSwitchCases(CreateSwitch(NULL,(yyvsp[0].slptr)),(yyvsp[-3].swptr));
 	}
-#line 5759 "ascend/compiler/ascParse.c"
+#line 5766 "ascend/compiler/ascParse.c"
     break;
 
   case 329: /* conditional_statement: CONDITIONAL_TOK fstatements end  */
-#line 3274 "ascend/compiler/ascParse.y"
+#line 3281 "ascend/compiler/ascParse.y"
         {
 	  if( (yyvsp[0].int_value) != CONDITIONAL_TOK ) {
 	    WarnMsg_MismatchEnd("CONDITIONAL", NULL, (yyvsp[0].int_value), NULL);
 	  }
 	  (yyval.statptr) = CreateCOND((yyvsp[-1].slptr));
 	}
-#line 5770 "ascend/compiler/ascParse.c"
+#line 5777 "ascend/compiler/ascParse.c"
     break;
 
   case 330: /* notes_statement: NOTES_TOK notes_body end  */
-#line 3284 "ascend/compiler/ascParse.y"
+#line 3291 "ascend/compiler/ascParse.y"
         {
 	  /*  All processing of notes takes place on the notes_body here.
 	   *  Notes should NOT be added to the statement list.
@@ -5804,11 +5811,11 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	  }
 	  (yyval.statptr) = NULL;
 	}
-#line 5808 "ascend/compiler/ascParse.c"
+#line 5815 "ascend/compiler/ascParse.c"
     break;
 
   case 331: /* notes_body: SYMBOL_TOK noteslist  */
-#line 3321 "ascend/compiler/ascParse.y"
+#line 3328 "ascend/compiler/ascParse.y"
         {
 	  /*  At this point we have the "language", the names of the
 	   *  objects we are explaining, and the explanation/notes itself.
@@ -5817,11 +5824,11 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	  assert((yyval.notesptr)->lang == NULL);
 	  (yyval.notesptr)->lang = (yyvsp[-1].sym_ptr);
 	}
-#line 5821 "ascend/compiler/ascParse.c"
+#line 5828 "ascend/compiler/ascParse.c"
     break;
 
   case 332: /* notes_body: notes_body SYMBOL_TOK noteslist  */
-#line 3330 "ascend/compiler/ascParse.y"
+#line 3337 "ascend/compiler/ascParse.y"
         {
 	  struct NoteTmp *nt;
 	  (yyval.notesptr) = (yyvsp[-2].notesptr);
@@ -5833,30 +5840,30 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	  }
 	  LinkNoteTmp(nt,(yyvsp[0].notesptr));
 	}
-#line 5837 "ascend/compiler/ascParse.c"
+#line 5844 "ascend/compiler/ascParse.c"
     break;
 
   case 333: /* noteslist: fvarlist BRACEDTEXT_TOK  */
-#line 3345 "ascend/compiler/ascParse.y"
+#line 3352 "ascend/compiler/ascParse.y"
         {
 	  (yyval.notesptr) = CreateNoteTmp(NULL, AddBraceChar((yyvsp[0].braced_ptr),NULL),
 	                     (void *)(yyvsp[-1].lptr), LineNum());
 	}
-#line 5846 "ascend/compiler/ascParse.c"
+#line 5853 "ascend/compiler/ascParse.c"
     break;
 
   case 334: /* noteslist: noteslist fvarlist BRACEDTEXT_TOK  */
-#line 3350 "ascend/compiler/ascParse.y"
+#line 3357 "ascend/compiler/ascParse.y"
         {
 	  (yyval.notesptr) = CreateNoteTmp(NULL, AddBraceChar((yyvsp[0].braced_ptr),NULL),
 	                     (void *)(yyvsp[-1].lptr), LineNum());
 	  LinkNoteTmp((yyval.notesptr),(yyvsp[-2].notesptr));
 	}
-#line 5856 "ascend/compiler/ascParse.c"
+#line 5863 "ascend/compiler/ascParse.c"
     break;
 
   case 335: /* fvarlist: varlist  */
-#line 3359 "ascend/compiler/ascParse.y"
+#line 3366 "ascend/compiler/ascParse.y"
         {
 	  /*
 	   * Reversing the variable list is now essential to deal with
@@ -5864,28 +5871,28 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	   */
 	  (yyval.lptr) = ReverseVariableList((yyvsp[0].lptr));
 	}
-#line 5868 "ascend/compiler/ascParse.c"
+#line 5875 "ascend/compiler/ascParse.c"
     break;
 
   case 336: /* varlist: fname  */
-#line 3370 "ascend/compiler/ascParse.y"
+#line 3377 "ascend/compiler/ascParse.y"
         {
 	  (yyval.lptr) = CreateVariableNode((yyvsp[0].nptr));
 	}
-#line 5876 "ascend/compiler/ascParse.c"
+#line 5883 "ascend/compiler/ascParse.c"
     break;
 
   case 337: /* varlist: varlist ',' fname  */
-#line 3374 "ascend/compiler/ascParse.y"
+#line 3381 "ascend/compiler/ascParse.y"
         {
 	  (yyval.lptr) = CreateVariableNode((yyvsp[0].nptr));
 	  LinkVariableNodes((yyval.lptr),(yyvsp[-2].lptr));
 	}
-#line 5885 "ascend/compiler/ascParse.c"
+#line 5892 "ascend/compiler/ascParse.c"
     break;
 
   case 338: /* varlist: varlist fname  */
-#line 3379 "ascend/compiler/ascParse.y"
+#line 3386 "ascend/compiler/ascParse.y"
         {
 	  ErrMsg_CommaName("name",(yyvsp[0].nptr));
 	  (yyval.lptr) = CreateVariableNode((yyvsp[0].nptr));
@@ -5895,63 +5902,63 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	   */
 	  g_untrapped_error++;
 	}
-#line 5899 "ascend/compiler/ascParse.c"
+#line 5906 "ascend/compiler/ascParse.c"
     break;
 
   case 339: /* method_fvarlist: method_varlist  */
-#line 3392 "ascend/compiler/ascParse.y"
+#line 3399 "ascend/compiler/ascParse.y"
         {
 	  (yyval.lptr) = ReverseVariableList((yyvsp[0].lptr));
 	}
-#line 5907 "ascend/compiler/ascParse.c"
+#line 5914 "ascend/compiler/ascParse.c"
     break;
 
   case 340: /* method_varlist: fvarref  */
-#line 3399 "ascend/compiler/ascParse.y"
+#line 3406 "ascend/compiler/ascParse.y"
         {
 	  (yyval.lptr) = CreateVariableNode((yyvsp[0].nptr));
 	}
-#line 5915 "ascend/compiler/ascParse.c"
+#line 5922 "ascend/compiler/ascParse.c"
     break;
 
   case 341: /* method_varlist: method_varlist ',' fvarref  */
-#line 3403 "ascend/compiler/ascParse.y"
+#line 3410 "ascend/compiler/ascParse.y"
         {
 	  (yyval.lptr) = CreateVariableNode((yyvsp[0].nptr));
 	  LinkVariableNodes((yyval.lptr),(yyvsp[-2].lptr));
 	}
-#line 5924 "ascend/compiler/ascParse.c"
+#line 5931 "ascend/compiler/ascParse.c"
     break;
 
   case 342: /* method_varlist: method_varlist fvarref  */
-#line 3408 "ascend/compiler/ascParse.y"
+#line 3415 "ascend/compiler/ascParse.y"
         {
 	  ErrMsg_CommaName("name",(yyvsp[0].nptr));
 	  (yyval.lptr) = CreateVariableNode((yyvsp[0].nptr));
 	  LinkVariableNodes((yyval.lptr),(yyvsp[-1].lptr));
 	  g_untrapped_error++;
 	}
-#line 5935 "ascend/compiler/ascParse.c"
+#line 5942 "ascend/compiler/ascParse.c"
     break;
 
   case 343: /* fvarref: fname  */
-#line 3418 "ascend/compiler/ascParse.y"
+#line 3425 "ascend/compiler/ascParse.y"
         {
 	  (yyval.nptr) = (yyvsp[0].nptr);
 	}
-#line 5943 "ascend/compiler/ascParse.c"
+#line 5950 "ascend/compiler/ascParse.c"
     break;
 
   case 344: /* fvarref: DERIV_TOK '(' fname ')'  */
-#line 3422 "ascend/compiler/ascParse.y"
+#line 3429 "ascend/compiler/ascParse.y"
         {
 	  (yyval.nptr) = CreateDerivativeRefName((yyvsp[-1].nptr));
 	}
-#line 5951 "ascend/compiler/ascParse.c"
+#line 5958 "ascend/compiler/ascParse.c"
     break;
 
   case 345: /* fname: name optional_notes  */
-#line 3429 "ascend/compiler/ascParse.y"
+#line 3436 "ascend/compiler/ascParse.y"
         {
 	  symchar *simple;
 	  void *data;
@@ -5968,37 +5975,37 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	                           LineNum(), data, nd));
 	  }
 	}
-#line 5972 "ascend/compiler/ascParse.c"
+#line 5979 "ascend/compiler/ascParse.c"
     break;
 
   case 346: /* name: IDENTIFIER_TOK  */
-#line 3449 "ascend/compiler/ascParse.y"
+#line 3456 "ascend/compiler/ascParse.y"
         {
 	  (yyval.nptr) = CreateIdName((yyvsp[0].id_ptr));
 	}
-#line 5980 "ascend/compiler/ascParse.c"
+#line 5987 "ascend/compiler/ascParse.c"
     break;
 
   case 347: /* name: name '.' IDENTIFIER_TOK  */
-#line 3453 "ascend/compiler/ascParse.y"
+#line 3460 "ascend/compiler/ascParse.y"
         {
 	  (yyval.nptr) = CreateIdName((yyvsp[0].id_ptr));
 	  LinkNames((yyval.nptr),(yyvsp[-2].nptr));
 	}
-#line 5989 "ascend/compiler/ascParse.c"
+#line 5996 "ascend/compiler/ascParse.c"
     break;
 
   case 348: /* name: name '.' DERIV_TOK  */
-#line 3458 "ascend/compiler/ascParse.y"
+#line 3465 "ascend/compiler/ascParse.y"
         {
 	  (yyval.nptr) = CreateIdName(AddSymbol("der"));
 	  LinkNames((yyval.nptr),(yyvsp[-2].nptr));
 	}
-#line 5998 "ascend/compiler/ascParse.c"
+#line 6005 "ascend/compiler/ascParse.c"
     break;
 
   case 349: /* name: name '[' set ']'  */
-#line 3463 "ascend/compiler/ascParse.y"
+#line 3470 "ascend/compiler/ascParse.y"
         {
 	  if ((yyvsp[-1].sptr) == NULL) {
 	    error_reporter_current_line(ASC_USER_ERROR,"syntax error: Empty set in name definition, name:");
@@ -6010,266 +6017,266 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	    LinkNames((yyval.nptr),(yyvsp[-3].nptr));
 	  }
 	}
-#line 6014 "ascend/compiler/ascParse.c"
+#line 6021 "ascend/compiler/ascParse.c"
     break;
 
   case 350: /* end: END_TOK CONDITIONAL_TOK  */
-#line 3478 "ascend/compiler/ascParse.y"
+#line 3485 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = CONDITIONAL_TOK;
 	}
-#line 6023 "ascend/compiler/ascParse.c"
+#line 6030 "ascend/compiler/ascParse.c"
     break;
 
   case 351: /* end: END_TOK FOR_TOK  */
-#line 3483 "ascend/compiler/ascParse.y"
+#line 3490 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = FOR_TOK;
 	}
-#line 6032 "ascend/compiler/ascParse.c"
+#line 6039 "ascend/compiler/ascParse.c"
     break;
 
   case 352: /* end: END_TOK IF_TOK  */
-#line 3488 "ascend/compiler/ascParse.y"
+#line 3495 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = IF_TOK;
 	}
-#line 6041 "ascend/compiler/ascParse.c"
+#line 6048 "ascend/compiler/ascParse.c"
     break;
 
   case 353: /* end: END_TOK INTERACTIVE_TOK  */
-#line 3493 "ascend/compiler/ascParse.y"
+#line 3500 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = INTERACTIVE_TOK;
 	}
-#line 6050 "ascend/compiler/ascParse.c"
+#line 6057 "ascend/compiler/ascParse.c"
     break;
 
   case 354: /* end: END_TOK METHODS_TOK  */
-#line 3498 "ascend/compiler/ascParse.y"
+#line 3505 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = METHODS_TOK;
 	}
-#line 6059 "ascend/compiler/ascParse.c"
+#line 6066 "ascend/compiler/ascParse.c"
     break;
 
   case 355: /* end: END_TOK NOTES_TOK  */
-#line 3503 "ascend/compiler/ascParse.y"
+#line 3510 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = NOTES_TOK;
 	}
-#line 6068 "ascend/compiler/ascParse.c"
+#line 6075 "ascend/compiler/ascParse.c"
     break;
 
   case 356: /* end: END_TOK SELECT_TOK  */
-#line 3508 "ascend/compiler/ascParse.y"
+#line 3515 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = SELECT_TOK;
 	}
-#line 6077 "ascend/compiler/ascParse.c"
+#line 6084 "ascend/compiler/ascParse.c"
     break;
 
   case 357: /* end: END_TOK SWITCH_TOK  */
-#line 3513 "ascend/compiler/ascParse.y"
+#line 3520 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = SWITCH_TOK;
 	}
-#line 6086 "ascend/compiler/ascParse.c"
+#line 6093 "ascend/compiler/ascParse.c"
     break;
 
   case 358: /* end: END_TOK UNITS_TOK  */
-#line 3518 "ascend/compiler/ascParse.y"
+#line 3525 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = UNITS_TOK;
 	}
-#line 6095 "ascend/compiler/ascParse.c"
+#line 6102 "ascend/compiler/ascParse.c"
     break;
 
   case 359: /* end: END_TOK GLOBAL_TOK  */
-#line 3523 "ascend/compiler/ascParse.y"
+#line 3530 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = GLOBAL_TOK;
 	}
-#line 6104 "ascend/compiler/ascParse.c"
+#line 6111 "ascend/compiler/ascParse.c"
     break;
 
   case 360: /* end: END_TOK WHEN_TOK  */
-#line 3528 "ascend/compiler/ascParse.y"
+#line 3535 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = WHEN_TOK;
 	}
-#line 6113 "ascend/compiler/ascParse.c"
+#line 6120 "ascend/compiler/ascParse.c"
     break;
 
   case 361: /* end: END_TOK WHILE_TOK  */
-#line 3533 "ascend/compiler/ascParse.y"
+#line 3540 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = WHILE_TOK;
 	}
-#line 6122 "ascend/compiler/ascParse.c"
+#line 6129 "ascend/compiler/ascParse.c"
     break;
 
   case 362: /* end: END_TOK IDENTIFIER_TOK  */
-#line 3538 "ascend/compiler/ascParse.y"
+#line 3545 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = (yyvsp[0].id_ptr);
 	  (yyval.int_value) = IDENTIFIER_TOK;
 	}
-#line 6131 "ascend/compiler/ascParse.c"
+#line 6138 "ascend/compiler/ascParse.c"
     break;
 
   case 363: /* end: END_TOK  */
-#line 3543 "ascend/compiler/ascParse.y"
+#line 3550 "ascend/compiler/ascParse.y"
         {
 	  g_end_identifier = NULL;
 	  (yyval.int_value) = END_TOK;
 	}
-#line 6140 "ascend/compiler/ascParse.c"
+#line 6147 "ascend/compiler/ascParse.c"
     break;
 
   case 364: /* optional_bracedtext: %empty  */
-#line 3551 "ascend/compiler/ascParse.y"
+#line 3558 "ascend/compiler/ascParse.y"
         {
 	  (yyval.braced_ptr) = NULL;
 	}
-#line 6148 "ascend/compiler/ascParse.c"
+#line 6155 "ascend/compiler/ascParse.c"
     break;
 
   case 365: /* optional_bracedtext: BRACEDTEXT_TOK  */
-#line 3555 "ascend/compiler/ascParse.y"
+#line 3562 "ascend/compiler/ascParse.y"
         {
 	  (yyval.braced_ptr) = (yyvsp[0].braced_ptr);
 	}
-#line 6156 "ascend/compiler/ascParse.c"
+#line 6163 "ascend/compiler/ascParse.c"
     break;
 
   case 366: /* optional_notes: %empty  */
-#line 3562 "ascend/compiler/ascParse.y"
+#line 3569 "ascend/compiler/ascParse.y"
         {
 	  (yyval.dquote_ptr) = NULL;
 	}
-#line 6164 "ascend/compiler/ascParse.c"
+#line 6171 "ascend/compiler/ascParse.c"
     break;
 
   case 367: /* optional_notes: DQUOTE_TOK  */
-#line 3566 "ascend/compiler/ascParse.y"
+#line 3573 "ascend/compiler/ascParse.y"
         {
 	  (yyval.dquote_ptr) = (yyvsp[0].dquote_ptr);
 	}
-#line 6172 "ascend/compiler/ascParse.c"
+#line 6179 "ascend/compiler/ascParse.c"
     break;
 
   case 368: /* set: setexprlist  */
-#line 3573 "ascend/compiler/ascParse.y"
+#line 3580 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sptr) = ReverseSetList((yyvsp[0].sptr));
 	}
-#line 6180 "ascend/compiler/ascParse.c"
+#line 6187 "ascend/compiler/ascParse.c"
     break;
 
   case 369: /* set: %empty  */
-#line 3577 "ascend/compiler/ascParse.y"
+#line 3584 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sptr) = NULL;
 	}
-#line 6188 "ascend/compiler/ascParse.c"
+#line 6195 "ascend/compiler/ascParse.c"
     break;
 
   case 370: /* setexprlist: expr  */
-#line 3584 "ascend/compiler/ascParse.y"
+#line 3591 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sptr) = CreateSingleSet((yyvsp[0].eptr));
 	}
-#line 6196 "ascend/compiler/ascParse.c"
+#line 6203 "ascend/compiler/ascParse.c"
     break;
 
   case 371: /* setexprlist: '*'  */
-#line 3588 "ascend/compiler/ascParse.y"
+#line 3595 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sptr) = CreateSingleSet(CreateAnyExpr());
 	}
-#line 6204 "ascend/compiler/ascParse.c"
+#line 6211 "ascend/compiler/ascParse.c"
     break;
 
   case 372: /* setexprlist: expr DOTDOT_TOK expr  */
-#line 3592 "ascend/compiler/ascParse.y"
+#line 3599 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sptr) = CreateRangeSet((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6212 "ascend/compiler/ascParse.c"
+#line 6219 "ascend/compiler/ascParse.c"
     break;
 
   case 373: /* setexprlist: setexprlist ',' expr  */
-#line 3596 "ascend/compiler/ascParse.y"
+#line 3603 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sptr) = CreateSingleSet((yyvsp[0].eptr));
 	  LinkSets((yyval.sptr),(yyvsp[-2].sptr));
 	}
-#line 6221 "ascend/compiler/ascParse.c"
+#line 6228 "ascend/compiler/ascParse.c"
     break;
 
   case 374: /* setexprlist: setexprlist ',' '*'  */
-#line 3601 "ascend/compiler/ascParse.y"
+#line 3608 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sptr) = CreateSingleSet(CreateAnyExpr());
 	  LinkSets((yyval.sptr),(yyvsp[-2].sptr));
 	}
-#line 6230 "ascend/compiler/ascParse.c"
+#line 6237 "ascend/compiler/ascParse.c"
     break;
 
   case 375: /* setexprlist: setexprlist ',' expr DOTDOT_TOK expr  */
-#line 3606 "ascend/compiler/ascParse.y"
+#line 3613 "ascend/compiler/ascParse.y"
         {
 	  (yyval.sptr) = CreateRangeSet((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	  LinkSets((yyval.sptr),(yyvsp[-4].sptr));
 	}
-#line 6239 "ascend/compiler/ascParse.c"
+#line 6246 "ascend/compiler/ascParse.c"
     break;
 
   case 376: /* number: INTEGER_TOK  */
-#line 3614 "ascend/compiler/ascParse.y"
+#line 3621 "ascend/compiler/ascParse.y"
         {
 	  (yyval.real_value) = (yyvsp[0].int_value);
 	  g_constant_type = LONGCONSTANT;
 	  g_default_dim_ptr = Dimensionless();
 	  g_number_units = NULL;
 	}
-#line 6250 "ascend/compiler/ascParse.c"
+#line 6257 "ascend/compiler/ascParse.c"
     break;
 
   case 377: /* number: realnumber  */
-#line 3621 "ascend/compiler/ascParse.y"
+#line 3628 "ascend/compiler/ascParse.y"
         {
 	  (yyval.real_value) = (yyvsp[0].real_value);
 	  g_constant_type = DOUBLECONSTANT;
 	  g_default_dim_ptr = g_dim_ptr;
 	}
-#line 6260 "ascend/compiler/ascParse.c"
+#line 6267 "ascend/compiler/ascParse.c"
     break;
 
   case 378: /* realnumber: REAL_TOK opunits  */
-#line 3630 "ascend/compiler/ascParse.y"
+#line 3637 "ascend/compiler/ascParse.y"
         {
 	  (yyval.real_value) = (yyvsp[-1].real_value)*(yyvsp[0].real_value);
 	  g_number_units = g_parsed_units;
 	}
-#line 6269 "ascend/compiler/ascParse.c"
+#line 6276 "ascend/compiler/ascParse.c"
     break;
 
   case 379: /* realnumber: INTEGER_TOK BRACEDTEXT_TOK  */
-#line 3635 "ascend/compiler/ascParse.y"
+#line 3642 "ascend/compiler/ascParse.y"
         {
 	  unsigned long pos;
 	  int error_code;
@@ -6290,21 +6297,21 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	  }
 	  g_number_units = g_parsed_units;
 	}
-#line 6294 "ascend/compiler/ascParse.c"
+#line 6301 "ascend/compiler/ascParse.c"
     break;
 
   case 380: /* opunits: %empty  */
-#line 3659 "ascend/compiler/ascParse.y"
+#line 3666 "ascend/compiler/ascParse.y"
         {
 	  g_dim_ptr = Dimensionless();
 	  g_parsed_units = NULL;
 	  (yyval.real_value) = 1.0;
 	}
-#line 6304 "ascend/compiler/ascParse.c"
+#line 6311 "ascend/compiler/ascParse.c"
     break;
 
   case 381: /* opunits: BRACEDTEXT_TOK  */
-#line 3665 "ascend/compiler/ascParse.y"
+#line 3672 "ascend/compiler/ascParse.y"
         {
 	  unsigned long pos;
 	  int error_code;
@@ -6324,367 +6331,367 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	    g_untrapped_error++;
 	  }
 	}
-#line 6328 "ascend/compiler/ascParse.c"
+#line 6335 "ascend/compiler/ascParse.c"
     break;
 
   case 382: /* dims: DIMENSION_TOK dimensions  */
-#line 3688 "ascend/compiler/ascParse.y"
+#line 3695 "ascend/compiler/ascParse.y"
         {
 	  (yyval.dimp) = (yyvsp[0].dimp);
 	}
-#line 6336 "ascend/compiler/ascParse.c"
+#line 6343 "ascend/compiler/ascParse.c"
     break;
 
   case 383: /* dims: DIMENSIONLESS_TOK  */
-#line 3692 "ascend/compiler/ascParse.y"
+#line 3699 "ascend/compiler/ascParse.y"
         {
 	  (yyval.dimp) = Dimensionless();
 	}
-#line 6344 "ascend/compiler/ascParse.c"
+#line 6351 "ascend/compiler/ascParse.c"
     break;
 
   case 384: /* dims: %empty  */
-#line 3696 "ascend/compiler/ascParse.y"
-        {
-	  (yyval.dimp) = WildDimension();
-	}
-#line 6352 "ascend/compiler/ascParse.c"
-    break;
-
-  case 385: /* dimensions: '*'  */
 #line 3703 "ascend/compiler/ascParse.y"
         {
 	  (yyval.dimp) = WildDimension();
 	}
-#line 6360 "ascend/compiler/ascParse.c"
+#line 6359 "ascend/compiler/ascParse.c"
+    break;
+
+  case 385: /* dimensions: '*'  */
+#line 3710 "ascend/compiler/ascParse.y"
+        {
+	  (yyval.dimp) = WildDimension();
+	}
+#line 6367 "ascend/compiler/ascParse.c"
     break;
 
   case 386: /* dimensions: dimexpr  */
-#line 3707 "ascend/compiler/ascParse.y"
+#line 3714 "ascend/compiler/ascParse.y"
         {
 	  (yyval.dimp) = FindOrAddDimen(&((yyvsp[0].dimen)));
 	}
-#line 6368 "ascend/compiler/ascParse.c"
+#line 6375 "ascend/compiler/ascParse.c"
     break;
 
   case 387: /* dimexpr: IDENTIFIER_TOK  */
-#line 3714 "ascend/compiler/ascParse.y"
+#line 3721 "ascend/compiler/ascParse.y"
         {
 	  ParseDim(&((yyval.dimen)),SCP((yyvsp[0].id_ptr)));
 	}
-#line 6376 "ascend/compiler/ascParse.c"
+#line 6383 "ascend/compiler/ascParse.c"
     break;
 
   case 388: /* dimexpr: INTEGER_TOK  */
-#line 3718 "ascend/compiler/ascParse.y"
+#line 3725 "ascend/compiler/ascParse.y"
         {
 	  ClearDimensions(&((yyval.dimen)));
 	}
-#line 6384 "ascend/compiler/ascParse.c"
+#line 6391 "ascend/compiler/ascParse.c"
     break;
 
   case 389: /* dimexpr: dimexpr '/' dimexpr  */
-#line 3722 "ascend/compiler/ascParse.y"
+#line 3729 "ascend/compiler/ascParse.y"
         {
 	  (yyval.dimen) = SubDimensions(&((yyvsp[-2].dimen)),&((yyvsp[0].dimen)));
 	}
-#line 6392 "ascend/compiler/ascParse.c"
+#line 6399 "ascend/compiler/ascParse.c"
     break;
 
   case 390: /* dimexpr: dimexpr '*' dimexpr  */
-#line 3726 "ascend/compiler/ascParse.y"
+#line 3733 "ascend/compiler/ascParse.y"
         {
 	  (yyval.dimen) = AddDimensions(&((yyvsp[-2].dimen)),&((yyvsp[0].dimen)));
 	}
-#line 6400 "ascend/compiler/ascParse.c"
+#line 6407 "ascend/compiler/ascParse.c"
     break;
 
   case 391: /* dimexpr: dimexpr '^' fraction  */
-#line 3730 "ascend/compiler/ascParse.y"
+#line 3737 "ascend/compiler/ascParse.y"
         {
 	  (yyval.dimen) = ScaleDimensions(&((yyvsp[-2].dimen)),(yyvsp[0].frac_value));
 	}
-#line 6408 "ascend/compiler/ascParse.c"
+#line 6415 "ascend/compiler/ascParse.c"
     break;
 
   case 392: /* dimexpr: '(' dimexpr ')'  */
-#line 3734 "ascend/compiler/ascParse.y"
+#line 3741 "ascend/compiler/ascParse.y"
         {
 	  CopyDimensions(&((yyvsp[-1].dimen)),&((yyval.dimen)));
 	}
-#line 6416 "ascend/compiler/ascParse.c"
+#line 6423 "ascend/compiler/ascParse.c"
     break;
 
   case 393: /* fraction: optional_sign fractail  */
-#line 3741 "ascend/compiler/ascParse.y"
+#line 3748 "ascend/compiler/ascParse.y"
         {
 	  (yyval.frac_value) = (yyvsp[-1].int_value) ? NegateF((yyvsp[0].frac_value)) : (yyvsp[0].frac_value);
 	}
-#line 6424 "ascend/compiler/ascParse.c"
+#line 6431 "ascend/compiler/ascParse.c"
     break;
 
   case 394: /* fractail: INTEGER_TOK  */
-#line 3748 "ascend/compiler/ascParse.y"
+#line 3755 "ascend/compiler/ascParse.y"
         {
 	  (yyval.frac_value) = CreateFraction((short)(yyvsp[0].int_value),(short)1);
 	}
-#line 6432 "ascend/compiler/ascParse.c"
+#line 6439 "ascend/compiler/ascParse.c"
     break;
 
   case 395: /* fractail: '(' INTEGER_TOK '/' INTEGER_TOK ')'  */
-#line 3752 "ascend/compiler/ascParse.y"
+#line 3759 "ascend/compiler/ascParse.y"
         {
 	  (yyval.frac_value) = CreateFraction((short)(yyvsp[-3].int_value),(short)(yyvsp[-1].int_value));
 	}
-#line 6440 "ascend/compiler/ascParse.c"
+#line 6447 "ascend/compiler/ascParse.c"
     break;
 
   case 396: /* optional_sign: %empty  */
-#line 3759 "ascend/compiler/ascParse.y"
+#line 3766 "ascend/compiler/ascParse.y"
         {
 	  (yyval.int_value) = 0;
 	}
-#line 6448 "ascend/compiler/ascParse.c"
+#line 6455 "ascend/compiler/ascParse.c"
     break;
 
   case 397: /* optional_sign: '+'  */
-#line 3763 "ascend/compiler/ascParse.y"
+#line 3770 "ascend/compiler/ascParse.y"
         {
 	  (yyval.int_value) = 0;
 	}
-#line 6456 "ascend/compiler/ascParse.c"
+#line 6463 "ascend/compiler/ascParse.c"
     break;
 
   case 398: /* optional_sign: '-'  */
-#line 3767 "ascend/compiler/ascParse.y"
+#line 3774 "ascend/compiler/ascParse.y"
         {
 	  (yyval.int_value) = 1;
 	}
-#line 6464 "ascend/compiler/ascParse.c"
+#line 6471 "ascend/compiler/ascParse.c"
     break;
 
   case 399: /* expr: INTEGER_TOK  */
-#line 3774 "ascend/compiler/ascParse.y"
+#line 3781 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateIntExpr((yyvsp[0].int_value));
 	}
-#line 6472 "ascend/compiler/ascParse.c"
+#line 6479 "ascend/compiler/ascParse.c"
     break;
 
   case 400: /* expr: MAXINTEGER_TOK  */
-#line 3778 "ascend/compiler/ascParse.y"
+#line 3785 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateIntExpr(LONG_MAX-1);
 	}
-#line 6480 "ascend/compiler/ascParse.c"
+#line 6487 "ascend/compiler/ascParse.c"
     break;
 
   case 401: /* expr: realnumber  */
-#line 3782 "ascend/compiler/ascParse.y"
+#line 3789 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateRealExpr((yyvsp[0].real_value),g_dim_ptr);
 	}
-#line 6488 "ascend/compiler/ascParse.c"
+#line 6495 "ascend/compiler/ascParse.c"
     break;
 
   case 402: /* expr: MAXREAL_TOK  */
-#line 3786 "ascend/compiler/ascParse.y"
+#line 3793 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateRealExpr(DBL_MAX/(1+1e-15),Dimensionless());
 	}
-#line 6496 "ascend/compiler/ascParse.c"
+#line 6503 "ascend/compiler/ascParse.c"
     break;
 
   case 403: /* expr: TRUE_TOK  */
-#line 3790 "ascend/compiler/ascParse.y"
+#line 3797 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateTrueExpr();
 	}
-#line 6504 "ascend/compiler/ascParse.c"
+#line 6511 "ascend/compiler/ascParse.c"
     break;
 
   case 404: /* expr: FALSE_TOK  */
-#line 3794 "ascend/compiler/ascParse.y"
+#line 3801 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateFalseExpr();
 	}
-#line 6512 "ascend/compiler/ascParse.c"
+#line 6519 "ascend/compiler/ascParse.c"
     break;
 
   case 405: /* expr: ANY_TOK  */
-#line 3798 "ascend/compiler/ascParse.y"
+#line 3805 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateAnyExpr();
 	}
-#line 6520 "ascend/compiler/ascParse.c"
+#line 6527 "ascend/compiler/ascParse.c"
     break;
 
   case 406: /* expr: SYMBOL_TOK  */
-#line 3802 "ascend/compiler/ascParse.y"
+#line 3809 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateSymbolExpr((yyvsp[0].sym_ptr));
 	}
-#line 6528 "ascend/compiler/ascParse.c"
+#line 6535 "ascend/compiler/ascParse.c"
     break;
 
   case 407: /* expr: fname  */
-#line 3806 "ascend/compiler/ascParse.y"
+#line 3813 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateVarExpr((yyvsp[0].nptr));
 	}
-#line 6536 "ascend/compiler/ascParse.c"
+#line 6543 "ascend/compiler/ascParse.c"
     break;
 
   case 408: /* expr: DERIV_TOK '(' fname ')'  */
-#line 3810 "ascend/compiler/ascParse.y"
+#line 3817 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateDiffExpr((yyvsp[-1].nptr));
 	}
-#line 6544 "ascend/compiler/ascParse.c"
+#line 6551 "ascend/compiler/ascParse.c"
     break;
 
   case 409: /* expr: '[' set ']'  */
-#line 3814 "ascend/compiler/ascParse.y"
+#line 3821 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateSetExpr((yyvsp[-1].sptr));
 	}
-#line 6552 "ascend/compiler/ascParse.c"
+#line 6559 "ascend/compiler/ascParse.c"
     break;
 
   case 410: /* expr: expr '+' expr  */
-#line 3818 "ascend/compiler/ascParse.y"
+#line 3825 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_plus));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6561 "ascend/compiler/ascParse.c"
+#line 6568 "ascend/compiler/ascParse.c"
     break;
 
   case 411: /* expr: expr '-' expr  */
-#line 3823 "ascend/compiler/ascParse.y"
+#line 3830 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_minus));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6570 "ascend/compiler/ascParse.c"
+#line 6577 "ascend/compiler/ascParse.c"
     break;
 
   case 412: /* expr: expr '*' expr  */
-#line 3828 "ascend/compiler/ascParse.y"
+#line 3835 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_times));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6579 "ascend/compiler/ascParse.c"
+#line 6586 "ascend/compiler/ascParse.c"
     break;
 
   case 413: /* expr: expr '/' expr  */
-#line 3833 "ascend/compiler/ascParse.y"
+#line 3840 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_divide));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6588 "ascend/compiler/ascParse.c"
+#line 6595 "ascend/compiler/ascParse.c"
     break;
 
   case 414: /* expr: expr '^' expr  */
-#line 3838 "ascend/compiler/ascParse.y"
+#line 3845 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_power));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6597 "ascend/compiler/ascParse.c"
+#line 6604 "ascend/compiler/ascParse.c"
     break;
 
   case 415: /* expr: expr AND_TOK expr  */
-#line 3843 "ascend/compiler/ascParse.y"
+#line 3850 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_and));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6606 "ascend/compiler/ascParse.c"
+#line 6613 "ascend/compiler/ascParse.c"
     break;
 
   case 416: /* expr: expr OR_TOK expr  */
-#line 3848 "ascend/compiler/ascParse.y"
+#line 3855 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_or));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6615 "ascend/compiler/ascParse.c"
+#line 6622 "ascend/compiler/ascParse.c"
     break;
 
   case 417: /* expr: NOT_TOK expr  */
-#line 3853 "ascend/compiler/ascParse.y"
+#line 3860 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_not));
 	}
-#line 6623 "ascend/compiler/ascParse.c"
+#line 6630 "ascend/compiler/ascParse.c"
     break;
 
   case 418: /* expr: expr relop expr  */
-#line 3857 "ascend/compiler/ascParse.y"
+#line 3864 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),(yyvsp[-1].eptr));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6632 "ascend/compiler/ascParse.c"
+#line 6639 "ascend/compiler/ascParse.c"
     break;
 
   case 419: /* expr: expr logrelop expr  */
-#line 3862 "ascend/compiler/ascParse.y"
+#line 3869 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),(yyvsp[-1].eptr));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6641 "ascend/compiler/ascParse.c"
+#line 6648 "ascend/compiler/ascParse.c"
     break;
 
   case 420: /* expr: expr IN_TOK expr  */
-#line 3867 "ascend/compiler/ascParse.y"
+#line 3874 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_in));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6650 "ascend/compiler/ascParse.c"
+#line 6657 "ascend/compiler/ascParse.c"
     break;
 
   case 421: /* expr: expr '|' expr  */
-#line 3872 "ascend/compiler/ascParse.y"
+#line 3879 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_st));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6659 "ascend/compiler/ascParse.c"
+#line 6666 "ascend/compiler/ascParse.c"
     break;
 
   case 422: /* expr: expr SUCHTHAT_TOK expr  */
-#line 3877 "ascend/compiler/ascParse.y"
+#line 3884 "ascend/compiler/ascParse.y"
         {
 	  (yyvsp[0].eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_st));
 	  (yyval.eptr) = JoinExprLists((yyvsp[-2].eptr),(yyvsp[0].eptr));
 	}
-#line 6668 "ascend/compiler/ascParse.c"
+#line 6675 "ascend/compiler/ascParse.c"
     break;
 
   case 423: /* expr: '+' expr  */
-#line 3882 "ascend/compiler/ascParse.y"
+#line 3889 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = (yyvsp[0].eptr);
 	}
-#line 6676 "ascend/compiler/ascParse.c"
+#line 6683 "ascend/compiler/ascParse.c"
     break;
 
   case 424: /* expr: '-' expr  */
-#line 3886 "ascend/compiler/ascParse.y"
+#line 3893 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = JoinExprLists((yyvsp[0].eptr),CreateOpExpr(e_uminus));
 	}
-#line 6684 "ascend/compiler/ascParse.c"
+#line 6691 "ascend/compiler/ascParse.c"
     break;
 
   case 425: /* expr: SATISFIED_TOK '(' expr relop expr ',' realnumber ')'  */
-#line 3890 "ascend/compiler/ascParse.y"
+#line 3897 "ascend/compiler/ascParse.y"
         {
 	  if(!g_classifier_predicate_depth) {
 	    zz_error("SATISFIED(real relation, tolerance) is only supported in CASE IF and APPLIES IF predicates");
@@ -6697,141 +6704,141 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	  (yyval.eptr) = JoinExprLists((yyvsp[-5].eptr),(yyvsp[-3].eptr));
 	  (yyval.eptr) = JoinExprLists((yyval.eptr),CreateSatisfiedExpr(NULL,(yyvsp[-1].real_value),g_dim_ptr));
 	}
-#line 6701 "ascend/compiler/ascParse.c"
+#line 6708 "ascend/compiler/ascParse.c"
     break;
 
   case 426: /* expr: SATISFIED_TOK '(' fname ',' realnumber ')'  */
-#line 3903 "ascend/compiler/ascParse.y"
+#line 3910 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateSatisfiedExpr((yyvsp[-3].nptr),(yyvsp[-1].real_value),g_dim_ptr);
 	}
-#line 6709 "ascend/compiler/ascParse.c"
+#line 6716 "ascend/compiler/ascParse.c"
     break;
 
   case 427: /* expr: SATISFIED_TOK '(' fname ')'  */
-#line 3907 "ascend/compiler/ascParse.y"
+#line 3914 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateSatisfiedExpr((yyvsp[-1].nptr),DBL_MAX,NULL);
 	}
-#line 6717 "ascend/compiler/ascParse.c"
+#line 6724 "ascend/compiler/ascParse.c"
     break;
 
   case 428: /* expr: SUM_TOK '(' set ')'  */
-#line 3911 "ascend/compiler/ascParse.y"
+#line 3918 "ascend/compiler/ascParse.y"
         {
 	  DestroySetList((yyvsp[-1].sptr));
 	  (yyval.eptr) = NULL;
 	  ErrMsg_ParensBrackets("SUM");
 	  g_untrapped_error++;
 	}
-#line 6728 "ascend/compiler/ascParse.c"
+#line 6735 "ascend/compiler/ascParse.c"
     break;
 
   case 429: /* expr: SUM_TOK '[' set ']'  */
-#line 3918 "ascend/compiler/ascParse.y"
+#line 3925 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateBuiltin(e_sum,(yyvsp[-1].sptr));
 	}
-#line 6736 "ascend/compiler/ascParse.c"
+#line 6743 "ascend/compiler/ascParse.c"
     break;
 
   case 430: /* expr: PROD_TOK '(' set ')'  */
-#line 3922 "ascend/compiler/ascParse.y"
+#line 3929 "ascend/compiler/ascParse.y"
         {
 	  DestroySetList((yyvsp[-1].sptr));
 	  (yyval.eptr) = NULL;
 	  ErrMsg_ParensBrackets("PROD");
 	  g_untrapped_error++;
 	}
-#line 6747 "ascend/compiler/ascParse.c"
+#line 6754 "ascend/compiler/ascParse.c"
     break;
 
   case 431: /* expr: PROD_TOK '[' set ']'  */
-#line 3929 "ascend/compiler/ascParse.y"
+#line 3936 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateBuiltin(e_prod,(yyvsp[-1].sptr));
 	}
-#line 6755 "ascend/compiler/ascParse.c"
+#line 6762 "ascend/compiler/ascParse.c"
     break;
 
   case 432: /* expr: UNION_TOK '(' set ')'  */
-#line 3933 "ascend/compiler/ascParse.y"
+#line 3940 "ascend/compiler/ascParse.y"
         {
 	  DestroySetList((yyvsp[-1].sptr));
 	  (yyval.eptr) = NULL;
 	  ErrMsg_ParensBrackets("UNION");
 	  g_untrapped_error++;
 	}
-#line 6766 "ascend/compiler/ascParse.c"
+#line 6773 "ascend/compiler/ascParse.c"
     break;
 
   case 433: /* expr: UNION_TOK '[' set ']'  */
-#line 3940 "ascend/compiler/ascParse.y"
+#line 3947 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateBuiltin(e_union,(yyvsp[-1].sptr));
 	}
-#line 6774 "ascend/compiler/ascParse.c"
+#line 6781 "ascend/compiler/ascParse.c"
     break;
 
   case 434: /* expr: INTERSECTION_TOK '(' set ')'  */
-#line 3944 "ascend/compiler/ascParse.y"
+#line 3951 "ascend/compiler/ascParse.y"
         {
 	  DestroySetList((yyvsp[-1].sptr));
 	  (yyval.eptr) = NULL;
 	  ErrMsg_ParensBrackets("INTERSECTION");
 	  g_untrapped_error++;
 	}
-#line 6785 "ascend/compiler/ascParse.c"
+#line 6792 "ascend/compiler/ascParse.c"
     break;
 
   case 435: /* expr: INTERSECTION_TOK '[' set ']'  */
-#line 3951 "ascend/compiler/ascParse.y"
+#line 3958 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateBuiltin(e_inter,(yyvsp[-1].sptr));
 	}
-#line 6793 "ascend/compiler/ascParse.c"
+#line 6800 "ascend/compiler/ascParse.c"
     break;
 
   case 436: /* expr: CARD_TOK '(' set ')'  */
-#line 3955 "ascend/compiler/ascParse.y"
+#line 3962 "ascend/compiler/ascParse.y"
         {
 	  DestroySetList((yyvsp[-1].sptr));
 	  (yyval.eptr) = NULL;
 	  ErrMsg_ParensBrackets("CARD");
 	  g_untrapped_error++;
 	}
-#line 6804 "ascend/compiler/ascParse.c"
+#line 6811 "ascend/compiler/ascParse.c"
     break;
 
   case 437: /* expr: CARD_TOK '[' set ']'  */
-#line 3962 "ascend/compiler/ascParse.y"
+#line 3969 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateBuiltin(e_card,(yyvsp[-1].sptr));
 	}
-#line 6812 "ascend/compiler/ascParse.c"
+#line 6819 "ascend/compiler/ascParse.c"
     break;
 
   case 438: /* expr: CHOICE_TOK '(' set ')'  */
-#line 3966 "ascend/compiler/ascParse.y"
+#line 3973 "ascend/compiler/ascParse.y"
         {
 	  DestroySetList((yyvsp[-1].sptr));
 	  (yyval.eptr) = NULL;
 	  ErrMsg_ParensBrackets("CHOICE");
 	  g_untrapped_error++;
 	}
-#line 6823 "ascend/compiler/ascParse.c"
+#line 6830 "ascend/compiler/ascParse.c"
     break;
 
   case 439: /* expr: CHOICE_TOK '[' set ']'  */
-#line 3973 "ascend/compiler/ascParse.y"
+#line 3980 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateBuiltin(e_choice,(yyvsp[-1].sptr));
 	}
-#line 6831 "ascend/compiler/ascParse.c"
+#line 6838 "ascend/compiler/ascParse.c"
     break;
 
   case 440: /* expr: IDENTIFIER_TOK '(' expr ')'  */
-#line 3977 "ascend/compiler/ascParse.y"
+#line 3984 "ascend/compiler/ascParse.y"
         {
 	  CONST struct Func *fptr;
 	  if (strcmp(SCP((yyvsp[-3].id_ptr)),"pre")==0) {
@@ -6853,83 +6860,83 @@ wrong number of relation operators (=, ==, <, >, <=, >=, !=) preceeding or.");
 	    g_untrapped_error++;
 	  }
 	}
-#line 6857 "ascend/compiler/ascParse.c"
+#line 6864 "ascend/compiler/ascParse.c"
     break;
 
   case 441: /* expr: '(' expr ')'  */
-#line 3999 "ascend/compiler/ascParse.y"
+#line 4006 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = (yyvsp[-1].eptr);
 	}
-#line 6865 "ascend/compiler/ascParse.c"
+#line 6872 "ascend/compiler/ascParse.c"
     break;
 
   case 442: /* relop: '='  */
-#line 4006 "ascend/compiler/ascParse.y"
+#line 4013 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateOpExpr(e_equal);
 	}
-#line 6873 "ascend/compiler/ascParse.c"
+#line 6880 "ascend/compiler/ascParse.c"
     break;
 
   case 443: /* relop: '<'  */
-#line 4010 "ascend/compiler/ascParse.y"
+#line 4017 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateOpExpr(e_less);
 	}
-#line 6881 "ascend/compiler/ascParse.c"
+#line 6888 "ascend/compiler/ascParse.c"
     break;
 
   case 444: /* relop: '>'  */
-#line 4014 "ascend/compiler/ascParse.y"
+#line 4021 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateOpExpr(e_greater);
 	}
-#line 6889 "ascend/compiler/ascParse.c"
+#line 6896 "ascend/compiler/ascParse.c"
     break;
 
   case 445: /* relop: LEQ_TOK  */
-#line 4018 "ascend/compiler/ascParse.y"
+#line 4025 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateOpExpr(e_lesseq);
 	}
-#line 6897 "ascend/compiler/ascParse.c"
+#line 6904 "ascend/compiler/ascParse.c"
     break;
 
   case 446: /* relop: GEQ_TOK  */
-#line 4022 "ascend/compiler/ascParse.y"
+#line 4029 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateOpExpr(e_greatereq);
 	}
-#line 6905 "ascend/compiler/ascParse.c"
+#line 6912 "ascend/compiler/ascParse.c"
     break;
 
   case 447: /* relop: NEQ_TOK  */
-#line 4026 "ascend/compiler/ascParse.y"
+#line 4033 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateOpExpr(e_notequal);
 	}
-#line 6913 "ascend/compiler/ascParse.c"
+#line 6920 "ascend/compiler/ascParse.c"
     break;
 
   case 448: /* logrelop: BEQ_TOK  */
-#line 4033 "ascend/compiler/ascParse.y"
+#line 4040 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateOpExpr(e_boolean_eq);
 	}
-#line 6921 "ascend/compiler/ascParse.c"
+#line 6928 "ascend/compiler/ascParse.c"
     break;
 
   case 449: /* logrelop: BNE_TOK  */
-#line 4037 "ascend/compiler/ascParse.y"
+#line 4044 "ascend/compiler/ascParse.y"
         {
 	  (yyval.eptr) = CreateOpExpr(e_boolean_neq);
 	}
-#line 6929 "ascend/compiler/ascParse.c"
+#line 6936 "ascend/compiler/ascParse.c"
     break;
 
 
-#line 6933 "ascend/compiler/ascParse.c"
+#line 6940 "ascend/compiler/ascParse.c"
 
       default: break;
     }
@@ -7122,7 +7129,7 @@ yyreturnlab:
   return yyresult;
 }
 
-#line 4041 "ascend/compiler/ascParse.y"
+#line 4048 "ascend/compiler/ascParse.y"
 
 /* END OF GRAMMAR RULES
    -----------------------------------------------------------------------------

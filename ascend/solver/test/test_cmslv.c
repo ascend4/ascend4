@@ -77,6 +77,32 @@ static void cmslv_progress_end(void){
 	g_cmslv_progress.len = 0;
 }
 
+/* CUnit fatal assertions longjmp out of the test. Keep ownership here so the
+ * per-test teardown can release resources on both success and failure. */
+static struct {
+	int compiler_initialized;
+	struct Instance *siminst;
+	slv_system_t sys;
+} g_cmslv_fixture = {0,NULL,NULL};
+
+static void cmslv_test_teardown(void){
+	slv_clear_progress_callback();
+	cmslv_progress_end();
+	if(g_cmslv_fixture.sys != NULL){
+		system_destroy(g_cmslv_fixture.sys);
+		g_cmslv_fixture.sys = NULL;
+	}
+	if(g_cmslv_fixture.compiler_initialized){
+		system_free_reused_mem();
+		if(g_cmslv_fixture.siminst != NULL){
+			sim_destroy(g_cmslv_fixture.siminst);
+			g_cmslv_fixture.siminst = NULL;
+		}
+		Asc_CompilerDestroy();
+		g_cmslv_fixture.compiler_initialized = 0;
+	}
+}
+
 static int cmslv_capture_progress_callback(
 	const char *solver_name, const char *message, void *user_data
 ){
@@ -163,7 +189,7 @@ static int cmslv_load_optional_optimizer(const char *optsolver){
 	}
 	snprintf(
 		message,sizeof(message)
-		,"CMSlv %s optimizer package is not available at runtime.",optsolver
+		,"CMSlv %s optimizer is not installed or could not be loaded.",optsolver
 	);
 	ASC_TEST_PARTIAL_SKIP(message);
 	return 1;
@@ -186,17 +212,8 @@ static void test_cmslv(const char *filenamestem, const char *optsolver,
 	slv_system_t sys = NULL;
 	char progress[8192];
 
-#ifdef ASC_CONOPT_API4
-	if(optsolver != NULL && strcmp(optsolver,"CONOPT") == 0){
-		int license_status = asc_conopt_license_status(NULL);
-		if(license_status == ASC_CONOPT_LICENSE_ABSENT){
-			CU_SKIP("No CONOPT license was configured; CMSlv CONOPT solve skipped.");
-		}
-		CU_ASSERT_EQUAL_FATAL(ASC_CONOPT_LICENSE_APPLIED,license_status);
-	}
-#endif
-
 	Asc_CompilerInit(1);
+	g_cmslv_fixture.compiler_initialized = 1;
 	Asc_PutEnv(ASC_ENV_LIBRARY "=models");
 	Asc_PutEnv(ASC_ENV_SOLVERS
 		"=solvers/qrslv" OSPATH_DIV
@@ -211,9 +228,19 @@ static void test_cmslv(const char *filenamestem, const char *optsolver,
 		|| cmslv_load_required_package("cmslv")
 		|| cmslv_load_optional_optimizer(optsolver)
 	){
-		Asc_CompilerDestroy();
 		return;
 	}
+
+	/* Loading CONOPT checks the installation before we ask for its license. */
+#ifdef ASC_CONOPT_API4
+	if(optsolver != NULL && strcmp(optsolver,"CONOPT") == 0){
+		int license_status = asc_conopt_license_status(NULL);
+		if(license_status == ASC_CONOPT_LICENSE_ABSENT){
+			CU_SKIP("No CONOPT license was configured; CMSlv CONOPT solve skipped.");
+		}
+		CU_ASSERT_EQUAL_FATAL(ASC_CONOPT_LICENSE_APPLIED,license_status);
+	}
+#endif
 
 	/* load the file */
 	char path[PATH_MAX];
@@ -237,6 +264,7 @@ static void test_cmslv(const char *filenamestem, const char *optsolver,
 
 	/* instantiate it */
 	siminst = SimsCreateInstance(AddSymbol(filenamestem), AddSymbol("sim1"), e_normal, NULL);
+	g_cmslv_fixture.siminst = siminst;
 	CU_ASSERT_FATAL(siminst!=NULL);
 
     CONSOLE_DEBUG("RUNNING ON_LOADx");
@@ -250,13 +278,12 @@ static void test_cmslv(const char *filenamestem, const char *optsolver,
 	const char *solvername = "CMSlv";
 	int index = slv_lookup_client(solvername);
 	if(index == -1){
-		sim_destroy(siminst);
-		Asc_CompilerDestroy();
 		CU_FAIL("CMSlv solver package loaded but did not register solver 'CMSlv'.");
 		return;
 	}
 
 	sys = system_build(GetSimulationRoot(siminst));
+	g_cmslv_fixture.sys = sys;
 	CU_ASSERT_FATAL(sys != NULL);
 
 	CU_ASSERT_FATAL(slv_select_solver(sys,index));
@@ -274,11 +301,6 @@ static void test_cmslv(const char *filenamestem, const char *optsolver,
 				,"CMSlv %s optimizer path is not available for this build/runtime.",optsolver
 			);
 			ASC_TEST_PARTIAL_SKIP(message);
-			if(sys)system_destroy(sys);
-			system_free_reused_mem();
-			solver_destroy_engines();
-			sim_destroy(siminst);
-			Asc_CompilerDestroy();
 			return;
 		}
 		CU_ASSERT_FATAL(0 == presolve_status);
@@ -305,6 +327,7 @@ static void test_cmslv(const char *filenamestem, const char *optsolver,
 
 	CONSOLE_DEBUG("Destroying system...");
 	if(sys)system_destroy(sys);
+	g_cmslv_fixture.sys = NULL;
 	system_free_reused_mem();
 
 	/* run 'self_test' method */
@@ -313,13 +336,7 @@ static void test_cmslv(const char *filenamestem, const char *optsolver,
 	pe = Initialize(GetSimulationRoot(siminst),name,"sim1", ASCERR, WP_STOPONERR, NULL, NULL);
 	CU_ASSERT(pe==Proc_all_ok);
 
-	/* destroy all that stuff */
-	CONSOLE_DEBUG("Destroying instance tree");
-	CU_ASSERT(siminst != NULL);
-
-	solver_destroy_engines();
-	sim_destroy(siminst);
-	Asc_CompilerDestroy();
+	/* The per-test teardown destroys the simulation and compiler. */
 }
 
 /*===========================================================================*/
@@ -334,16 +351,28 @@ static void test_cmslv(const char *filenamestem, const char *optsolver,
 	T(linmassbal_ipopt)\
 	T(pipeline_ipopt)\
 	T(heatex_ipopt)\
-	T(reinitignore_ipopt)
+	T(reinitignore_ipopt)\
+	T(nested_when_static_ipopt)
 
 static void test_linmassbal(void){ test_cmslv("linmassbal","CONOPT",1); }
 static void test_pipeline(void){ test_cmslv("pipeline","CONOPT",1); }
 static void test_heatex(void){ test_cmslv("heatex","CONOPT",1); }
 static void test_reinitignore(void){ test_cmslv("reinitignore","CONOPT",0); }
-static void test_nested_when_static(void){ test_cmslv("nested_when_static",NULL,0); }
+static void test_nested_when_static(void){ test_cmslv("nested_when_static","CONOPT",0); }
 static void test_linmassbal_ipopt(void){ test_cmslv("linmassbal","IPOPT",1); }
 static void test_pipeline_ipopt(void){ test_cmslv("pipeline","IPOPT",1); }
 static void test_heatex_ipopt(void){ test_cmslv("heatex","IPOPT",1); }
 static void test_reinitignore_ipopt(void){ test_cmslv("reinitignore","IPOPT",0); }
+static void test_nested_when_static_ipopt(void){ test_cmslv("nested_when_static","IPOPT",0); }
 
-REGISTER_TESTS_SIMPLE(solver_cmslv, TESTS);
+CU_ErrorCode test_register_solver_cmslv(void){
+	int res = 0;
+	CU_pSuite s = CU_add_suite_with_setup_and_teardown(
+		"solver_cmslv",NULL,NULL,NULL,cmslv_test_teardown
+	);
+	if(s == NULL){
+		return CUE_NOSUITE;
+	}
+	TESTS(ADD_TEST_SIMPLE)
+	SUITE_DONE;
+}

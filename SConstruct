@@ -1675,32 +1675,30 @@ def CheckLexDestroy(context):
 #----------------
 # CUnit test
 
+# Check the APIs used by the runner, including linking their implementations.
+# CU_VERSION alone cannot detect mismatched headers and libraries.
 cunit_test_text = """
 #include <CUnit/CUnit.h>
+#include <CUnit/TestRun.h>
 #ifndef CU_SKIP
 #error "CUnit 2.3.0 or newer is required for CU_SKIP"
 #endif
 #ifndef CU_SKIP_IF
 #error "CUnit 2.3.0 or newer is required for CU_SKIP_IF"
 #endif
-int maxi(int i1, int i2){
-	return (i1 > i2) ? i1 : i2;
-}
-
-void test_maxi(void){
-	CU_ASSERT(maxi(0,2) == 2);
-	CU_ASSERT(maxi(0,-2) == 0);
-	CU_ASSERT(maxi(2,2) == 2);
-
+void test_skip(void){
+	CU_SKIP_IF(0, "CUnit configuration probe");
+	CU_SKIP("CUnit configuration probe");
 }
 int main(void){
-/* 	CU_initialize_registry() */
-	return 0;
+	CU_set_test_output_capture(0);
+	return CU_get_skip_list() != NULL;
 }
 """
 
 def CheckCUnit(context):
-	return CheckExtLib(context,'cunit',cunit_test_text)
+	return CheckExtLib(context,'cunit',cunit_test_text,
+		testname='CUnit 2.3.0+ (output capture and skip reporting)')
 
 #----------------
 # dmalloc test
@@ -2579,7 +2577,9 @@ if conf.env['STATIC_TCLTK']:
 # CUnit
 
 if conf.env['WITH_CUNIT']:
-	conf.env.set_optional('cunit',active=conf.CheckCUnit(),reason='not found')
+	conf.env.set_optional('cunit',active=conf.CheckCUnit(),reason=
+		'CUnit 2.3.0+ with output capture and skip reporting is required; '
+		'set CUNIT_PREFIX to its installation prefix (details in config.log)')
 
 # fnmatch (used by test runner glob support fallback)
 conf.env['HAVE_FNMATCH'] = conf.CheckDeclaration('fnmatch', '#include <fnmatch.h>\n')
@@ -2836,7 +2836,7 @@ subst_dict = {
 
 def _a4_runtime_libdirs(env):
 	out = []
-	for key in ('SUNDIALS_LIBPATH', 'IPOPT_LIBPATH', 'CONOPT_LIBPATH', 'ZLIB_LIBPATH', 'LZMA_LIBPATH'):
+	for key in ('CUNIT_LIBPATH', 'SUNDIALS_LIBPATH', 'IPOPT_LIBPATH', 'CONOPT_LIBPATH', 'ZLIB_LIBPATH', 'LZMA_LIBPATH'):
 		value = env.get(key)
 		if not value:
 			continue
@@ -3137,7 +3137,12 @@ if env['WITH_CUNIT']:
 
 	env.Alias('test',[env.Dir('test')])
 else:
-	print("Skipping... CUnit tests aren't being built:")
+	print("Skipping CUnit tests: %s" % env['OPTIONALS']['cunit'][1])
+	print("Existing test/test executables are not rebuilt and may be stale.")
+	if any(str(target).replace('\\', '/') in ('test', 'test/test', 'test/test.exe')
+			for target in BUILD_TARGETS):
+		print("ERROR: Cannot build the requested CUnit test runner.")
+		Exit(1)
 
 #-------------
 # FPROPS python bindings
