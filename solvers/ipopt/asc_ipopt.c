@@ -47,8 +47,7 @@
 
 #include <ascend/general/ltmatrix.h>
 
-#include <IpoptConfig.h>
-#include <IpStdCInterface.h>
+#include "ipopt_compat.h"
 #ifdef ASC_IPOPT_HSL_LOADER
 # include <HSLLoader.h>
 #elif defined(ASC_IPOPT_MODERN_HSL)
@@ -137,28 +136,28 @@ struct IpoptSystemStruct{
 	/*
 		IPOPT DATA
 	*/
-	Index n;                          /* number of variables */
-	Index m;                          /* number of constraints (excl the 'objective relation')*/
+	ipindex n;                          /* number of variables */
+	ipindex m;                          /* number of constraints (excl the 'objective relation')*/
 
-	Index nnzJ; /* number of non zeros in the jacobian of the constraints */
-	Index nnzH; /* number of non-zeros in the hessian of the objective */
+	ipindex nnzJ; /* number of non zeros in the jacobian of the constraints */
+	ipindex nnzH; /* number of non-zeros in the hessian of the objective */
 
 #if 0
-	Number* x_L;                  /* lower bounds on x */
-	Number* x_U;                  /* upper bounds on x */
-	Number* g_L;                  /* lower bounds on g */
-	Number* g_U;                  /* upper bounds on g */
+	ipnumber* x_L;                  /* lower bounds on x */
+	ipnumber* x_U;                  /* upper bounds on x */
+	ipnumber* g_L;                  /* lower bounds on g */
+	ipnumber* g_U;                  /* upper bounds on g */
 #endif
 
 	IpoptProblem nlp;             /* IpoptProblem */
 
 	enum ApplicationReturnStatus status; /* Solve return code */
 #if 0
-	Number* x;                    /* starting point and solution vector */
-	Number* mult_x_L;             /* lower bound multipliers at the solution */
-	Number* mult_x_U;             /* upper bound multipliers at the solution */
+	ipnumber* x;                    /* starting point and solution vector */
+	ipnumber* mult_x_L;             /* lower bound multipliers at the solution */
+	ipnumber* mult_x_U;             /* upper bound multipliers at the solution */
 #endif
-	Index i;                      /* generic counter */
+	ipindex i;                      /* generic counter */
 };
 
 typedef struct IpoptSystemStruct IpoptSystem;
@@ -615,7 +614,7 @@ int ipopt_update_model(IpoptSystem *sys, const double *x){
     @param new_x (in), false if any evaluation method was previously called with the same values in 'x', true otherwise.
     @param obj_value (out) the value of the objective function ('f(x)').
 */
-Bool ipopt_eval_f(Index n, Number *x, Bool new_x,  Number *obj_value, void *user_data){
+AscIpoptBool ipopt_eval_f(ipindex n, ipnumber *x, AscIpoptBool new_x,  ipnumber *obj_value, void *user_data){
 	IpoptSystem *sys;
 	sys = SYS(user_data);
 	int res;
@@ -647,7 +646,7 @@ Bool ipopt_eval_f(Index n, Number *x, Bool new_x,  Number *obj_value, void *user
 /**
 	@return 1 on success
 */
-Bool ipopt_eval_grad_f(Index n, Number* x, Bool new_x, Number* grad_f, void *user_data){
+AscIpoptBool ipopt_eval_grad_f(ipindex n, ipnumber* x, AscIpoptBool new_x, ipnumber* grad_f, void *user_data){
 	IpoptSystem *sys;
 	int j, res, len;
 	int count;
@@ -706,7 +705,7 @@ Bool ipopt_eval_grad_f(Index n, Number* x, Bool new_x, Number* grad_f, void *use
 	return 1; /* success, presumably */
 }
 
-Bool ipopt_eval_g(Index n, Number* x, Bool new_x, Index m, Number *g, void *user_data){
+AscIpoptBool ipopt_eval_g(ipindex n, ipnumber* x, AscIpoptBool new_x, ipindex m, ipnumber *g, void *user_data){
 	IpoptSystem *sys;
 	sys = SYS(user_data);
 	int i, res;
@@ -740,8 +739,8 @@ Bool ipopt_eval_g(Index n, Number* x, Bool new_x, Index m, Number *g, void *user
 	return calc_ok; /* fail: not yet implemented */
 }
 
-Bool ipopt_eval_jac_g(Index n, Number* x, Bool new_x, Index m
-		, Index nele_jac, Index* iRow, Index *jCol, Number* values
+AscIpoptBool ipopt_eval_jac_g(ipindex n, ipnumber* x, AscIpoptBool new_x, ipindex m
+		, ipindex nele_jac, ipindex* iRow, ipindex *jCol, ipnumber* values
 		, void *user_data
 ){
 	IpoptSystem *sys;
@@ -825,10 +824,10 @@ Bool ipopt_eval_jac_g(Index n, Number* x, Bool new_x, Index m
 	return TRUE;
 }
 
-Bool ipopt_eval_h(Index n, Number* x, Bool new_x
-		, Number obj_factor, Index m, Number* lambda
-		, Bool new_lambda, Index nele_hess, Index* iRow
-		, Index* jCol, Number* values
+AscIpoptBool ipopt_eval_h(ipindex n, ipnumber* x, AscIpoptBool new_x
+		, ipnumber obj_factor, ipindex m, ipnumber* lambda
+		, AscIpoptBool new_lambda, ipindex nele_hess, ipindex* iRow
+		, ipindex* jCol, ipnumber* values
 		, void *user_data
 ){
 	IpoptSystem *sys;
@@ -842,9 +841,9 @@ Bool ipopt_eval_h(Index n, Number* x, Bool new_x
 
 	unsigned long i;
 
-	Index row;
-	Index col;
-	Index idx;
+	ipindex row;
+	ipindex col;
+	ipindex idx;
 
 	//CONSOLE_DEBUG("IN FUNCTION ipopt_eval_h");
 	//CONSOLE_DEBUG("nnzH = %d",sys->nnzH);
@@ -1042,8 +1041,8 @@ static int ipopt_presolve(slv_system_t server, SlvClientToken asys){
 	/** @SEE http://www.coin-or.org/Ipopt/documentation/node37.html */
 	ipopt_eval_h(number_of_variables, NULL/*x at which to evaluate*/, TRUE /* new x */
 			, 1.0/*obj_factor*/, number_of_constraints, lambda/* values of the constraint multipliers */
-			, TRUE /* new lambda */, 0 /* number of nonzero elements in the Hessian */, Index* iRow
-			, Index* jCol, Number* values
+			, TRUE /* new lambda */, 0 /* number of nonzero elements in the Hessian */, ipindex* iRow
+			, ipindex* jCol, ipnumber* values
 			, void *user_data
 	);
 #endif
@@ -1199,8 +1198,8 @@ static int ipopt_solve(slv_system_t server, SlvClientToken asys){
 	asc_assert(sys->n!=-1);
 
 	/* set the number of variables and allocate space for the bounds */
-	x_L = ASC_NEW_ARRAY(Number,sys->n);
-	x_U = ASC_NEW_ARRAY(Number,sys->n);
+	x_L = ASC_NEW_ARRAY(ipnumber,sys->n);
+	x_U = ASC_NEW_ARRAY(ipnumber,sys->n);
 
 	//CONSOLE_DEBUG("SETTING BOUNDS...");
 
@@ -1227,8 +1226,8 @@ static int ipopt_solve(slv_system_t server, SlvClientToken asys){
 	/* then find the constant parts and make then g_L or g_U accordingly */
 	/* what to do about other bounds? */
 	/* set the number of variables and allocate space for the bounds */
-	g_L = ASC_NEW_ARRAY(Number,sys->m);
-	g_U = ASC_NEW_ARRAY(Number,sys->m);
+	g_L = ASC_NEW_ARRAY(ipnumber,sys->m);
+	g_U = ASC_NEW_ARRAY(ipnumber,sys->m);
 	//CONSOLE_DEBUG("Allocated arrays for bounds of relations");
 	if(g_L!=NULL && g_U!=NULL)
 		for(j = 0; j < sys->m; j++){
@@ -1302,7 +1301,7 @@ static int ipopt_solve(slv_system_t server, SlvClientToken asys){
 	//CONSOLE_DEBUG("number of vars n = %d, number of rels m = %d",sys->n, sys->m);
 
 	/* initial values */
-	x = ASC_NEW_ARRAY(Number, sys->n);
+	x = ASC_NEW_ARRAY(ipnumber, sys->n);
 	/*setting initial values here.*/
 	//CONSOLE_DEBUG("Setting starting values for free variables.");
 	for(i=0;i<sys->n;++i){
@@ -1312,8 +1311,8 @@ static int ipopt_solve(slv_system_t server, SlvClientToken asys){
 	/** @todo get values of 'x' from the model */
 
 	/* allocate space to store the bound multipliers at the solution */
-	mult_x_L = ASC_NEW_ARRAY(Number, sys->n);
-	mult_x_U = ASC_NEW_ARRAY(Number, sys->n);
+	mult_x_L = ASC_NEW_ARRAY(ipnumber, sys->n);
+	mult_x_U = ASC_NEW_ARRAY(ipnumber, sys->n);
 
 	//CONSOLE_DEBUG("Calling IpoptSolve...");
 

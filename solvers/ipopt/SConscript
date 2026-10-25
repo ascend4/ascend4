@@ -5,32 +5,33 @@ import re
 # build the ASCEND IPOPT solver. we will do any configuration testing here now,
 # also, only if the solver is requested.
 
+# Embed the header so changes also invalidate SCons' cached configure probes.
+with open(File("ipopt_compat.h").abspath) as compat_header:
+	ipopt_compat_text = compat_header.read()
+
 ipopt_test_text = """
 #if !defined(_WIN32)
 # define FNAME_LCASE_DECOR
 #endif
-
-/* note that pkg-config sets the coin-or directory, so no need to prefix here */
-#include <IpStdCInterface.h>
+""" + ipopt_compat_text + """
 int main(void){
-	Number n;
+	ipnumber n;
 	IpoptProblem nlp = 0;
 	n = 1;
 	FreeIpoptProblem(nlp);
-	return 0;
+	return n != 1;
 }
 """
 
-ipopt_hsl_test_text = r"""
+ipopt_hsl_test_text = ipopt_compat_text + r"""
 #include <stdio.h>
 #include <string.h>
 
 #ifndef ASC_IPOPT_MODERN_HSL
 # include <HSLLoader.h>
 #endif
-#include <IpStdCInterface.h>
 
-static Bool eval_f(Index n, Number *x, Bool new_x, Number *obj_value, UserDataPtr user_data){
+static AscIpoptBool eval_f(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *obj_value, UserDataPtr user_data){
 	(void)n;
 	(void)new_x;
 	(void)user_data;
@@ -38,7 +39,7 @@ static Bool eval_f(Index n, Number *x, Bool new_x, Number *obj_value, UserDataPt
 	return TRUE;
 }
 
-static Bool eval_grad_f(Index n, Number *x, Bool new_x, Number *grad_f, UserDataPtr user_data){
+static AscIpoptBool eval_grad_f(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *grad_f, UserDataPtr user_data){
 	(void)n;
 	(void)new_x;
 	(void)user_data;
@@ -47,7 +48,7 @@ static Bool eval_grad_f(Index n, Number *x, Bool new_x, Number *grad_f, UserData
 	return TRUE;
 }
 
-static Bool eval_g(Index n, Number *x, Bool new_x, Index m, Number *g, UserDataPtr user_data){
+static AscIpoptBool eval_g(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m, ipnumber *g, UserDataPtr user_data){
 	(void)n;
 	(void)new_x;
 	(void)m;
@@ -56,8 +57,8 @@ static Bool eval_g(Index n, Number *x, Bool new_x, Index m, Number *g, UserDataP
 	return TRUE;
 }
 
-static Bool eval_jac_g(Index n, Number *x, Bool new_x, Index m, Index nele_jac,
-	Index *iRow, Index *jCol, Number *values, UserDataPtr user_data){
+static AscIpoptBool eval_jac_g(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m, ipindex nele_jac,
+	ipindex *iRow, ipindex *jCol, ipnumber *values, UserDataPtr user_data){
 	(void)n;
 	(void)x;
 	(void)new_x;
@@ -75,9 +76,9 @@ static Bool eval_jac_g(Index n, Number *x, Bool new_x, Index m, Index nele_jac,
 }
 
 /* Older IPOPT C interfaces require this callback even in limited-memory mode. */
-static Bool eval_h(Index n, Number *x, Bool new_x, Number obj_factor,
-	Index m, Number *lambda, Bool new_lambda, Index nele_hess,
-	Index *iRow, Index *jCol, Number *values, UserDataPtr user_data){
+static AscIpoptBool eval_h(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber obj_factor,
+	ipindex m, ipnumber *lambda, AscIpoptBool new_lambda, ipindex nele_hess,
+	ipindex *iRow, ipindex *jCol, ipnumber *values, UserDataPtr user_data){
 	(void)n;
 	(void)x;
 	(void)new_x;
@@ -102,10 +103,10 @@ static int status_ok(enum ApplicationReturnStatus status){
 }
 
 static int hsllib_supported(const char *hsllib){
-	Number x_L[2] = {0.0, 0.0};
-	Number x_U[2] = {2.0, 2.0};
-	Number g_L[1] = {1.0};
-	Number g_U[1] = {1.0};
+	ipnumber x_L[2] = {0.0, 0.0};
+	ipnumber x_U[2] = {2.0, 2.0};
+	ipnumber g_L[1] = {1.0};
+	ipnumber g_U[1] = {1.0};
 	IpoptProblem prob = CreateIpoptProblem(
 		2, x_L, x_U, 1, g_L, g_U, 2, 2, 0,
 		eval_f, eval_g, eval_grad_f, eval_jac_g, eval_h
@@ -120,12 +121,12 @@ static int hsllib_supported(const char *hsllib){
 }
 
 static int try_solver(const char *solver, const char *hsllib, int use_hsllib){
-	Number x_L[2] = {0.0, 0.0};
-	Number x_U[2] = {2.0, 2.0};
-	Number g_L[1] = {1.0};
-	Number g_U[1] = {1.0};
-	Number x[2] = {0.2, 0.8};
-	Number obj = 0.0;
+	ipnumber x_L[2] = {0.0, 0.0};
+	ipnumber x_U[2] = {2.0, 2.0};
+	ipnumber g_L[1] = {1.0};
+	ipnumber g_U[1] = {1.0};
+	ipnumber x[2] = {0.2, 0.8};
+	ipnumber obj = 0.0;
 	IpoptProblem prob = CreateIpoptProblem(
 		2, x_L, x_U, 1, g_L, g_U, 2, 2, 0,
 		eval_f, eval_g, eval_grad_f, eval_jac_g, eval_h

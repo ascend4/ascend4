@@ -4,7 +4,7 @@
 #include <float.h>
 #include <string.h>
 
-#include "IpStdCInterface.h"
+#include "ipopt_compat.h"
 #include "fprops.h"
 #include "fluids.h"
 #include "eqm_internal.h"
@@ -51,7 +51,7 @@ static void eqm_ipopt_apply_options(IpoptProblem prob, double T, const char *hes
 #endif
 }
 
-static void eqm_compute_x(const EqmData *D, const Number *xvars, double *S, double *x, double *Z){
+static void eqm_compute_x(const EqmData *D, const ipnumber *xvars, double *S, double *x, double *Z){
 	double sum = 0.0;
 	int i;
 	for(i = 0; i < D->ns; ++i){
@@ -65,7 +65,7 @@ static void eqm_compute_x(const EqmData *D, const Number *xvars, double *S, doub
 	*Z = sum;
 }
 
-static Bool eval_f(Index n, Number *x, Bool new_x, Number *obj_value, UserDataPtr user_data){
+static AscIpoptBool eval_f(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *obj_value, UserDataPtr user_data){
 	EqmData *D = (EqmData *)user_data;
 	double *x_i = NULL;
 	double *n_i = NULL;
@@ -105,7 +105,7 @@ static Bool eval_f(Index n, Number *x, Bool new_x, Number *obj_value, UserDataPt
 	return TRUE;
 }
 
-static Bool eval_grad_f(Index n, Number *x, Bool new_x, Number *grad_f, UserDataPtr user_data){
+static AscIpoptBool eval_grad_f(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *grad_f, UserDataPtr user_data){
 	EqmData *D = (EqmData *)user_data;
 	const int nvars = D->ns + 1;
 	const double eps = 1e-6;
@@ -122,8 +122,8 @@ static Bool eval_grad_f(Index n, Number *x, Bool new_x, Number *grad_f, UserData
 		xwork[i] = x[i];
 	}
 	for(int j = 0; j < nvars; ++j){
-		Number fp = 0.0;
-		Number fm = 0.0;
+		ipnumber fp = 0.0;
+		ipnumber fm = 0.0;
 		xwork[j] = x[j] + eps;
 		(void)eval_f(n, xwork, TRUE, &fp, user_data);
 		xwork[j] = x[j] - eps;
@@ -142,7 +142,7 @@ static Bool eval_grad_f(Index n, Number *x, Bool new_x, Number *grad_f, UserData
 	return TRUE;
 }
 
-static Bool eval_g(Index n, Number *x, Bool new_x, Index m, Number *g, UserDataPtr user_data){
+static AscIpoptBool eval_g(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m, ipnumber *g, UserDataPtr user_data){
 	EqmData *D = (EqmData *)user_data;
 	double *x_i = NULL;
 	double S = 0.0;
@@ -165,7 +165,7 @@ static Bool eval_g(Index n, Number *x, Bool new_x, Index m, Number *g, UserDataP
 	return TRUE;
 }
 
-static Bool eval_f_logn(Index n, Number *x, Bool new_x, Number *obj_value, UserDataPtr user_data){
+static AscIpoptBool eval_f_logn(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *obj_value, UserDataPtr user_data){
 	EqmLogN *D = (EqmLogN *)user_data;
 	double *n_i = (double *)calloc((size_t)D->ns, sizeof(double));
 	double *mu = (double *)calloc((size_t)D->ns, sizeof(double));
@@ -202,7 +202,7 @@ static Bool eval_f_logn(Index n, Number *x, Bool new_x, Number *obj_value, UserD
 	return TRUE;
 }
 
-static Bool eval_f_n(Index n, Number *x, Bool new_x, Number *obj_value, UserDataPtr user_data){
+static AscIpoptBool eval_f_n(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *obj_value, UserDataPtr user_data){
 	EqmN *D = (EqmN *)user_data;
 	double *mu = (double *)calloc((size_t)D->ns, sizeof(double));
 	double logn_tot;
@@ -232,7 +232,7 @@ static Bool eval_f_n(Index n, Number *x, Bool new_x, Number *obj_value, UserData
 	return TRUE;
 }
 
-static Bool eval_f_scaled_n(Index n, Number *x, Bool new_x, Number *obj_value,
+static AscIpoptBool eval_f_scaled_n(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *obj_value,
 		UserDataPtr user_data){
 	EqmN *D = (EqmN *)user_data;
 	double *nvec = (double *)calloc((size_t)D->ns, sizeof(double));
@@ -270,7 +270,7 @@ static Bool eval_f_scaled_n(Index n, Number *x, Bool new_x, Number *obj_value,
 	return TRUE;
 }
 
-static Bool eval_grad_f_logn(Index n, Number *x, Bool new_x, Number *grad_f, UserDataPtr user_data){
+static AscIpoptBool eval_grad_f_logn(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *grad_f, UserDataPtr user_data){
 	EqmLogN *D = (EqmLogN *)user_data;
 	double *n_i = (double *)calloc((size_t)D->ns, sizeof(double));
 	double *mu = (double *)calloc((size_t)D->ns, sizeof(double));
@@ -314,7 +314,7 @@ static Bool eval_grad_f_logn(Index n, Number *x, Bool new_x, Number *grad_f, Use
 	return TRUE;
 }
 
-static Bool eval_grad_f_n(Index n, Number *x, Bool new_x, Number *grad_f, UserDataPtr user_data){
+static AscIpoptBool eval_grad_f_n(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *grad_f, UserDataPtr user_data){
 	EqmN *D = (EqmN *)user_data;
 	double *mu = (double *)calloc((size_t)D->ns, sizeof(double));
 	double logn_tot;
@@ -351,7 +351,7 @@ static Bool eval_grad_f_n(Index n, Number *x, Bool new_x, Number *grad_f, UserDa
 	return TRUE;
 }
 
-static Bool eval_grad_f_scaled_n(Index n, Number *x, Bool new_x, Number *grad_f,
+static AscIpoptBool eval_grad_f_scaled_n(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *grad_f,
 		UserDataPtr user_data){
 	EqmN *D = (EqmN *)user_data;
 	double *nvec = (double *)calloc((size_t)D->ns, sizeof(double));
@@ -396,7 +396,7 @@ static Bool eval_grad_f_scaled_n(Index n, Number *x, Bool new_x, Number *grad_f,
 	return TRUE;
 }
 
-static Bool eval_g_logn(Index n, Number *x, Bool new_x, Index m, Number *g, UserDataPtr user_data){
+static AscIpoptBool eval_g_logn(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m, ipnumber *g, UserDataPtr user_data){
 	EqmLogN *D = (EqmLogN *)user_data;
 	(void)n;
 	(void)new_x;
@@ -412,7 +412,7 @@ static Bool eval_g_logn(Index n, Number *x, Bool new_x, Index m, Number *g, User
 	return TRUE;
 }
 
-static Bool eval_g_n(Index n, Number *x, Bool new_x, Index m, Number *g, UserDataPtr user_data){
+static AscIpoptBool eval_g_n(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m, ipnumber *g, UserDataPtr user_data){
 	EqmN *D = (EqmN *)user_data;
 	(void)n;
 	(void)new_x;
@@ -428,7 +428,7 @@ static Bool eval_g_n(Index n, Number *x, Bool new_x, Index m, Number *g, UserDat
 	return TRUE;
 }
 
-static Bool eval_g_scaled_n(Index n, Number *x, Bool new_x, Index m, Number *g,
+static AscIpoptBool eval_g_scaled_n(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m, ipnumber *g,
 		UserDataPtr user_data){
 	EqmN *D = (EqmN *)user_data;
 	(void)n;
@@ -445,8 +445,8 @@ static Bool eval_g_scaled_n(Index n, Number *x, Bool new_x, Index m, Number *g,
 	return TRUE;
 }
 
-static Bool eval_jac_g_logn(Index n, Number *x, Bool new_x, Index m,
-		Index nele_jac, Index *iRow, Index *jCol, Number *values,
+static AscIpoptBool eval_jac_g_logn(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m,
+		ipindex nele_jac, ipindex *iRow, ipindex *jCol, ipnumber *values,
 		UserDataPtr user_data){
 	EqmLogN *D = (EqmLogN *)user_data;
 	int e;
@@ -458,7 +458,7 @@ static Bool eval_jac_g_logn(Index n, Number *x, Bool new_x, Index m,
 	(void)nele_jac;
 
 	if(values == NULL){
-		Index k = 0;
+		ipindex k = 0;
 		for(e = 0; e < D->ne; ++e){
 			for(i = 0; i < D->ns; ++i){
 				iRow[k] = e;
@@ -467,7 +467,7 @@ static Bool eval_jac_g_logn(Index n, Number *x, Bool new_x, Index m,
 			}
 		}
 	}else{
-		Index k = 0;
+		ipindex k = 0;
 		for(e = 0; e < D->ne; ++e){
 			for(i = 0; i < D->ns; ++i){
 				values[k] = D->A[e * D->ns + i] * D->n_est[i] * exp(x[i]) * D->b_scale[e];
@@ -478,8 +478,8 @@ static Bool eval_jac_g_logn(Index n, Number *x, Bool new_x, Index m,
 	return TRUE;
 }
 
-static Bool eval_jac_g_n(Index n, Number *x, Bool new_x, Index m,
-		Index nele_jac, Index *iRow, Index *jCol, Number *values,
+static AscIpoptBool eval_jac_g_n(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m,
+		ipindex nele_jac, ipindex *iRow, ipindex *jCol, ipnumber *values,
 		UserDataPtr user_data){
 	EqmN *D = (EqmN *)user_data;
 	int e;
@@ -491,7 +491,7 @@ static Bool eval_jac_g_n(Index n, Number *x, Bool new_x, Index m,
 	(void)nele_jac;
 
 	if(values == NULL){
-		Index k = 0;
+		ipindex k = 0;
 		for(e = 0; e < D->ne; ++e){
 			for(i = 0; i < D->ns; ++i){
 				iRow[k] = e;
@@ -500,7 +500,7 @@ static Bool eval_jac_g_n(Index n, Number *x, Bool new_x, Index m,
 			}
 		}
 	}else{
-		Index k = 0;
+		ipindex k = 0;
 		for(e = 0; e < D->ne; ++e){
 			for(i = 0; i < D->ns; ++i){
 				values[k] = D->A[e * D->ns + i] * D->b_scale[e];
@@ -511,8 +511,8 @@ static Bool eval_jac_g_n(Index n, Number *x, Bool new_x, Index m,
 	return TRUE;
 }
 
-static Bool eval_jac_g_scaled_n(Index n, Number *x, Bool new_x, Index m,
-		Index nele_jac, Index *iRow, Index *jCol, Number *values,
+static AscIpoptBool eval_jac_g_scaled_n(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m,
+		ipindex nele_jac, ipindex *iRow, ipindex *jCol, ipnumber *values,
 		UserDataPtr user_data){
 	EqmN *D = (EqmN *)user_data;
 	int e;
@@ -524,7 +524,7 @@ static Bool eval_jac_g_scaled_n(Index n, Number *x, Bool new_x, Index m,
 	(void)nele_jac;
 
 	if(values == NULL){
-		Index k = 0;
+		ipindex k = 0;
 		for(e = 0; e < D->ne; ++e){
 			for(i = 0; i < D->ns; ++i){
 				iRow[k] = e;
@@ -533,7 +533,7 @@ static Bool eval_jac_g_scaled_n(Index n, Number *x, Bool new_x, Index m,
 			}
 		}
 	}else{
-		Index k = 0;
+		ipindex k = 0;
 		for(e = 0; e < D->ne; ++e){
 			for(i = 0; i < D->ns; ++i){
 				values[k] = D->A[e * D->ns + i] * D->n_est[i] * D->b_scale[e];
@@ -544,8 +544,8 @@ static Bool eval_jac_g_scaled_n(Index n, Number *x, Bool new_x, Index m,
 	return TRUE;
 }
 
-static void eval_grad_L_logn(const EqmLogN *D, const Number *xvars, Number obj_factor,
-		const Number *lambda, double *grad){
+static void eval_grad_L_logn(const EqmLogN *D, const ipnumber *xvars, ipnumber obj_factor,
+		const ipnumber *lambda, double *grad){
 	double *n_i = (double *)calloc((size_t)D->ns, sizeof(double));
 	double *mu = (double *)calloc((size_t)D->ns, sizeof(double));
 	double logn_tot;
@@ -590,8 +590,8 @@ static void eval_grad_L_logn(const EqmLogN *D, const Number *xvars, Number obj_f
 	free(n_i);
 }
 
-static void eval_grad_L_n(const EqmN *D, const Number *xvars, Number obj_factor,
-		const Number *lambda, double *grad){
+static void eval_grad_L_n(const EqmN *D, const ipnumber *xvars, ipnumber obj_factor,
+		const ipnumber *lambda, double *grad){
 	double *mu = (double *)calloc((size_t)D->ns, sizeof(double));
 	double logn_tot;
 	(void)logn_tot;
@@ -629,8 +629,8 @@ static void eval_grad_L_n(const EqmN *D, const Number *xvars, Number obj_factor,
 	free(mu);
 }
 
-static void eval_grad_L_scaled_n(const EqmN *D, const Number *xvars, Number obj_factor,
-		const Number *lambda, double *grad){
+static void eval_grad_L_scaled_n(const EqmN *D, const ipnumber *xvars, ipnumber obj_factor,
+		const ipnumber *lambda, double *grad){
 	double *nvec = (double *)calloc((size_t)D->ns, sizeof(double));
 	double *mu = (double *)calloc((size_t)D->ns, sizeof(double));
 
@@ -674,9 +674,9 @@ static void eval_grad_L_scaled_n(const EqmN *D, const Number *xvars, Number obj_
 	free(nvec);
 }
 
-static Bool eval_h_logn(Index n, Number *x, Bool new_x, Number obj_factor,
-		Index m, Number *lambda, Bool new_lambda,
-		Index nele_hess, Index *iRow, Index *jCol, Number *values,
+static AscIpoptBool eval_h_logn(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber obj_factor,
+		ipindex m, ipnumber *lambda, AscIpoptBool new_lambda,
+		ipindex nele_hess, ipindex *iRow, ipindex *jCol, ipnumber *values,
 		UserDataPtr user_data){
 	EqmLogN *D = (EqmLogN *)user_data;
 	(void)new_x;
@@ -685,9 +685,9 @@ static Bool eval_h_logn(Index n, Number *x, Bool new_x, Number obj_factor,
 	(void)nele_hess;
 
 	if(values == NULL){
-		Index k = 0;
-		for(Index j = 0; j < n; ++j){
-			for(Index i = j; i < n; ++i){
+		ipindex k = 0;
+		for(ipindex j = 0; j < n; ++j){
+			for(ipindex i = j; i < n; ++i){
 				iRow[k] = i;
 				jCol[k] = j;
 				++k;
@@ -698,17 +698,17 @@ static Bool eval_h_logn(Index n, Number *x, Bool new_x, Number obj_factor,
 		double *gradp = (double *)calloc((size_t)n, sizeof(double));
 		double *gradm = (double *)calloc((size_t)n, sizeof(double));
 		double *xwork = (double *)calloc((size_t)n, sizeof(double));
-		Index k = 0;
-		for(Index i = 0; i < n; ++i){
+		ipindex k = 0;
+		for(ipindex i = 0; i < n; ++i){
 			xwork[i] = x[i];
 		}
-		for(Index j = 0; j < n; ++j){
+		for(ipindex j = 0; j < n; ++j){
 			xwork[j] = x[j] + eps;
 			eval_grad_L_logn(D, xwork, obj_factor, lambda, gradp);
 			xwork[j] = x[j] - eps;
 			eval_grad_L_logn(D, xwork, obj_factor, lambda, gradm);
 			xwork[j] = x[j];
-			for(Index i = j; i < n; ++i){
+			for(ipindex i = j; i < n; ++i){
 				values[k] = (gradp[i] - gradm[i]) / (2.0 * eps);
 				++k;
 			}
@@ -720,9 +720,9 @@ static Bool eval_h_logn(Index n, Number *x, Bool new_x, Number obj_factor,
 	return TRUE;
 }
 
-static Bool eval_h_n(Index n, Number *x, Bool new_x, Number obj_factor,
-		Index m, Number *lambda, Bool new_lambda,
-		Index nele_hess, Index *iRow, Index *jCol, Number *values,
+static AscIpoptBool eval_h_n(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber obj_factor,
+		ipindex m, ipnumber *lambda, AscIpoptBool new_lambda,
+		ipindex nele_hess, ipindex *iRow, ipindex *jCol, ipnumber *values,
 		UserDataPtr user_data){
 	EqmN *D = (EqmN *)user_data;
 	(void)new_x;
@@ -731,9 +731,9 @@ static Bool eval_h_n(Index n, Number *x, Bool new_x, Number obj_factor,
 	(void)nele_hess;
 
 	if(values == NULL){
-		Index k = 0;
-		for(Index j = 0; j < n; ++j){
-			for(Index i = j; i < n; ++i){
+		ipindex k = 0;
+		for(ipindex j = 0; j < n; ++j){
+			for(ipindex i = j; i < n; ++i){
 				iRow[k] = i;
 				jCol[k] = j;
 				++k;
@@ -744,17 +744,17 @@ static Bool eval_h_n(Index n, Number *x, Bool new_x, Number obj_factor,
 		double *gradp = (double *)calloc((size_t)n, sizeof(double));
 		double *gradm = (double *)calloc((size_t)n, sizeof(double));
 		double *xwork = (double *)calloc((size_t)n, sizeof(double));
-		Index k = 0;
-		for(Index i = 0; i < n; ++i){
+		ipindex k = 0;
+		for(ipindex i = 0; i < n; ++i){
 			xwork[i] = x[i];
 		}
-		for(Index j = 0; j < n; ++j){
+		for(ipindex j = 0; j < n; ++j){
 			xwork[j] = x[j] + eps;
 			eval_grad_L_n(D, xwork, obj_factor, lambda, gradp);
 			xwork[j] = x[j] - eps;
 			eval_grad_L_n(D, xwork, obj_factor, lambda, gradm);
 			xwork[j] = x[j];
-			for(Index i = j; i < n; ++i){
+			for(ipindex i = j; i < n; ++i){
 				values[k] = (gradp[i] - gradm[i]) / (2.0 * eps);
 				++k;
 			}
@@ -766,9 +766,9 @@ static Bool eval_h_n(Index n, Number *x, Bool new_x, Number obj_factor,
 	return TRUE;
 }
 
-static Bool eval_h_scaled_n(Index n, Number *x, Bool new_x, Number obj_factor,
-		Index m, Number *lambda, Bool new_lambda,
-		Index nele_hess, Index *iRow, Index *jCol, Number *values,
+static AscIpoptBool eval_h_scaled_n(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber obj_factor,
+		ipindex m, ipnumber *lambda, AscIpoptBool new_lambda,
+		ipindex nele_hess, ipindex *iRow, ipindex *jCol, ipnumber *values,
 		UserDataPtr user_data){
 	EqmN *D = (EqmN *)user_data;
 	(void)new_x;
@@ -777,9 +777,9 @@ static Bool eval_h_scaled_n(Index n, Number *x, Bool new_x, Number obj_factor,
 	(void)nele_hess;
 
 	if(values == NULL){
-		Index k = 0;
-		for(Index j = 0; j < n; ++j){
-			for(Index i = j; i < n; ++i){
+		ipindex k = 0;
+		for(ipindex j = 0; j < n; ++j){
+			for(ipindex i = j; i < n; ++i){
 				iRow[k] = i;
 				jCol[k] = j;
 				++k;
@@ -790,26 +790,26 @@ static Bool eval_h_scaled_n(Index n, Number *x, Bool new_x, Number obj_factor,
 		double *gradp = (double *)calloc((size_t)n, sizeof(double));
 		double *gradm = (double *)calloc((size_t)n, sizeof(double));
 		double *xwork = (double *)calloc((size_t)n, sizeof(double));
-		Index k = 0;
+		ipindex k = 0;
 		if(!gradp || !gradm || !xwork){
 			free(xwork);
 			free(gradm);
 			free(gradp);
-			for(Index i = 0; i < nele_hess; ++i){
+			for(ipindex i = 0; i < nele_hess; ++i){
 				values[i] = 0.0;
 			}
 			return TRUE;
 		}
-		for(Index i = 0; i < n; ++i){
+		for(ipindex i = 0; i < n; ++i){
 			xwork[i] = x[i];
 		}
-		for(Index j = 0; j < n; ++j){
+		for(ipindex j = 0; j < n; ++j){
 			xwork[j] = x[j] + eps;
 			eval_grad_L_scaled_n(D, xwork, obj_factor, lambda, gradp);
 			xwork[j] = x[j] - eps;
 			eval_grad_L_scaled_n(D, xwork, obj_factor, lambda, gradm);
 			xwork[j] = x[j];
-			for(Index i = j; i < n; ++i){
+			for(ipindex i = j; i < n; ++i){
 				values[k] = (gradp[i] - gradm[i]) / (2.0 * eps);
 				++k;
 			}
@@ -821,8 +821,8 @@ static Bool eval_h_scaled_n(Index n, Number *x, Bool new_x, Number obj_factor,
 	return TRUE;
 }
 
-static Bool eval_jac_g(Index n, Number *x, Bool new_x, Index m,
-		Index nele_jac, Index *iRow, Index *jCol, Number *values,
+static AscIpoptBool eval_jac_g(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m,
+		ipindex nele_jac, ipindex *iRow, ipindex *jCol, ipnumber *values,
 		UserDataPtr user_data){
 	EqmData *D = (EqmData *)user_data;
 	int e;
@@ -834,7 +834,7 @@ static Bool eval_jac_g(Index n, Number *x, Bool new_x, Index m,
 	(void)nele_jac;
 
 	if(values == NULL){
-		Index k = 0;
+		ipindex k = 0;
 		for(e = 0; e < D->ne; ++e){
 			for(i = 0; i < D->ns; ++i){
 				iRow[k] = e;
@@ -850,7 +850,7 @@ static Bool eval_jac_g(Index n, Number *x, Bool new_x, Index m,
 		double *B_e = (double *)calloc((size_t)D->ne, sizeof(double));
 		double S = 0.0;
 		double Z = 0.0;
-		Index k = 0;
+		ipindex k = 0;
 		eqm_compute_x(D, x, &S, x_i, &Z);
 		for(e = 0; e < D->ne; ++e){
 			for(i = 0; i < D->ns; ++i){
@@ -871,8 +871,8 @@ static Bool eval_jac_g(Index n, Number *x, Bool new_x, Index m,
 	return TRUE;
 }
 
-static void eval_grad_L(const EqmData *D, const Number *xvars, Number obj_factor,
-		const Number *lambda, double *grad){
+static void eval_grad_L(const EqmData *D, const ipnumber *xvars, ipnumber obj_factor,
+		const ipnumber *lambda, double *grad){
 	const int nvars = D->ns + 1;
 	double *grad_obj = (double *)calloc((size_t)nvars, sizeof(double));
 	double *x_i = (double *)calloc((size_t)D->ns, sizeof(double));
@@ -892,7 +892,7 @@ static void eval_grad_L(const EqmData *D, const Number *xvars, Number obj_factor
 		return;
 	}
 
-	(void)eval_grad_f((Index)nvars, (Number *)xvars, FALSE, grad_obj, (UserDataPtr)D);
+	(void)eval_grad_f((ipindex)nvars, (ipnumber *)xvars, FALSE, grad_obj, (UserDataPtr)D);
 	eqm_compute_x(D, xvars, &S, x_i, &Z);
 	for(e = 0; e < D->ne; ++e){
 		for(i = 0; i < D->ns; ++i){
@@ -916,9 +916,9 @@ static void eval_grad_L(const EqmData *D, const Number *xvars, Number obj_factor
 	free(x_i);
 }
 
-static Bool eval_h(Index n, Number *x, Bool new_x, Number obj_factor,
-		Index m, Number *lambda, Bool new_lambda,
-		Index nele_hess, Index *iRow, Index *jCol, Number *values,
+static AscIpoptBool eval_h(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber obj_factor,
+		ipindex m, ipnumber *lambda, AscIpoptBool new_lambda,
+		ipindex nele_hess, ipindex *iRow, ipindex *jCol, ipnumber *values,
 		UserDataPtr user_data){
 	EqmData *D = (EqmData *)user_data;
 	int i;
@@ -930,7 +930,7 @@ static Bool eval_h(Index n, Number *x, Bool new_x, Number obj_factor,
 	(void)nele_hess;
 
 	if(values == NULL){
-		Index k = 0;
+		ipindex k = 0;
 		const int nvars = D->ns + 1;
 		for(j = 0; j < nvars; ++j){
 			for(i = j; i < nvars; ++i){
@@ -945,7 +945,7 @@ static Bool eval_h(Index n, Number *x, Bool new_x, Number obj_factor,
 		double *gradp = (double *)calloc((size_t)nvars, sizeof(double));
 		double *gradm = (double *)calloc((size_t)nvars, sizeof(double));
 		double *xwork = (double *)calloc((size_t)nvars, sizeof(double));
-		Index k = 0;
+		ipindex k = 0;
 
 		for(i = 0; i < nvars; ++i){
 			xwork[i] = x[i];
@@ -1821,7 +1821,7 @@ int eqm_ipopt_nullspace_logK_solution_r1(const EqmNullspace *M, double *n_out){
 	return 0;
 }
 
-static void eqm_nullspace_compute_n(const EqmNullspace *M, const Number *z, double *n, double *n_tot){
+static void eqm_nullspace_compute_n(const EqmNullspace *M, const ipnumber *z, double *n, double *n_tot){
 	double total = 0.0;
 	for(int i = 0; i < M->ns; ++i){
 		double val = M->n0[i];
@@ -1976,7 +1976,7 @@ static int eqm_nullspace_lp_init(const EqmNullspace *M, double *z_out){
 	return found;
 }
 
-static Bool eval_f_ns(Index n, Number *x, Bool new_x, Number *obj_value, UserDataPtr user_data){
+static AscIpoptBool eval_f_ns(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *obj_value, UserDataPtr user_data){
 	EqmNullspace *M = (EqmNullspace *)user_data;
 	double *n_i = (double *)calloc((size_t)M->ns, sizeof(double));
 	double *mu = (double *)calloc((size_t)M->ns, sizeof(double));
@@ -2014,7 +2014,7 @@ static Bool eval_f_ns(Index n, Number *x, Bool new_x, Number *obj_value, UserDat
 	return TRUE;
 }
 
-static Bool eval_grad_f_ns(Index n, Number *x, Bool new_x, Number *grad_f, UserDataPtr user_data){
+static AscIpoptBool eval_grad_f_ns(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber *grad_f, UserDataPtr user_data){
 	EqmNullspace *M = (EqmNullspace *)user_data;
 	double *n_i = (double *)calloc((size_t)M->ns, sizeof(double));
 	double n_tot = 0.0;
@@ -2065,7 +2065,7 @@ static Bool eval_grad_f_ns(Index n, Number *x, Bool new_x, Number *grad_f, UserD
 	return TRUE;
 }
 
-static Bool eval_g_ns(Index n, Number *x, Bool new_x, Index m, Number *g, UserDataPtr user_data){
+static AscIpoptBool eval_g_ns(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m, ipnumber *g, UserDataPtr user_data){
 	EqmNullspace *M = (EqmNullspace *)user_data;
 	double *n_i = (double *)calloc((size_t)M->ns, sizeof(double));
 	double n_tot = 0.0;
@@ -2087,8 +2087,8 @@ static Bool eval_g_ns(Index n, Number *x, Bool new_x, Index m, Number *g, UserDa
 	return TRUE;
 }
 
-static Bool eval_jac_g_ns(Index n, Number *x, Bool new_x, Index m, Index nele_jac,
-		Index *iRow, Index *jCol, Number *values, UserDataPtr user_data){
+static AscIpoptBool eval_jac_g_ns(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m, ipindex nele_jac,
+		ipindex *iRow, ipindex *jCol, ipnumber *values, UserDataPtr user_data){
 	EqmNullspace *M = (EqmNullspace *)user_data;
 	int idx = 0;
 	(void)n;
@@ -2116,8 +2116,8 @@ static Bool eval_jac_g_ns(Index n, Number *x, Bool new_x, Index m, Index nele_ja
 	return TRUE;
 }
 
-static void eqm_nullspace_grad_L(const EqmNullspace *M, const Number *x, Number obj_factor,
-		const Number *lambda, Number *grad_L){
+static void eqm_nullspace_grad_L(const EqmNullspace *M, const ipnumber *x, ipnumber obj_factor,
+		const ipnumber *lambda, ipnumber *grad_L){
 	double *n_i = (double *)calloc((size_t)M->ns, sizeof(double));
 	double n_tot = 0.0;
 	double *mu = (double *)calloc((size_t)M->ns, sizeof(double));
@@ -2159,9 +2159,9 @@ static void eqm_nullspace_grad_L(const EqmNullspace *M, const Number *x, Number 
 	free(mu);
 }
 
-static Bool eval_h_ns(Index n, Number *x, Bool new_x, Number obj_factor,
-		Index m, Number *lambda, Bool new_lambda, Index nele_hess,
-		Index *iRow, Index *jCol, Number *values, UserDataPtr user_data){
+static AscIpoptBool eval_h_ns(ipindex n, ipnumber *x, AscIpoptBool new_x, ipnumber obj_factor,
+		ipindex m, ipnumber *lambda, AscIpoptBool new_lambda, ipindex nele_hess,
+		ipindex *iRow, ipindex *jCol, ipnumber *values, UserDataPtr user_data){
 	EqmNullspace *M = (EqmNullspace *)user_data;
 	(void)new_x;
 	(void)new_lambda;
@@ -2169,8 +2169,8 @@ static Bool eval_h_ns(Index n, Number *x, Bool new_x, Number obj_factor,
 	(void)nele_hess;
 	if(values == NULL){
 		int idx = 0;
-		for(Index j = 0; j < n; ++j){
-			for(Index i = j; i < n; ++i){
+		for(ipindex j = 0; j < n; ++j){
+			for(ipindex i = j; i < n; ++i){
 				iRow[idx] = i;
 				jCol[idx] = j;
 				++idx;
@@ -2178,20 +2178,20 @@ static Bool eval_h_ns(Index n, Number *x, Bool new_x, Number obj_factor,
 		}
 	}else{
 		const double eps = 1e-6;
-		Number *xwork = (Number *)calloc((size_t)n, sizeof(Number));
-		Number *gradm = (Number *)calloc((size_t)n, sizeof(Number));
-		Number *gradp = (Number *)calloc((size_t)n, sizeof(Number));
+		ipnumber *xwork = (ipnumber *)calloc((size_t)n, sizeof(ipnumber));
+		ipnumber *gradm = (ipnumber *)calloc((size_t)n, sizeof(ipnumber));
+		ipnumber *gradp = (ipnumber *)calloc((size_t)n, sizeof(ipnumber));
 		int idx = 0;
-		for(Index k = 0; k < n; ++k){
+		for(ipindex k = 0; k < n; ++k){
 			xwork[k] = x[k];
 		}
-		for(Index j = 0; j < n; ++j){
+		for(ipindex j = 0; j < n; ++j){
 			xwork[j] = x[j] + eps;
 			eqm_nullspace_grad_L(M, xwork, obj_factor, lambda, gradp);
 			xwork[j] = x[j] - eps;
 			eqm_nullspace_grad_L(M, xwork, obj_factor, lambda, gradm);
 			xwork[j] = x[j];
-			for(Index i = j; i < n; ++i){
+			for(ipindex i = j; i < n; ++i){
 				values[idx] = (gradp[i] - gradm[i]) / (2.0 * eps);
 				++idx;
 			}
@@ -2324,21 +2324,21 @@ int eqm_seed_from_nullspace_r1(const char **names, int ns, const char **elements
 }
 
 int eqm_ipopt_nullspace_solve(EqmNullspace *M, const double *z_init, double *n_out){
-	Index nvars;
-	Index mcon;
-	Index nele_jac;
-	Index nele_hess;
-	Number *x_L;
-	Number *x_U;
-	Number *g_L;
-	Number *g_U;
-	Number *x;
+	ipindex nvars;
+	ipindex mcon;
+	ipindex nele_jac;
+	ipindex nele_hess;
+	ipnumber *x_L;
+	ipnumber *x_U;
+	ipnumber *g_L;
+	ipnumber *g_U;
+	ipnumber *x;
 	IpoptProblem prob;
-	Number obj;
+	ipnumber obj;
 	int status;
 	int have_best = 0;
 	int best_status = -1;
-	Number *x_best = NULL;
+	ipnumber *x_best = NULL;
 	static const double tau_seq[] = {1e-12, 1e-14, 1e-16};
 	const size_t tau_count = sizeof(tau_seq) / sizeof(tau_seq[0]);
 
@@ -2354,17 +2354,17 @@ int eqm_ipopt_nullspace_solve(EqmNullspace *M, const double *z_init, double *n_o
 		}
 		return 0;
 	}
-	nvars = (Index)M->r;
-	mcon = (Index)M->ns;
+	nvars = (ipindex)M->r;
+	mcon = (ipindex)M->ns;
 	nele_jac = nvars * mcon;
 	nele_hess = nvars * (nvars + 1) / 2;
 
-	x_L = (Number *)calloc((size_t)nvars, sizeof(Number));
-	x_U = (Number *)calloc((size_t)nvars, sizeof(Number));
-	g_L = (Number *)calloc((size_t)mcon, sizeof(Number));
-	g_U = (Number *)calloc((size_t)mcon, sizeof(Number));
-	x = (Number *)calloc((size_t)nvars, sizeof(Number));
-	x_best = (Number *)calloc((size_t)nvars, sizeof(Number));
+	x_L = (ipnumber *)calloc((size_t)nvars, sizeof(ipnumber));
+	x_U = (ipnumber *)calloc((size_t)nvars, sizeof(ipnumber));
+	g_L = (ipnumber *)calloc((size_t)mcon, sizeof(ipnumber));
+	g_U = (ipnumber *)calloc((size_t)mcon, sizeof(ipnumber));
+	x = (ipnumber *)calloc((size_t)nvars, sizeof(ipnumber));
+	x_best = (ipnumber *)calloc((size_t)nvars, sizeof(ipnumber));
 	if(!x_L || !x_U || !g_L || !g_U || !x || !x_best){
 		free(x_L);
 		free(x_U);
@@ -2387,12 +2387,12 @@ int eqm_ipopt_nullspace_solve(EqmNullspace *M, const double *z_init, double *n_o
 		(void)eqm_nullspace_lp_init(M, x);
 	}
 	{
-		Number obj = 0.0;
-		Number *grad = (Number *)calloc((size_t)nvars, sizeof(Number));
-		Number *g = (Number *)calloc((size_t)mcon, sizeof(Number));
-		Number *jac = (Number *)calloc((size_t)nele_jac, sizeof(Number));
-		Number *hess = (Number *)calloc((size_t)nele_hess, sizeof(Number));
-		Number *lambda = (Number *)calloc((size_t)mcon, sizeof(Number));
+		ipnumber obj = 0.0;
+		ipnumber *grad = (ipnumber *)calloc((size_t)nvars, sizeof(ipnumber));
+		ipnumber *g = (ipnumber *)calloc((size_t)mcon, sizeof(ipnumber));
+		ipnumber *jac = (ipnumber *)calloc((size_t)nele_jac, sizeof(ipnumber));
+		ipnumber *hess = (ipnumber *)calloc((size_t)nele_hess, sizeof(ipnumber));
+		ipnumber *lambda = (ipnumber *)calloc((size_t)mcon, sizeof(ipnumber));
 		double *n_chk = (double *)calloc((size_t)M->ns, sizeof(double));
 		double n_tot = 0.0;
 		double n_min = HUGE_VAL;
@@ -2424,21 +2424,21 @@ int eqm_ipopt_nullspace_solve(EqmNullspace *M, const double *z_init, double *n_o
 			bad = 1;
 		}
 		eval_grad_f_ns(nvars, x, FALSE, grad, (UserDataPtr)M);
-		for(Index i = 0; i < nvars; ++i){
+		for(ipindex i = 0; i < nvars; ++i){
 			if(!isfinite(grad[i])){
 				bad = 1;
 				break;
 			}
 		}
 		eval_g_ns(nvars, x, FALSE, mcon, g, (UserDataPtr)M);
-		for(Index i = 0; i < mcon; ++i){
+		for(ipindex i = 0; i < mcon; ++i){
 			if(!isfinite(g[i])){
 				bad = 1;
 				break;
 			}
 		}
 		eval_jac_g_ns(nvars, x, FALSE, mcon, nele_jac, NULL, NULL, jac, (UserDataPtr)M);
-		for(Index i = 0; i < nele_jac; ++i){
+		for(ipindex i = 0; i < nele_jac; ++i){
 			if(!isfinite(jac[i])){
 				bad = 1;
 				break;
@@ -2446,7 +2446,7 @@ int eqm_ipopt_nullspace_solve(EqmNullspace *M, const double *z_init, double *n_o
 		}
 		eval_h_ns(nvars, x, FALSE, 1.0, mcon, lambda, FALSE, nele_hess, NULL, NULL, hess,
 			(UserDataPtr)M);
-		for(Index i = 0; i < nele_hess; ++i){
+		for(ipindex i = 0; i < nele_hess; ++i){
 			if(!isfinite(hess[i])){
 				bad = 1;
 				break;
@@ -2778,17 +2778,17 @@ int eqm_ipopt_nullspace_solve_source(const char **names, int ns, const char **el
 int eqm_ipopt_solve_source_init(const char **names, int ns, int ne, const double *A, const double *b,
 		const char *source, double T, double P, const double *n_init, double *n_out){
 	EqmData D;
-	Index n;
-	Index m;
-	Index nele_jac;
-	Index nele_hess;
-	Number *x_L;
-	Number *x_U;
-	Number *g_L;
-	Number *g_U;
-	Number *x;
+	ipindex n;
+	ipindex m;
+	ipindex nele_jac;
+	ipindex nele_hess;
+	ipnumber *x_L;
+	ipnumber *x_U;
+	ipnumber *g_L;
+	ipnumber *g_U;
+	ipnumber *x;
 	IpoptProblem prob;
-	Number obj;
+	ipnumber obj;
 	int status;
 	int i;
 
@@ -2831,13 +2831,13 @@ int eqm_ipopt_solve_source_init(const char **names, int ns, int ne, const double
 
 	n = D.ns + 1;
 	m = D.ne;
-	nele_jac = (Index)(D.ne * (D.ns + 1));
-	nele_hess = (Index)((D.ns + 1) * (D.ns + 2) / 2);
-	x_L = (Number *)calloc((size_t)n, sizeof(Number));
-	x_U = (Number *)calloc((size_t)n, sizeof(Number));
-	g_L = (Number *)calloc((size_t)m, sizeof(Number));
-	g_U = (Number *)calloc((size_t)m, sizeof(Number));
-	x = (Number *)calloc((size_t)n, sizeof(Number));
+	nele_jac = (ipindex)(D.ne * (D.ns + 1));
+	nele_hess = (ipindex)((D.ns + 1) * (D.ns + 2) / 2);
+	x_L = (ipnumber *)calloc((size_t)n, sizeof(ipnumber));
+	x_U = (ipnumber *)calloc((size_t)n, sizeof(ipnumber));
+	g_L = (ipnumber *)calloc((size_t)m, sizeof(ipnumber));
+	g_U = (ipnumber *)calloc((size_t)m, sizeof(ipnumber));
+	x = (ipnumber *)calloc((size_t)n, sizeof(ipnumber));
 
 	for(i = 0; i < D.ns; ++i){
 		x_L[i] = -100.0; /* log(x_i) */
@@ -2924,17 +2924,17 @@ int eqm_ipopt_solve_logn_source_init(const char **names, int ns, int ne, const d
 	const size_t ns_count = (size_t)ns;
 	const size_t ne_count = (size_t)ne;
 	double max_mu0 = 0.0;
-	Index n;
-	Index m;
-	Index nele_jac;
-	Index nele_hess;
-	Number *x_L;
-	Number *x_U;
-	Number *g_L;
-	Number *g_U;
-	Number *x;
+	ipindex n;
+	ipindex m;
+	ipindex nele_jac;
+	ipindex nele_hess;
+	ipnumber *x_L;
+	ipnumber *x_U;
+	ipnumber *g_L;
+	ipnumber *g_U;
+	ipnumber *x;
 	IpoptProblem prob;
-	Number obj;
+	ipnumber obj;
 	int status;
 	int i;
 
@@ -3059,13 +3059,13 @@ int eqm_ipopt_solve_logn_source_init(const char **names, int ns, int ne, const d
 
 	n = D.ns;
 	m = D.ne;
-	nele_jac = (Index)(D.ne * D.ns);
-	nele_hess = (Index)(D.ns * (D.ns + 1) / 2);
-	x_L = (Number *)calloc(ns_count, sizeof(Number));
-	x_U = (Number *)calloc(ns_count, sizeof(Number));
-	g_L = (Number *)calloc(ne_count, sizeof(Number));
-	g_U = (Number *)calloc(ne_count, sizeof(Number));
-	x = (Number *)calloc(ns_count, sizeof(Number));
+	nele_jac = (ipindex)(D.ne * D.ns);
+	nele_hess = (ipindex)(D.ns * (D.ns + 1) / 2);
+	x_L = (ipnumber *)calloc(ns_count, sizeof(ipnumber));
+	x_U = (ipnumber *)calloc(ns_count, sizeof(ipnumber));
+	g_L = (ipnumber *)calloc(ne_count, sizeof(ipnumber));
+	g_U = (ipnumber *)calloc(ne_count, sizeof(ipnumber));
+	x = (ipnumber *)calloc(ns_count, sizeof(ipnumber));
 
 	for(i = 0; i < D.ns; ++i){
 		x_L[i] = -700.0;
@@ -3142,17 +3142,17 @@ int eqm_ipopt_solve_n_source_init(const char **names, int ns, int ne, const doub
 	const size_t ns_count = (size_t)ns;
 	const size_t ne_count = (size_t)ne;
 	double max_mu0 = 0.0;
-	Index n;
-	Index m;
-	Index nele_jac;
-	Index nele_hess;
-	Number *x_L;
-	Number *x_U;
-	Number *g_L;
-	Number *g_U;
-	Number *x;
+	ipindex n;
+	ipindex m;
+	ipindex nele_jac;
+	ipindex nele_hess;
+	ipnumber *x_L;
+	ipnumber *x_U;
+	ipnumber *g_L;
+	ipnumber *g_U;
+	ipnumber *x;
 	IpoptProblem prob;
-	Number obj;
+	ipnumber obj;
 	int status;
 	int i;
 
@@ -3206,13 +3206,13 @@ int eqm_ipopt_solve_n_source_init(const char **names, int ns, int ne, const doub
 
 	n = D.ns;
 	m = D.ne;
-	nele_jac = (Index)(D.ne * D.ns);
-	nele_hess = (Index)(D.ns * (D.ns + 1) / 2);
-	x_L = (Number *)calloc(ns_count, sizeof(Number));
-	x_U = (Number *)calloc(ns_count, sizeof(Number));
-	g_L = (Number *)calloc(ne_count, sizeof(Number));
-	g_U = (Number *)calloc(ne_count, sizeof(Number));
-	x = (Number *)calloc(ns_count, sizeof(Number));
+	nele_jac = (ipindex)(D.ne * D.ns);
+	nele_hess = (ipindex)(D.ns * (D.ns + 1) / 2);
+	x_L = (ipnumber *)calloc(ns_count, sizeof(ipnumber));
+	x_U = (ipnumber *)calloc(ns_count, sizeof(ipnumber));
+	g_L = (ipnumber *)calloc(ne_count, sizeof(ipnumber));
+	g_U = (ipnumber *)calloc(ne_count, sizeof(ipnumber));
+	x = (ipnumber *)calloc(ns_count, sizeof(ipnumber));
 
 	for(i = 0; i < D.ns; ++i){
 		x_L[i] = D.n_min;
@@ -3281,17 +3281,17 @@ int eqm_ipopt_solve_scaled_n_source_init(const char **names, int ns, int ne, con
 	const size_t ns_count = (size_t)ns;
 	const size_t ne_count = (size_t)ne;
 	double max_mu0 = 0.0;
-	Index n;
-	Index m;
-	Index nele_jac;
-	Index nele_hess;
-	Number *x_L = NULL;
-	Number *x_U = NULL;
-	Number *g_L = NULL;
-	Number *g_U = NULL;
-	Number *x = NULL;
+	ipindex n;
+	ipindex m;
+	ipindex nele_jac;
+	ipindex nele_hess;
+	ipnumber *x_L = NULL;
+	ipnumber *x_U = NULL;
+	ipnumber *g_L = NULL;
+	ipnumber *g_U = NULL;
+	ipnumber *x = NULL;
 	IpoptProblem prob;
-	Number obj;
+	ipnumber obj;
 	int status;
 	int i;
 
@@ -3355,13 +3355,13 @@ int eqm_ipopt_solve_scaled_n_source_init(const char **names, int ns, int ne, con
 
 	n = D.ns;
 	m = D.ne;
-	nele_jac = (Index)(D.ne * D.ns);
-	nele_hess = (Index)(D.ns * (D.ns + 1) / 2);
-	x_L = (Number *)calloc(ns_count, sizeof(Number));
-	x_U = (Number *)calloc(ns_count, sizeof(Number));
-	g_L = (Number *)calloc(ne_count, sizeof(Number));
-	g_U = (Number *)calloc(ne_count, sizeof(Number));
-	x = (Number *)calloc(ns_count, sizeof(Number));
+	nele_jac = (ipindex)(D.ne * D.ns);
+	nele_hess = (ipindex)(D.ns * (D.ns + 1) / 2);
+	x_L = (ipnumber *)calloc(ns_count, sizeof(ipnumber));
+	x_U = (ipnumber *)calloc(ns_count, sizeof(ipnumber));
+	g_L = (ipnumber *)calloc(ne_count, sizeof(ipnumber));
+	g_U = (ipnumber *)calloc(ne_count, sizeof(ipnumber));
+	x = (ipnumber *)calloc(ns_count, sizeof(ipnumber));
 	if(!x_L || !x_U || !g_L || !g_U || !x){
 		free(x_L);
 		free(x_U);

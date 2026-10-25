@@ -5,7 +5,7 @@
 
 #ifdef ASC_CMSLV_WITH_IPOPT
 
-#include <IpStdCInterface.h>
+#include "../ipopt/ipopt_compat.h"
 
 #include <ascend/general/ascMalloc.h>
 #include <ascend/utilities/error.h>
@@ -19,8 +19,8 @@ struct slv9_ipopt_bnd_data {
   int32 num_eqns;
 };
 
-static Bool slv9_ipopt_eval_f(Index n, Number *x, Bool new_x,
-    Number *obj_value, UserDataPtr user_data
+static AscIpoptBool slv9_ipopt_eval_f(ipindex n, ipnumber *x, AscIpoptBool new_x,
+    ipnumber *obj_value, UserDataPtr user_data
 ){
   struct slv9_ipopt_bnd_data *D = (struct slv9_ipopt_bnd_data *)user_data;
   real64 obj = 0.0;
@@ -34,8 +34,8 @@ static Bool slv9_ipopt_eval_f(Index n, Number *x, Bool new_x,
   return TRUE;
 }
 
-static Bool slv9_ipopt_eval_grad_f(Index n, Number *x, Bool new_x,
-    Number *grad_f, UserDataPtr user_data
+static AscIpoptBool slv9_ipopt_eval_grad_f(ipindex n, ipnumber *x, AscIpoptBool new_x,
+    ipnumber *grad_f, UserDataPtr user_data
 ){
   struct slv9_ipopt_bnd_data *D = (struct slv9_ipopt_bnd_data *)user_data;
   int32 v;
@@ -50,8 +50,8 @@ static Bool slv9_ipopt_eval_grad_f(Index n, Number *x, Bool new_x,
   return TRUE;
 }
 
-static Bool slv9_ipopt_eval_g(Index n, Number *x, Bool new_x, Index m,
-    Number *g, UserDataPtr user_data
+static AscIpoptBool slv9_ipopt_eval_g(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m,
+    ipnumber *g, UserDataPtr user_data
 ){
   struct slv9_ipopt_bnd_data *D = (struct slv9_ipopt_bnd_data *)user_data;
   slv9_system_t sys = D->sys;
@@ -73,8 +73,8 @@ static Bool slv9_ipopt_eval_g(Index n, Number *x, Bool new_x, Index m,
   return TRUE;
 }
 
-static Bool slv9_ipopt_eval_jac_g(Index n, Number *x, Bool new_x, Index m,
-    Index nele_jac, Index *iRow, Index *jCol, Number *values,
+static AscIpoptBool slv9_ipopt_eval_jac_g(ipindex n, ipnumber *x, AscIpoptBool new_x, ipindex m,
+    ipindex nele_jac, ipindex *iRow, ipindex *jCol, ipnumber *values,
     UserDataPtr user_data
 ){
   struct slv9_ipopt_bnd_data *D = (struct slv9_ipopt_bnd_data *)user_data;
@@ -122,9 +122,9 @@ static Bool slv9_ipopt_eval_jac_g(Index n, Number *x, Bool new_x, Index m,
   return TRUE;
 }
 
-static Bool slv9_ipopt_eval_h(Index n, Number *x, Bool new_x,
-    Number obj_factor, Index m, Number *lambda, Bool new_lambda,
-    Index nele_hess, Index *iRow, Index *jCol, Number *values,
+static AscIpoptBool slv9_ipopt_eval_h(ipindex n, ipnumber *x, AscIpoptBool new_x,
+    ipnumber obj_factor, ipindex m, ipnumber *lambda, AscIpoptBool new_lambda,
+    ipindex nele_hess, ipindex *iRow, ipindex *jCol, ipnumber *values,
     UserDataPtr user_data
 ){
   struct slv9_ipopt_bnd_data *D = (struct slv9_ipopt_bnd_data *)user_data;
@@ -156,7 +156,7 @@ int32 slv9_bnd_iterate_ipopt(slv9_system_t sys, int32 num_opt_vars,
   struct slv9_ipopt_bnd_data D;
   IpoptProblem prob;
   enum ApplicationReturnStatus status;
-  Number *x = NULL, *x_L = NULL, *x_U = NULL, *g_L = NULL, *g_U = NULL;
+  ipnumber *x = NULL, *x_L = NULL, *x_U = NULL, *g_L = NULL, *g_U = NULL;
   struct var_variable **varlist;
   struct var_variable *var;
   int32 c, count, totvar;
@@ -167,11 +167,11 @@ int32 slv9_bnd_iterate_ipopt(slv9_system_t sys, int32 num_opt_vars,
      ,VAR_ACTIVE_AT_BND | VAR_INCIDENT | VAR_SVAR | 0
   };
 
-  x = ASC_NEW_ARRAY(Number,num_opt_vars);
-  x_L = ASC_NEW_ARRAY(Number,num_opt_vars);
-  x_U = ASC_NEW_ARRAY(Number,num_opt_vars);
-  g_L = ASC_NEW_ARRAY(Number,num_opt_eqns);
-  g_U = ASC_NEW_ARRAY(Number,num_opt_eqns);
+  x = ASC_NEW_ARRAY(ipnumber,num_opt_vars);
+  x_L = ASC_NEW_ARRAY(ipnumber,num_opt_vars);
+  x_U = ASC_NEW_ARRAY(ipnumber,num_opt_vars);
+  g_L = ASC_NEW_ARRAY(ipnumber,num_opt_eqns);
+  g_U = ASC_NEW_ARRAY(ipnumber,num_opt_eqns);
   if(x == NULL || x_L == NULL || x_U == NULL || g_L == NULL || g_U == NULL) {
     ERROR_REPORTER_HERE(ASC_PROG_ERR,"CMSlv IPOPT boundary solve memory allocation failed.");
     goto fail;
