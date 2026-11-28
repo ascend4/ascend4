@@ -642,6 +642,7 @@ int a4sqp_qp_solve_highs_options(
 		(void)Highs_setDoubleOptionValue(highs,"time_limit",options->time_limit);
 	}
 	if(options != NULL && options->iteration_limit > 0){
+		(void)Highs_setIntOptionValue(highs,"qp_iteration_limit",options->iteration_limit);
 		(void)Highs_setIntOptionValue(highs,"simplex_iteration_limit",options->iteration_limit);
 		(void)Highs_setIntOptionValue(highs,"ipm_iteration_limit",options->iteration_limit);
 	}
