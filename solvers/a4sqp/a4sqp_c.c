@@ -2088,6 +2088,32 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 			system[(size_t)sys_row * (size_t)dim + (size_t)col] = jac;
 		}
 	}
+	/* Substitute active bound displacements before solving so the free
+	 * variables can satisfy the linearized constraints in the same step. */
+	for(i = 0; i < n; ++i){
+		double value = core.scaled_var_value[i];
+		double lower = core.scaled_var_lower[i];
+		double upper = core.scaled_var_upper[i];
+		double displacement;
+		size_t row_offset = (size_t)i * (size_t)dim;
+		if(!a4sqp_c_is_lower_inf(lower)
+			&& (lower == upper || (value - lower <= p->opt.feas_tol && lag_grad[i] >= 0.0))){
+			displacement = lower - value;
+		}else if(!a4sqp_c_is_upper_inf(upper)
+			&& upper - value <= p->opt.feas_tol && lag_grad[i] <= 0.0){
+			displacement = upper - value;
+		}else{
+			continue;
+		}
+		for(int j = 0; j < dim; ++j){
+			size_t entry = (size_t)j * (size_t)dim + (size_t)i;
+			rhs[j] -= system[entry] * displacement;
+			system[entry] = 0.0;
+			system[row_offset + (size_t)j] = 0.0;
+		}
+		system[row_offset + (size_t)i] = 1.0;
+		rhs[i] = displacement;
+	}
 	if(a4sqp_c_solve_dense_system(system,rhs,dim)){
 		goto cleanup;
 	}
