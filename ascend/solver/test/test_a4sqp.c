@@ -1529,6 +1529,13 @@ static void test_a4sqp_bt10_solve(void){
 	);
 }
 
+static void test_a4sqp_cb2_bfgs_lagrangian(void){
+	CU_ASSERT_EQUAL(
+		a4sqp_run_model_self_test("test/a4sqp/cb2.a4c","cb2_bfgs_lagrangian","sim_cb2"),
+		0
+	);
+}
+
 static void test_a4sqp_cb3_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/cb3.a4c","cb3","sim_cb3"),
@@ -1642,6 +1649,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_lsq_basic_solve) \
 	T(a4sqp_lsq_dense_qr_solve) \
 	T(a4sqp_bt10_solve) \
+	T(a4sqp_cb2_bfgs_lagrangian) \
 	T(a4sqp_cb3_solve) \
 	T(a4sqp_bt2_solve) \
 	T(a4sqp_brownbs_solve) \

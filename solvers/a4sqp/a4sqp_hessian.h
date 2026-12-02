@@ -39,6 +39,15 @@ A4SQP_CORE_EXPORT void a4sqp_dense_hessian_mul(
 	const real64 *x,
 	real64 *y
 );
+int a4sqp_dense_hessian_bfgs_update_with_scaling(
+	struct A4SqpDenseHessian *model,
+	const real64 *new_scaled_x,
+	const real64 *new_scaled_grad,
+	const real64 *old_scaled_x,
+	const real64 *old_scaled_grad,
+	real64 min_diag,
+	int scale_initial_model
+);
 A4SQP_CORE_EXPORT int a4sqp_dense_hessian_bfgs_update(
 	struct A4SqpDenseHessian *model,
 	const real64 *new_scaled_x,

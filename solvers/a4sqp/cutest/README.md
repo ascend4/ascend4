@@ -97,7 +97,7 @@ Useful environment/option overrides:
 - `--restoration-reentry-factor VALUE` or `A4SQP_RESTORATION_REENTRY_FACTOR=VALUE`
   (default `2.0`)
 - `--elastic-penalty VALUE` or `A4SQP_ELASTIC_PENALTY=VALUE`
-- `--a4sqp-hessian BFGS|EXACT_OBJ|EXACT_LAGRANGIAN` or `A4SQP_HESSIAN=...`
+- `--a4sqp-hessian BFGS|BFGS_LAGRANGIAN|EXACT_OBJ|EXACT_LAGRANGIAN|AUTO` or `A4SQP_HESSIAN=...`
 - `--try-lsq OFF|GAUSS|LM` or `A4SQP_TRY_LSQ=...` controls the experimental
   CUTEst objective-group least-squares path. The runner default is `LM`, but
   only compatible unconstrained sum-of-squares problems use it; other problems

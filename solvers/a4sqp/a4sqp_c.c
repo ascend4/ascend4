@@ -113,8 +113,8 @@ static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 		"Scaling option for the A4SQP problem view.",
 		"ROW_2NORM",((const char *const[]){"AUTO","NONE","ROW_2NORM","ROW_2NORM_T2","ROW_2NORM_T5","ROW_2NORM_T10","ROW_2NORM_T100","ROW_2NORM_F1E-2","ROW_2NORM_F1E-4","RELNOM",NULL}),A4SQP_TRUE),
 	A4SQP_OPT_STR("hessian","Hessian model",1,
-		"Step Hessian model for the SQP QP: BFGS, EXACT_OBJ, EXACT_LAGRANGIAN, or AUTO.",
-		"BFGS",((const char *const[]){"AUTO","BFGS","EXACT_OBJ","EXACT_LAGRANGIAN",NULL}),A4SQP_TRUE),
+		"BFGS uses objective gradients. BFGS_LAGRANGIAN also uses constraint gradients and signed QP multipliers.",
+		"BFGS",((const char *const[]){"AUTO","BFGS","EXACT_OBJ","EXACT_LAGRANGIAN","BFGS_LAGRANGIAN",NULL}),A4SQP_TRUE),
 	A4SQP_OPT_STR("exact_lagrangian_multipliers","Exact Hessian multipliers",3,
 		"Multiplier source for exact Lagrangian Hessian callbacks: ROW_DUAL_SIGNED, ROW_DUAL, or RECOVERED.",
 		"ROW_DUAL_SIGNED",((const char *const[]){"ROW_DUAL_SIGNED","ROW_DUAL","RECOVERED",NULL}),A4SQP_TRUE),
@@ -292,6 +292,9 @@ struct A4SqpCSolve {
 	struct A4SqpDenseHessian hess;
 	struct A4SqpDenseHessian bfgs_hess;
 	double *lambda;
+	double *secant_multiplier;
+	double *old_constraint_gradient;
+	double *new_constraint_gradient;
 	double trust_radius;
 	int has_objective;
 	int callback_error;
@@ -540,6 +543,10 @@ A4SqpBool AddA4SqpStrOption(A4SqpProblem problem, char *keyword, char *val){
 	if(a4sqp_c_streq(keyword,"hessian") || a4sqp_c_streq(keyword,"hessian_approximation")){
 		if(a4sqp_c_streq(val,"BFGS") || a4sqp_c_streq(val,"limited-memory")){
 			strcpy(p->opt.hessian,"BFGS");
+			return A4SQP_TRUE;
+		}
+		if(a4sqp_c_streq(val,"BFGS_LAGRANGIAN")){
+			strcpy(p->opt.hessian,"BFGS_LAGRANGIAN");
 			return A4SQP_TRUE;
 		}
 		if(a4sqp_c_streq(val,"AUTO")){
@@ -1826,6 +1833,24 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x)
 	return 0;
 }
 
+/* D_x J(x)^T lambda, with lambda in the original constraint units. */
+static void a4sqp_c_constraint_gradient(
+	const struct A4SqpView *view, const double *multiplier, double *gradient
+){
+	int row;
+	memset(gradient,0,(size_t)view->n_var * sizeof(*gradient));
+	for(row = 0; row < view->n_rel; ++row){
+		int k;
+		for(k = view->jac_row_start[row]; k < view->jac_row_start[row + 1]; ++k){
+			int col = view->jac_col_index[k];
+			gradient[col] += view->jac_value[k] * multiplier[row];
+		}
+	}
+	for(int col = 0; col < view->n_var; ++col){
+		gradient[col] *= view->var_scale[col];
+	}
+}
+
 static void a4sqp_c_hess_bfgs_update_model(
 	struct A4SqpCSolve *solve,
 	struct A4SqpDenseHessian *model,
@@ -1835,13 +1860,33 @@ static void a4sqp_c_hess_bfgs_update_model(
 	if(solve == NULL || solve->problem == NULL || model == NULL){
 		return;
 	}
-	(void)a4sqp_dense_hessian_bfgs_update(
+	const double *new_grad = solve->view.scaled_obj_gradient;
+	int scale_initial_model = 1;
+	if(solve->secant_multiplier != NULL){
+		double *adjusted = solve->new_constraint_gradient;
+		/* A constant objective gradient supplies no evidence for a global scale.
+		 * Still apply the full Lagrangian rank-two update along the accepted step. */
+		scale_initial_model = 0;
+		a4sqp_c_constraint_gradient(&solve->view,solve->secant_multiplier,adjusted);
+		for(int col = 0; col < solve->view.n_var; ++col){
+			if(new_grad[col] != old_grad[col]){
+				scale_initial_model = 1;
+			}
+			adjusted[col] = new_grad[col] + (adjusted[col] - solve->old_constraint_gradient[col]);
+			if(!isfinite(adjusted[col])){
+				return;
+			}
+		}
+		new_grad = adjusted;
+	}
+	(void)a4sqp_dense_hessian_bfgs_update_with_scaling(
 		model,
 		solve->view.scaled_var_value,
-		solve->view.scaled_obj_gradient,
+		new_grad,
 		old_x,
 		old_grad,
-		solve->problem->opt.hess_reg
+		solve->problem->opt.hess_reg,
+		scale_initial_model
 	);
 	if(model == &solve->hess){
 		solve->problem->stats.regularization_size = solve->hess.last_reg;
@@ -2935,12 +2980,19 @@ static void a4sqp_c_core_after_qp_solve(void *vctx, const struct A4SqpQp *qp, in
 			solve->lambda[row] = (qp->row_dual != NULL && row < qp->num_row)
 				? qp->row_dual[row]
 				: 0.0;
+		}
+		if(solve->secant_multiplier != NULL){
+			/* Freeze physical multipliers here. Trial views can have different row scales. */
+			for(row = 0; row < p->m; ++row){
+				solve->secant_multiplier[row] = -solve->lambda[row] * solve->view.rel_scale[row];
 			}
-			options.feas_tol = p->opt.feas_tol;
-			options.elastic_penalty = solve->elastic_penalty;
-			options.row_dual_scale = solve->view.rel_scale;
-			(void)a4sqp_core_multiplier_estimate_update_view(
-				&solve->lambda_est,
+			a4sqp_c_constraint_gradient(&solve->view,solve->secant_multiplier,solve->old_constraint_gradient);
+		}
+		options.feas_tol = p->opt.feas_tol;
+		options.elastic_penalty = solve->elastic_penalty;
+		options.row_dual_scale = solve->view.rel_scale;
+		(void)a4sqp_core_multiplier_estimate_update_view(
+			&solve->lambda_est,
 			&solve->view,
 			qp,
 			&options
@@ -3023,6 +3075,14 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *
 	}
 	solve->elastic_penalty = p->opt.elastic_penalty;
 	if(p->m > 0){
+		if(solve->has_objective && a4sqp_c_streq(p->opt.hessian,"BFGS_LAGRANGIAN")){
+			solve->secant_multiplier = A4SQP_NEW_ARRAY_CLEAR(double,p->m);
+			solve->old_constraint_gradient = A4SQP_NEW_ARRAY_CLEAR(double,p->n);
+			solve->new_constraint_gradient = A4SQP_NEW_ARRAY_CLEAR(double,p->n);
+			if(!solve->secant_multiplier || !solve->old_constraint_gradient || !solve->new_constraint_gradient){
+				return A4SqpInsufficientMemory;
+			}
+		}
 		solve->lambda = A4SQP_NEW_ARRAY_CLEAR(double,p->m);
 		if(solve->lambda == NULL){
 			return A4SqpInsufficientMemory;
@@ -3253,6 +3313,9 @@ static void a4sqp_c_solve_state_destroy(struct A4SqpCSolve *solve){
 	}
 	a4sqp_dense_hessian_destroy(&solve->hess);
 	a4sqp_dense_hessian_destroy(&solve->bfgs_hess);
+	A4SQP_FREE(solve->secant_multiplier);
+	A4SQP_FREE(solve->old_constraint_gradient);
+	A4SQP_FREE(solve->new_constraint_gradient);
 	A4SQP_FREE(solve->lambda);
 	solve->lambda = NULL;
 	a4sqp_core_multiplier_estimate_destroy(&solve->lambda_est);

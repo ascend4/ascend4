@@ -268,7 +268,7 @@ python3 solvers/a4sqp/cutest/run_a4sqp_cutest.py --solver a4sqp --rebuild \
 
 **Why BFGS stalls near feasibility.** The objective depends only on real
 generation. All curvature in voltage and angle directions comes from the
-nonlinear constraints. A4SQP updates BFGS with differences of scaled
+nonlinear constraints. A4SQP's default BFGS mode uses differences of scaled
 *objective* gradients. Kraft's SLSQP takes differences of *Lagrangian*
 gradients at common subproblem multipliers. SLSQP also solves the linearised
 constraints through a dense constrained least-squares subproblem. These are
@@ -497,8 +497,15 @@ subject to  r_L - e_L <= r(x_k) + J_r(x_k) p <= r_U + e_U
             e_L, e_U >= 0
 ```
 
-The default Hessian model is damped BFGS on scaled primal variables.
-Experimental exact-Hessian modes are available:
+The default Hessian model is damped objective-gradient BFGS on scaled primal
+variables. Select `OPTION hessian 'BFGS_LAGRANGIAN';` to include nonlinear
+constraint curvature using first derivatives. This mode holds the signed QP
+multipliers fixed in physical row units across each accepted regular step.
+When the objective gradient is identical at both endpoints of the first
+update, it keeps the identity scale and applies the Lagrangian BFGS update.
+[160-case comparison](solvers/a4sqp/CUTEST_BFGS_INITIAL_SCALE.md)
+
+The following modes can use an exact Hessian callback.
 
 - `EXACT_OBJ` for objective curvature;
 - `EXACT_LAGRANGIAN` for Lagrangian curvature;
