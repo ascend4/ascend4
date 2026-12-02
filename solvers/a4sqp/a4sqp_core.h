@@ -143,7 +143,6 @@ struct A4SqpCoreStepOptions {
 	real64 trust_tiny_radius_factor;
 	real64 elastic_penalty;
 	real64 feas_tol;
-	real64 merit_tol;
 	struct A4SqpCoreRestorationOptions restoration;
 	struct A4SqpCoreRestorationState *restoration_state;
 };

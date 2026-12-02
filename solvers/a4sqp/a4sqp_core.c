@@ -1702,6 +1702,8 @@ int a4sqp_core_line_search_vector(
 	result->predicted_reduction = result->merit_before - result->model_merit_after;
 	result->step_norm = sqrt(step_norm2);
 	result->scaled_step_inf = scaled_step_inf;
+	/* Test the proposed displacement here. An additive objective constant
+	 * can change the merit magnitude without changing the QP step. */
 	if(view->n_rel > 0 && result->step_norm <= options->step_tol){
 		real64 max_violation = 0.0;
 		(void)a4sqp_core_violation(&core,&max_violation,NULL);
@@ -2733,83 +2735,64 @@ enum A4SqpCoreStepStatus a4sqp_core_solve_step(
 		}
 		if(ops->solve_qp(ctx,qp) == 0){
 			real64 max_violation = 0.0;
-			real64 current_merit = 0.0;
-			real64 null_qp_tol;
 			if(ops->after_qp_solve != NULL){
 				ops->after_qp_solve(ctx,qp,restoration_active);
 			}
-			if(view->n_rel > 0){
-				struct A4SqpCoreView current_view;
-				a4sqp_view_get_core(view,&current_view);
-				current_view.has_objective = effective_has_objective;
-				current_merit = a4sqp_core_merit(&current_view,options->elastic_penalty);
-				(void)a4sqp_core_violation(&current_view,&max_violation,NULL);
-				null_qp_tol = 1e-8 * fmax(1.0,fabs(current_merit));
-				if(null_qp_tol < options->merit_tol){
-					null_qp_tol = options->merit_tol;
+			if(a4sqp_core_line_search_vector(
+				view,
+				qp,
+				&effective_line_options,
+				line_search_ops,
+				ctx,
+				x,
+				effective_has_objective,
+				line_search_result
+			) == 0){
+				if(
+					restoration_active
+					&& line_search_result != NULL
+					&& line_search_result->accepted
+					&& line_search_result->alpha > 0.0
+					&& line_search_result->alpha <= 1.0 / 1024.0
+				){
+					struct A4SqpLineSearchResult nonlinear_result;
+					memset(&nonlinear_result,0,sizeof(nonlinear_result));
+					if(a4sqp_core_nonlinear_restoration_step(
+						view,
+						&effective_line_options,
+						line_search_ops,
+						ctx,
+						x,
+						*trust_radius,
+						&nonlinear_result
+					) == 0){
+						*line_search_result = nonlinear_result;
+					}
 				}
 				if(
-					fabs(qp->objective_value) <= null_qp_tol
-					&& max_violation <= options->feas_tol
+					line_search_result != NULL
+					&& line_search_result->accepted
+					&& line_search_result->alpha > 0.0
 				){
-					a4sqp_core_step_record_zero_accept(line_search_result,current_merit);
-					return A4SQP_CORE_STEP_ACCEPTED;
+					(void)a4sqp_trust_update_after_accept(
+						trust_radius,
+						&options->trust,
+						line_search_result->alpha,
+						line_search_result->scaled_step_inf,
+						line_search_result->trust_ratio,
+						options->trust_tiny_alpha,
+						options->trust_tiny_radius_factor
+					);
 				}
+				return A4SQP_CORE_STEP_ACCEPTED;
 			}
-				if(a4sqp_core_line_search_vector(
-					view,
-					qp,
-					&effective_line_options,
-					line_search_ops,
-					ctx,
-					x,
-					effective_has_objective,
-					line_search_result
-				) == 0){
-					if(
-						restoration_active
-						&& line_search_result != NULL
-						&& line_search_result->accepted
-						&& line_search_result->alpha > 0.0
-						&& line_search_result->alpha <= 1.0 / 1024.0
-					){
-						struct A4SqpLineSearchResult nonlinear_result;
-						memset(&nonlinear_result,0,sizeof(nonlinear_result));
-						if(a4sqp_core_nonlinear_restoration_step(
-							view,
-							&effective_line_options,
-							line_search_ops,
-							ctx,
-							x,
-							*trust_radius,
-							&nonlinear_result
-						) == 0){
-							*line_search_result = nonlinear_result;
-						}
-					}
-					if(
-						line_search_result != NULL
-						&& line_search_result->accepted
-						&& line_search_result->alpha > 0.0
-					){
-						(void)a4sqp_trust_update_after_accept(
-							trust_radius,
-							&options->trust,
-							line_search_result->alpha,
-							line_search_result->scaled_step_inf,
-							line_search_result->trust_ratio,
-							options->trust_tiny_alpha,
-							options->trust_tiny_radius_factor
-						);
-					}
-					return A4SQP_CORE_STEP_ACCEPTED;
-				}
 			last_error = A4SQP_CORE_STEP_LINE_SEARCH_ERROR;
 			if(stats != NULL){
 				++stats->line_search_failures;
 			}
 			if(view->n_rel > 0){
 				struct A4SqpCoreView current_view;
+				real64 current_merit;
 				a4sqp_view_get_core(view,&current_view);
 				current_view.has_objective = effective_has_objective;
 				current_merit = a4sqp_core_merit(&current_view,options->elastic_penalty);

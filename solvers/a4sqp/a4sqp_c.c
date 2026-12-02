@@ -3123,7 +3123,6 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *
 		step_options.trust_tiny_radius_factor = p->opt.trust_tiny_radius_factor;
 		step_options.elastic_penalty = solve->elastic_penalty;
 		step_options.feas_tol = p->opt.feas_tol;
-		step_options.merit_tol = p->opt.merit_tol;
 		step_options.restoration.enable = p->opt.restoration;
 		step_options.restoration.trigger_iter = p->opt.restoration_trigger_iter;
 		step_options.restoration.max_iter = p->opt.restoration_max_iter;

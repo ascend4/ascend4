@@ -1606,6 +1606,13 @@ static void test_a4sqp_brownden_solve(void){
 	);
 }
 
+static void test_a4sqp_objective_shift_solve(void){
+	CU_ASSERT_EQUAL(
+		a4sqp_run_model_self_test("test/a4sqp/objective_shift.a4c","objective_shift","sim_objective_shift"),
+		0
+	);
+}
+
 static void test_a4sqp_lsnnodoc_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/lsnnodoc.a4c","lsnnodoc","sim_lsnnodoc"),
@@ -1660,6 +1667,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_avgasb_solve) \
 	T(a4sqp_dgospec_solve) \
 	T(a4sqp_brownden_solve) \
+	T(a4sqp_objective_shift_solve) \
 	T(a4sqp_lsnnodoc_solve) \
 	T(a4sqp_degenlpb_solve) \
 	T(a4sqp_jannson3_solve) \
