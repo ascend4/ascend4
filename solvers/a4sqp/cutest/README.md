@@ -258,9 +258,15 @@ From an extracted copy, run `bash profile-overlap/matrix.sh /path/to/ascend`
 to regenerate the matrix, or `python3 profile-overlap/overlap.py` to list
 the problems unique to each side of the comparisons. The QO retry and multiplier-refit runs are in
 `~/Download/ascend-acop/qo-retry-study.tar.gz`. The subsequent
-`~/Download/ascend-acop/cantilvr-study.tar.gz` includes the current matrix
-inputs, endpoint audits and replay commands. Extract it and run
-`bash cantilvr-study/matrix.sh /path/to/ascend` to refresh both reports’ tables.
+`~/Download/ascend-acop/cantilvr-study.tar.gz` contains the historical matrix
+inputs through the row-retry profiles, endpoint audits and replay commands.
+To regenerate the full matrix, use the generator arguments from
+`cantilvr-study/matrix.sh` and append
+`--input solvers/a4sqp/cutest/results/exact_lagrangian_lsq_auto_160.tsv`
+to the generator command. Retain the current benchmark notes for the AUTO
+replay. Then run `refresh_cutest_160_tables.py` to project the current profiles
+into the overview. The AUTO input contains all 160 outcomes and their
+independent verification flags.
 [CANTILVR study](../CUTEST_CANTILVR.md)
 
 To include previously generated IPOPT or CONOPT TSVs without rerunning them,

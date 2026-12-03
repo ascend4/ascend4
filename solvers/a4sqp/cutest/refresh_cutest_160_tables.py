@@ -10,7 +10,7 @@ REPORT_DIR = Path(__file__).resolve().parents[1]
 PROFILES = {
     "A4SQP Lag BFGS (row retry)": "A4SQP Lag BFGS",
     "A4SQP Exact obj (row retry)": "A4SQP exact obj",
-    "A4SQP Exact Lagr (row retry)": "A4SQP exact Lagr",
+    "A4SQP Exact Lagr (LSQ AUTO)": "A4SQP exact Lagr + LSQ AUTO",
     "IPOPT L-BFGS": "IPOPT L-BFGS",
     "IPOPT Exact": "IPOPT exact",
     "SLSQP": "SLSQP",

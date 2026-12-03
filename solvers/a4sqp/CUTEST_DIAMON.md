@@ -4,7 +4,7 @@ A structure-aware reference method meets the original CUTEst stationarity thresh
 
 The shared A4SQP `CONTINUATION` mode now reproduces six CUTEst passes and solves native DIAMON2DLS from its published start. [Shared-core continuation results](#continuation-in-the-shared-core)
 
-The default A4SQP matrix records zero passes on the family. [Matched-policy results](#matched-area-penalties-and-schedules) [160-case matrix](CUTEST_PROGRESS_160.md#problem-outcomes) · [Experiment](cutest/diamon_study.py)
+The 160-case overview shows six passes in its exact Lagrangian + LSQ AUTO column. The default LM policy passed zero of the eight names in the paired replay. [Matched-policy results](#matched-area-penalties-and-schedules) [160-case matrix](CUTEST_PROGRESS_160.md#problem-outcomes) · [Experiment](cutest/diamon_study.py)
 
 ## What is being refined?
 
