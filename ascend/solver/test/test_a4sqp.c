@@ -9,6 +9,9 @@
 #include <ascend/compiler/instquery.h>
 #include <ascend/compiler/library.h>
 #include <ascend/compiler/module.h>
+#include <ascend/compiler/mathinst.h>
+#include <ascend/compiler/parentchild.h>
+#include <ascend/compiler/relation_util.h>
 #include <ascend/compiler/name.h>
 #include <ascend/compiler/packages.h>
 #include <ascend/compiler/parser.h>
@@ -1092,6 +1095,31 @@ static void test_a4sqp_rosenbr_exact_obj_hessian(void){
 	name = CreateIdName(AddSymbol("on_load_test"));
 	pe = Initialize(GetSimulationRoot(siminst),name,"sim_rosenbr_exact", ASCERR, WP_STOPONERR, NULL, NULL);
 	CU_ASSERT(pe == Proc_all_ok);
+
+	/* At (-1.2, 1) the integer-power terms have a well-defined Hessian,
+	 * including when a residual being squared is negative. */
+	{
+		struct Instance *model = GetSimulationRoot(siminst);
+		struct Instance *obj = ChildByChar(model,AddSymbol("obj"));
+		struct Instance *x1 = ChildByChar(model,AddSymbol("x1"));
+		enum Expr_enum type;
+		const struct relation *rel;
+		double row[2];
+		unsigned long ix, iy;
+		CU_ASSERT_PTR_NOT_NULL_FATAL(obj);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(x1);
+		rel = GetInstanceRelation(obj,&type);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(rel);
+		CU_ASSERT_EQUAL_FATAL(NumberVariables(rel),2);
+		ix = RelationVariable(rel,1) == x1 ? 0 : 1;
+		iy = 1 - ix;
+		CU_ASSERT_EQUAL_FATAL(RelationCalcSecondDerivSafe(obj,row,ix),safe_ok);
+		CU_ASSERT_DOUBLE_EQUAL(row[ix],1330.,1e-9);
+		CU_ASSERT_EQUAL_FATAL(RelationCalcSecondDerivSafe(obj,row,iy),safe_ok);
+		CU_ASSERT_DOUBLE_EQUAL(row[iy],200.,1e-9);
+		CU_ASSERT_EQUAL_FATAL(RelationCalcSecondDeriv(obj,row,1),0);
+		CU_ASSERT_DOUBLE_EQUAL(row[0],480.,1e-9);
+	}
 
 	sys = system_build(GetSimulationRoot(siminst));
 	CU_ASSERT_FATAL(sys != NULL);
