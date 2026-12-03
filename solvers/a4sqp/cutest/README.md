@@ -104,10 +104,35 @@ Useful environment/option overrides:
   `MODEL` uses supplied variable nominals (unit scales if absent) on every
   attempt. `START` prefers starting magnitudes from the first SQP attempt.
   The separate `scaleopt` option controls row scaling.
-- `--try-lsq OFF|GAUSS|LM` or `A4SQP_TRY_LSQ=...` controls the experimental
+- `--try-lsq OFF|GAUSS|LM|AUTO|PROJECTED_NEWTON|CONTINUATION` or `A4SQP_TRY_LSQ=...` controls the experimental
   CUTEst objective-group least-squares path. The runner default is `LM`, but
   only compatible unconstrained sum-of-squares problems use it; other problems
   fall back to the ordinary NLP/SQP path.
+  Both projected Newton modes require an explicit affine block
+  (`--lsq-affine-vars`) and request the exact objective Hessian through
+  `CUTEST_udh`. `CONTINUATION` adds a decreasing all-variable penalty,
+  a sinh coordinate map and a trust region. It requires an A4SQP build
+  with LAPACK. [Matched results](../CUTEST_DIAMON.md#continuation-in-the-shared-core)
+- `--try-lsq AUTO` is a CUTEst driver experiment. It starts with ordinary LM.
+  Discovery is eligible on unbounded exact-Hessian LSQ runs with LAPACK, dense QR,
+  no declared affine variables and at least 1,000 residuals or 200,000 dense
+  Jacobian entries. Only a stalled or iteration-limited LM run with iterations
+  left triggers discovery. The driver checks the element Hessians once, then
+  tests the signed residuals at two anchors. A validated block permits
+  continuation from the published start with the remaining iteration budget.
+  For a successful solve the driver prints the direct continuation options.
+- `--lsq-discovery-mib N` (`A4SQP_LSQ_DISCOVERY_MIB`) sets the budget
+  for estimated discovery workspace. The default is 512 MiB per solve. Zero
+  disables discovery. The in-process probe checks the estimate before allocating
+  the element Hessians and checks each allocation. On Linux it also consults
+  available host and cgroup v2 memory. Process-wide memory limits stay in effect.
+  After each element-Hessian call the driver frees the probe buffers and reloads
+  the unconstrained CUTEst workspace before continuation or SQP. A budget skip
+  needs no reload. A rejected block or a reported allocation failure preserves
+  the LM handoff. If reloading itself fails, the driver reports
+  `cutest_workspace_reset_failed`; `A4SQP_DUMP_X=1` includes the saved LM point.
+  The JSON records the estimate, evaluation counts and `discovery_workspace_reset`.
+  Native ASCEND and the declared-block CUTEst route get their affine block directly.
 - `--lsq-max-iter N` or `A4SQP_LSQ_MAX_ITER=N` caps the LSQ pre-solve. The
   runner default `0` leaves the CUTEst driver to choose an adaptive cap; very
   large residual systems are capped at 20 LSQ iterations unless this option is
@@ -115,6 +140,11 @@ Useful environment/option overrides:
 - `--lsq-fallback-start original|improved` or `A4SQP_LSQ_FALLBACK_START=...`
   controls the SQP handoff after a non-converged LSQ pre-solve. The default is
   `improved`.
+- `--lsq-affine-vars B1,B3,B6` or `A4SQP_LSQ_AFFINE_VARS=B1,B3,B6`
+  declares unbounded variables that enter every residual jointly affinely at
+  fixed values of the remaining variables. This example applies to GAUSS1LS
+  through GAUSS3LS. The driver fits these coefficients at each nonlinear trial.
+  With the default LM policy an empty declaration uses the ordinary LSQ solve. [Variable-projection study](../CUTEST_DIAMON.md#running-variable-projection-in-the-a4sqp-cutest-driver)
 - `--lsq-linear-solver DENSE_QR|NORMAL` or `A4SQP_LSQ_LINEAR_SOLVER=...`
   controls the LSQ trial-step linear solve. The default is `DENSE_QR`; use
   `NORMAL` to force normal equations.
@@ -248,3 +278,27 @@ problems, where the CUTEst objective gradient can be projected against variable
 bounds directly. For constrained problems the driver records CONOPT marginal
 norms as diagnostics, but does not treat them as a common KKT residual until the
 CONOPT row/column marginal sign convention is validated against CUTEst.
+
+
+## Testing discovery failure handling
+
+The standalone regression injects allocation failures into the probe and checks
+budget rejection, signed-residual validation and recovery on the next call.
+Run it from the checkout with the CUTEst headers used to build the driver.
+
+```sh
+driver=solvers/a4sqp/cutest
+cc -O2 -I. -I"$CUTEST/include" -Dcalloc=test_calloc -c \
+  "$driver/a4sqp_cutest_discover.c" -o /tmp/a4sqp-discover-test.o
+cc -O2 -I. -I"$CUTEST/include" "$driver/tests/test_discover.c" \
+  /tmp/a4sqp-discover-test.o -lm -o /tmp/a4sqp-test-discover
+/tmp/a4sqp-test-discover
+```
+
+A second regression exercises both the low-budget LM handoff and repeated dense
+Hessian evaluations following discovery on the real DIAMON2DLS problem. Supply
+the executable linked for that problem and its decoded data directory.
+
+```sh
+python3 "$driver/tests/test_discovery_workspace.py" /path/to/a4sqp /path/to/DIAMON2DLS
+```

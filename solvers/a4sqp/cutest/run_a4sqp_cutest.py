@@ -152,12 +152,14 @@ def run_one(
                 except ProcessLookupError:
                     pass
                 tail, _ = proc.communicate()
-            stdout = output_text(exc.stdout) + output_text(tail)
+            stdout = output_text(tail or exc.stdout)
         stdout += f"\nRUNNER_TIMEOUT: exceeded {args.timeout_sec} seconds\n"
         returncode = None
     result: dict[str, object] | None = None
     for line in stdout.splitlines():
         line = line.strip()
+        if line.startswith("A4SQP-CUTEst info:"):
+            print(f"{problem} {line}", file=sys.stderr)
         if line.startswith("{") and line.endswith("}"):
             try:
                 result = json.loads(line)
@@ -426,7 +428,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--a4sqp-exact-lagrangian-multipliers", default=os.environ.get("A4SQP_EXACT_LAGRANGIAN_MULTIPLIERS", "ROW_DUAL_SIGNED"))
     parser.add_argument("--a4sqp-scaleopt", default=os.environ.get("A4SQP_SCALEOPT", "AUTO"))
     parser.add_argument("--a4sqp-x-scale", type=float, default=float(os.environ.get("A4SQP_X_SCALE", "0")))
-    parser.add_argument("--try-lsq", default=os.environ.get("A4SQP_TRY_LSQ", "LM"))
+    parser.add_argument("--lsq-discovery-mib", type=int, default=os.environ.get("A4SQP_LSQ_DISCOVERY_MIB", "512"),
+                        help="Budget in MiB for estimated AUTO discovery workspace. Zero disables discovery.")
+    parser.add_argument("--try-lsq", help="LSQ mode. AUTO tries LM first and may discover a block for continuation.", default=os.environ.get("A4SQP_TRY_LSQ", "LM"))
     parser.add_argument(
         "--lsq-max-iter",
         type=int,
@@ -444,6 +448,10 @@ def main(argv: list[str]) -> int:
         choices=["NORMAL", "DENSE_QR"],
         default=os.environ.get("A4SQP_LSQ_LINEAR_SOLVER", "DENSE_QR"),
         help="Linear solver for recognised least-squares pre-solves.",
+    )
+    parser.add_argument(
+        "--lsq-affine-vars", default=os.environ.get("A4SQP_LSQ_AFFINE_VARS", ""),
+        help="Comma-separated CUTEst variable names known to be jointly affine in the LS residuals.",
     )
     parser.add_argument("--a4sqp-hess-reg", type=float, default=float(os.environ.get("A4SQP_HESS_REG", "1e-8")))
     parser.add_argument("--a4sqp-bound-push", type=float, default=float(os.environ.get("A4SQP_BOUND_PUSH", "1e-8")))
@@ -511,6 +519,9 @@ def main(argv: list[str]) -> int:
     env["A4SQP_EXACT_LAGRANGIAN_MULTIPLIERS"] = args.a4sqp_exact_lagrangian_multipliers
     env["A4SQP_SCALEOPT"] = args.a4sqp_scaleopt
     env["A4SQP_X_SCALE"] = str(args.a4sqp_x_scale)
+    if not 0 <= args.lsq_discovery_mib <= 2147483647:
+        parser.error("--lsq-discovery-mib must be between 0 and 2147483647")
+    env["A4SQP_LSQ_DISCOVERY_MIB"] = str(args.lsq_discovery_mib)
     env["A4SQP_TRY_LSQ"] = args.try_lsq
     if args.lsq_max_iter > 0:
         env["A4SQP_LSQ_MAX_ITER"] = str(args.lsq_max_iter)
@@ -518,6 +529,7 @@ def main(argv: list[str]) -> int:
         env.pop("A4SQP_LSQ_MAX_ITER", None)
     env["A4SQP_LSQ_FALLBACK_START"] = args.lsq_fallback_start.upper()
     env["A4SQP_LSQ_LINEAR_SOLVER"] = args.lsq_linear_solver
+    env["A4SQP_LSQ_AFFINE_VARS"] = args.lsq_affine_vars
     env["A4SQP_HESS_REG"] = str(args.a4sqp_hess_reg)
     env["A4SQP_BOUND_PUSH"] = str(args.a4sqp_bound_push)
     env["A4SQP_QP_TIME_LIMIT"] = str(args.a4sqp_qp_time_limit)

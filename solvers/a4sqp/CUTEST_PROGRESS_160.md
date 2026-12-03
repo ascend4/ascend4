@@ -29,6 +29,8 @@ Counts below are classified passes. For QO (quadratic objective, other constrain
 
 CANTILVR now passes in all four audited A4SQP profiles. This raises the two main profiles to 11/14 in LO (linear objective, other constraints). [CANTILVR and row scaling](CUTEST_CANTILVR.md)
 
+The eight DIAMON/DMN rows in SU comprise six distinct powder diffraction fits. An opt-in blind exact-Hessian profile verifies six of the eight names (four distinct fits) from the published starts, raising verified coverage from 131 to 137/160 with no lost passes. The matrix below uses the default LM policy. [Blind fallback and memory limits](CUTEST_DIAMON.md#blind-cutest-fallback-and-memory-limits)
+
 | Cat | Meaning | Problems | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Total | All categories | 160 | 123/160 | 118/160 | 132/160 | 130/160 | 138/160 | 96/160 | 99/160 |

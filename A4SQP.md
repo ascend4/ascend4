@@ -557,6 +557,7 @@ trials reuse the current eigensystem. If the budget expires, the core
 returns the accepted point with the lowest original objective, including
 the starting point among the candidates. This option requires LAPACK
 at build time (`sudo apt-get install liblapack-dev` on Ubuntu).
+[Native DIAMON2DLS and CUTEst results](solvers/a4sqp/CUTEST_DIAMON.md#continuation-in-the-shared-core)
 
 ## Public C API
 
