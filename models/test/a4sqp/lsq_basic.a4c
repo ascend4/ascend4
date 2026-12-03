@@ -43,3 +43,42 @@ METHOD on_load;
 	OPTION lsq_linear_solver 'DENSE_QR';
 END on_load;
 END lsq_basic_dense_qr;
+
+MODEL lsq_projected_rational;
+	a, b, c, d IS_A solver_var;
+	t[1..8], y[1..8] IS_A real_constant;
+	t[1] :== 0.25;
+	t[2] :== 0.5;
+	t[3] :== 0.75;
+	t[4] :== 1;
+	t[5] :== 1.25;
+	t[6] :== 1.5;
+	t[7] :== 1.75;
+	t[8] :== 2;
+	FOR i IN [1..8] CREATE
+		y[i] :== (2.0 + 3.0*t[i]) / (1.0 + 0.4*t[i] + 0.05*t[i]^2);
+	END FOR;
+	obj: MINIMIZE SUM[((a + b*t[i]) / (1.0 + c*t[i] + d*t[i]^2) - y[i])^2 | i IN [1..8]];
+
+METHODS
+METHOD on_load;
+	a := 1.0;
+	b := 1.0;
+	c := 0.3;
+	d := 0.08;
+	SOLVER A4SQP;
+	OPTION try_lsq 'LM';
+	OPTION lsq_variable_projection 'ON';
+	OPTION lsq_linear_solver 'DENSE_QR';
+	OPTION max_iter 1;
+	OPTION lsq_max_iter 100;
+	OPTION feas_tol 1e-12;
+END on_load;
+
+METHOD self_test;
+	ASSERT abs(a - 2.0) < 1e-5;
+	ASSERT abs(b - 3.0) < 1e-4;
+	ASSERT abs(c - 0.4) < 1e-4;
+	ASSERT abs(d - 0.05) < 1e-5;
+END self_test;
+END lsq_projected_rational;

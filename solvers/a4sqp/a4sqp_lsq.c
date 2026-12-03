@@ -252,54 +252,28 @@ static int a4sqp_lsq_solve_dense(
 	return 0;
 }
 
-static int a4sqp_lsq_solve_dense_qr(
-	int32 rows,
-	int32 cols,
-	const real64 *matrix,
-	const real64 *rhs,
-	real64 *solution
+/* Pivoted Householder QR. Store each reflector, including its first entry,
+ * in the lower triangle. Keep the diagonal of R separately. The trailing
+ * column norms share workspace with the completed reflector coefficients. */
+static int a4sqp_lsq_factor_qr(
+	int32 rows, int32 cols, real64 *a, real64 *reflectors, real64 *diagonal, int32 *perm
 ){
-	real64 *a = NULL;
-	real64 *b = NULL;
-	real64 *col_norm = NULL;
-	int32 *perm = NULL;
 	real64 max_col_norm = 0.0;
 	real64 eps;
-	int32 i;
-	int32 j;
-	int32 k;
-	if(rows < cols || cols < 0 || matrix == NULL || rhs == NULL || solution == NULL){
-		return 1;
-	}
-	a = A4SQP_NEW_ARRAY(real64,(size_t)rows * (size_t)cols);
-	b = A4SQP_NEW_ARRAY(real64,rows);
-	col_norm = A4SQP_NEW_ARRAY(real64,cols);
-	perm = A4SQP_NEW_ARRAY(int32,cols);
-	if(a == NULL || b == NULL || col_norm == NULL || perm == NULL){
-		A4SQP_FREE(a);
-		A4SQP_FREE(b);
-		A4SQP_FREE(col_norm);
-		A4SQP_FREE(perm);
-		return 1;
-	}
-	memcpy(a,matrix,sizeof(real64) * (size_t)rows * (size_t)cols);
-	memcpy(b,rhs,sizeof(real64) * (size_t)rows);
+	int32 i,j,k;
 	for(j = 0; j < cols; ++j){
 		real64 col_norm2 = 0.0;
 		for(i = 0; i < rows; ++i){
 			col_norm2 += a[(size_t)i * (size_t)cols + (size_t)j]
 				* a[(size_t)i * (size_t)cols + (size_t)j];
 		}
-		col_norm[j] = sqrt(col_norm2);
+		reflectors[j] = sqrt(col_norm2);
 		perm[j] = j;
-		if(col_norm[j] > max_col_norm){
-			max_col_norm = col_norm[j];
+		if(reflectors[j] > max_col_norm){
+			max_col_norm = reflectors[j];
 		}
 	}
 	eps = 1e-12 * (max_col_norm > 1.0 ? max_col_norm : 1.0);
-	for(i = 0; i < cols; ++i){
-		solution[i] = 0.0;
-	}
 	for(k = 0; k < cols; ++k){
 		int32 pivot = k;
 		real64 norm2 = 0.0;
@@ -311,17 +285,17 @@ static int a4sqp_lsq_solve_dense_qr(
 		real64 dot;
 		real64 factor;
 		for(j = k + 1; j < cols; ++j){
-			if(col_norm[j] > col_norm[pivot]){
+			if(reflectors[j] > reflectors[pivot]){
 				pivot = j;
 			}
 		}
 		if(pivot != k){
 			int32 tmp_perm = perm[k];
-			real64 tmp_norm = col_norm[k];
+			real64 tmp_norm = reflectors[k];
 			perm[k] = perm[pivot];
 			perm[pivot] = tmp_perm;
-			col_norm[k] = col_norm[pivot];
-			col_norm[pivot] = tmp_norm;
+			reflectors[k] = reflectors[pivot];
+			reflectors[pivot] = tmp_norm;
 			for(i = 0; i < rows; ++i){
 				real64 tmp = a[(size_t)i * (size_t)cols + (size_t)k];
 				a[(size_t)i * (size_t)cols + (size_t)k] =
@@ -335,10 +309,6 @@ static int a4sqp_lsq_solve_dense_qr(
 		}
 		norm = sqrt(norm2);
 		if(!isfinite(norm) || norm <= eps){
-			A4SQP_FREE(a);
-			A4SQP_FREE(b);
-			A4SQP_FREE(col_norm);
-			A4SQP_FREE(perm);
 			return 1;
 		}
 		alpha = a[(size_t)k * (size_t)cols + (size_t)k] >= 0.0 ? -norm : norm;
@@ -349,22 +319,9 @@ static int a4sqp_lsq_solve_dense_qr(
 			vnorm2 += value * value;
 		}
 		if(!isfinite(vnorm2) || vnorm2 <= eps * eps){
-			A4SQP_FREE(a);
-			A4SQP_FREE(b);
-			A4SQP_FREE(col_norm);
-			A4SQP_FREE(perm);
 			return 1;
 		}
 		tau = 2.0 / vnorm2;
-		dot = v0 * b[k];
-		for(i = k + 1; i < rows; ++i){
-			dot += a[(size_t)i * (size_t)cols + (size_t)k] * b[i];
-		}
-		factor = tau * dot;
-		b[k] -= factor * v0;
-		for(i = k + 1; i < rows; ++i){
-			b[i] -= factor * a[(size_t)i * (size_t)cols + (size_t)k];
-		}
 		for(j = k + 1; j < cols; ++j){
 			dot = v0 * a[(size_t)k * (size_t)cols + (size_t)j];
 			for(i = k + 1; i < rows; ++i){
@@ -383,33 +340,42 @@ static int a4sqp_lsq_solve_dense_qr(
 					real64 value = a[(size_t)i * (size_t)cols + (size_t)j];
 					trailing_norm2 += value * value;
 				}
-				col_norm[j] = sqrt(trailing_norm2);
+				reflectors[j] = sqrt(trailing_norm2);
 			}
 		}
-		a[(size_t)k * (size_t)cols + (size_t)k] = alpha;
+		a[(size_t)k * cols + k] = v0;
+		diagonal[k] = alpha;
+		reflectors[k] = tau;
+	}
+	return 0;
+}
+
+static int a4sqp_lsq_apply_qr(
+	int32 rows, int32 cols, const real64 *a, const real64 *reflectors,
+	const real64 *diagonal, const int32 *perm, real64 *b, real64 *solution
+){
+	int32 i,j,k;
+	for(k = 0; k < cols; ++k){
+		real64 v0 = a[(size_t)k * cols + k];
+		real64 tau = reflectors[k];
+		real64 dot, factor;
+		dot = v0 * b[k];
 		for(i = k + 1; i < rows; ++i){
-			a[(size_t)i * (size_t)cols + (size_t)k] = 0.0;
+			dot += a[(size_t)i * (size_t)cols + (size_t)k] * b[i];
+		}
+		factor = tau * dot;
+		b[k] -= factor * v0;
+		for(i = k + 1; i < rows; ++i){
+			b[i] -= factor * a[(size_t)i * (size_t)cols + (size_t)k];
 		}
 	}
 	for(i = cols - 1; i >= 0; --i){
 		real64 sum = b[i];
-		real64 diag = a[(size_t)i * (size_t)cols + (size_t)i];
-		if(fabs(diag) <= eps || !isfinite(diag)){
-			A4SQP_FREE(a);
-			A4SQP_FREE(b);
-			A4SQP_FREE(col_norm);
-			A4SQP_FREE(perm);
-			return 1;
-		}
 		for(j = i + 1; j < cols; ++j){
 			sum -= a[(size_t)i * (size_t)cols + (size_t)j] * solution[j];
 		}
-		solution[i] = sum / diag;
+		solution[i] = sum / diagonal[i];
 		if(!isfinite(solution[i])){
-			A4SQP_FREE(a);
-			A4SQP_FREE(b);
-			A4SQP_FREE(col_norm);
-			A4SQP_FREE(perm);
 			return 1;
 		}
 	}
@@ -419,11 +385,35 @@ static int a4sqp_lsq_solve_dense_qr(
 	for(i = 0; i < cols; ++i){
 		solution[i] = b[i];
 	}
+	return 0;
+}
+
+static int a4sqp_lsq_solve_dense_qr(
+	int32 rows, int32 cols, const real64 *matrix, const real64 *rhs, real64 *solution
+){
+	if(rows < cols || cols < 0 || matrix == NULL || rhs == NULL || solution == NULL){
+		return 1;
+	}
+	real64 *a = A4SQP_NEW_ARRAY(real64,(size_t)rows * cols);
+	real64 *b = A4SQP_NEW_ARRAY(real64,rows);
+	real64 *reflectors = A4SQP_NEW_ARRAY(real64,cols);
+	real64 *diagonal = A4SQP_NEW_ARRAY(real64,cols);
+	int32 *perm = A4SQP_NEW_ARRAY(int32,cols);
+	int status = 1;
+	if(a && b && reflectors && diagonal && perm){
+		memcpy(a,matrix,sizeof(real64) * (size_t)rows * cols);
+		memcpy(b,rhs,sizeof(real64) * (size_t)rows);
+		status = a4sqp_lsq_factor_qr(rows,cols,a,reflectors,diagonal,perm);
+		if(status == 0){
+			status = a4sqp_lsq_apply_qr(rows,cols,a,reflectors,diagonal,perm,b,solution);
+		}
+	}
 	A4SQP_FREE(a);
 	A4SQP_FREE(b);
-	A4SQP_FREE(col_norm);
+	A4SQP_FREE(reflectors);
+	A4SQP_FREE(diagonal);
 	A4SQP_FREE(perm);
-	return 0;
+	return status;
 }
 
 static int a4sqp_lsq_solve_scaled_lm_step(
@@ -664,6 +654,9 @@ struct A4SqpLsqProjectionCtx {
 	real64 *linear_matrix;
 	real64 *weighted_matrix;
 	real64 *weighted_rhs;
+	real64 *reflectors;
+	real64 *diagonal;
+	int32 *perm;
 	real64 *linear_col_scale;
 	real64 *linear_values;
 	real64 *residuals;
@@ -672,6 +665,7 @@ struct A4SqpLsqProjectionCtx {
 	int32 *jac_columns;
 	real64 *jac_values;
 	int cache_valid;
+	int jac_valid;
 };
 
 static int a4sqp_lsq_is_no_lower(real64 value){
@@ -705,7 +699,6 @@ static int a4sqp_lsq_projection_ensure(
 	const struct A4SqpLsqProblem *full;
 	const struct A4SqpLsqProjection *projection;
 	int32 i;
-	int32 j;
 	int32 row;
 	if(ctx == NULL || z == NULL || ctx->full == NULL){
 		return 1;
@@ -719,6 +712,8 @@ static int a4sqp_lsq_projection_ensure(
 		|| ctx->n_linear <= 0 || ctx->n_free < 0){
 		return 1;
 	}
+	ctx->cache_valid = 0;
+	ctx->jac_valid = 0;
 	for(i = 0; i < ctx->n_free; ++i){
 		ctx->full_x[ctx->free_cols[i]] = z[i];
 	}
@@ -729,17 +724,12 @@ static int a4sqp_lsq_projection_ensure(
 		ctx->offset,
 		ctx->linear_matrix
 	)){
-		ctx->cache_valid = 0;
 		return 1;
 	}
-	memset(ctx->weighted_matrix,0,
-		sizeof(real64) * (size_t)full->n_res * (size_t)ctx->n_linear);
-	memset(ctx->weighted_rhs,0,sizeof(real64) * (size_t)full->n_res);
 	for(row = 0; row < full->n_res; ++row){
 		real64 weight = a4sqp_lsq_weight(full,row);
 		real64 sqrt_weight;
 		if(weight < 0.0 || !isfinite(weight)){
-			ctx->cache_valid = 0;
 			return 1;
 		}
 		sqrt_weight = sqrt(weight);
@@ -764,22 +754,32 @@ static int a4sqp_lsq_projection_ensure(
 				ctx->linear_col_scale[i];
 		}
 	}
-	if(a4sqp_lsq_solve_dense_qr(
-		full->n_res,
-		ctx->n_linear,
-		ctx->weighted_matrix,
-		ctx->weighted_rhs,
-		ctx->linear_values
-	)){
-		ctx->cache_valid = 0;
+	if(a4sqp_lsq_factor_qr(full->n_res,ctx->n_linear,ctx->weighted_matrix,
+		ctx->reflectors,ctx->diagonal,ctx->perm)){
+		return 1;
+	}
+	if(a4sqp_lsq_apply_qr(full->n_res,ctx->n_linear,ctx->weighted_matrix,
+		ctx->reflectors,ctx->diagonal,ctx->perm,ctx->weighted_rhs,ctx->linear_values)){
 		return 1;
 	}
 	for(i = 0; i < ctx->n_linear; ++i){
 		ctx->full_x[projection->linear_cols[i]] = ctx->linear_values[i] / ctx->linear_col_scale[i];
 	}
 	if(full->eval_residuals(full->userdata,ctx->full_x,ctx->residuals)){
-		ctx->cache_valid = 0;
 		return 1;
+	}
+	memcpy(ctx->z_cache,z,sizeof(real64) * (size_t)ctx->n_free);
+	ctx->cache_valid = 1;
+	return 0;
+}
+
+/* Trial evaluations need the fitted residuals. Construct the reduced
+ * Jacobian only when the solver requests derivatives at an accepted point. */
+static int a4sqp_lsq_projection_jacobian(struct A4SqpLsqProjectionCtx *ctx){
+	const struct A4SqpLsqProblem *full = ctx->full;
+	int32 row,i,j;
+	if(ctx->jac_valid){
+		return 0;
 	}
 	memset(ctx->free_jacobian,0,
 		sizeof(real64) * (size_t)full->n_res * (size_t)ctx->n_free);
@@ -793,18 +793,15 @@ static int a4sqp_lsq_projection_ensure(
 			ctx->jac_values,
 			&nnz
 		)){
-			ctx->cache_valid = 0;
 			return 1;
 		}
 		if(nnz < 0 || nnz > full->n_var){
-			ctx->cache_valid = 0;
 			return 1;
 		}
 		for(i = 0; i < nnz; ++i){
 			int32 full_col = ctx->jac_columns[i];
 			int32 free_col;
 			if(full_col < 0 || full_col >= full->n_var){
-				ctx->cache_valid = 0;
 				return 1;
 			}
 			free_col = ctx->full_to_free[full_col];
@@ -818,20 +815,19 @@ static int a4sqp_lsq_projection_ensure(
 		for(row = 0; row < full->n_res; ++row){
 			real64 weight = a4sqp_lsq_weight(full,row);
 			if(weight < 0.0 || !isfinite(weight)){
-				ctx->cache_valid = 0;
 				return 1;
 			}
 			ctx->weighted_rhs[row] = sqrt(weight)
 				* ctx->free_jacobian[(size_t)row * (size_t)ctx->n_free + (size_t)i];
 		}
-		if(a4sqp_lsq_solve_dense_qr(
+		if(a4sqp_lsq_apply_qr(
 			full->n_res,
 			ctx->n_linear,
 			ctx->weighted_matrix,
+			ctx->reflectors,ctx->diagonal,ctx->perm,
 			ctx->weighted_rhs,
 			ctx->projection_coeff + (size_t)i * (size_t)ctx->n_linear
 		)){
-			ctx->cache_valid = 0;
 			return 1;
 		}
 		for(j = 0; j < ctx->n_linear; ++j){
@@ -850,8 +846,7 @@ static int a4sqp_lsq_projection_ensure(
 			ctx->free_jacobian[(size_t)row * (size_t)ctx->n_free + (size_t)free_col] -= correction;
 		}
 	}
-	memcpy(ctx->z_cache,z,sizeof(real64) * (size_t)ctx->n_free);
-	ctx->cache_valid = 1;
+	ctx->jac_valid = 1;
 	return 0;
 }
 
@@ -879,7 +874,7 @@ static int a4sqp_lsq_projected_eval_jacobian_row(
 		return 1;
 	}
 	*nnz = 0;
-	if(!ctx->cache_valid || row < 0 || row >= ctx->full->n_res){
+	if(!ctx->cache_valid || row < 0 || row >= ctx->full->n_res || a4sqp_lsq_projection_jacobian(ctx)){
 		return 1;
 	}
 	for(i = 0; i < ctx->n_free; ++i){
@@ -1502,6 +1497,9 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_projected(
 	ctx.offset = A4SQP_NEW_ARRAY(real64,problem->n_res);
 	ctx.linear_matrix = A4SQP_NEW_ARRAY(real64,(size_t)problem->n_res * (size_t)projection->n_linear);
 	ctx.weighted_matrix = A4SQP_NEW_ARRAY(real64,(size_t)problem->n_res * (size_t)projection->n_linear);
+	ctx.reflectors = A4SQP_NEW_ARRAY(real64,projection->n_linear);
+	ctx.diagonal = A4SQP_NEW_ARRAY(real64,projection->n_linear);
+	ctx.perm = A4SQP_NEW_ARRAY(int32,projection->n_linear);
 	ctx.weighted_rhs = A4SQP_NEW_ARRAY(real64,problem->n_res);
 	ctx.linear_col_scale = A4SQP_NEW_ARRAY(real64,projection->n_linear);
 	ctx.linear_values = A4SQP_NEW_ARRAY(real64,projection->n_linear);
@@ -1512,7 +1510,8 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_projected(
 	ctx.jac_values = A4SQP_NEW_ARRAY(real64,problem->n_var);
 	if(ctx.free_cols == NULL || z == NULL || z_lower == NULL || z_upper == NULL
 		|| ctx.full_x == NULL || ctx.z_cache == NULL || ctx.offset == NULL
-		|| ctx.linear_matrix == NULL || ctx.weighted_matrix == NULL
+		|| ctx.linear_matrix == NULL || ctx.reflectors == NULL || ctx.diagonal == NULL || ctx.perm == NULL
+		|| ctx.weighted_matrix == NULL
 		|| ctx.weighted_rhs == NULL || ctx.linear_col_scale == NULL
 		|| ctx.linear_values == NULL || ctx.residuals == NULL
 		|| ctx.free_jacobian == NULL || ctx.projection_coeff == NULL
@@ -1572,6 +1571,9 @@ cleanup:
 	A4SQP_FREE(ctx.offset);
 	A4SQP_FREE(ctx.linear_matrix);
 	A4SQP_FREE(ctx.weighted_matrix);
+	A4SQP_FREE(ctx.reflectors);
+	A4SQP_FREE(ctx.diagonal);
+	A4SQP_FREE(ctx.perm);
 	A4SQP_FREE(ctx.weighted_rhs);
 	A4SQP_FREE(ctx.linear_col_scale);
 	A4SQP_FREE(ctx.linear_values);
