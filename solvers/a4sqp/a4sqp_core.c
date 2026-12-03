@@ -2115,7 +2115,7 @@ static real64 a4sqp_core_sparse_row_dot(
 	return dot;
 }
 
-static int a4sqp_core_solve_spd_cholesky(real64 *a, real64 *b, int32 n){
+int a4sqp_core_solve_spd_cholesky(real64 *a, real64 *b, int32 n){
 	int32 i;
 	int32 j;
 	if(a == NULL || b == NULL || n <= 0){

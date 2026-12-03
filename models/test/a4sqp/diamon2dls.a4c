@@ -137,6 +137,15 @@ METHOD use_a4sqp_lsq;
 	OPTION max_iter 300;
 END use_a4sqp_lsq;
 
+METHOD use_a4sqp_continuation;
+	RUN use_a4sqp_lsq;
+	OPTION try_lsq 'CONTINUATION';
+	OPTION lsq_max_iter 200;
+	OPTION feas_tol 1e-7;
+	OPTION acceptable_tol 1e-5;
+	OPTION max_iter 1;
+END use_a4sqp_continuation;
+
 METHOD use_a4sqp_exact;
 	RUN free_peak_parameters;
 	SOLVER A4SQP;

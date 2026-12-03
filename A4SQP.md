@@ -518,14 +518,45 @@ Restoration, acceptable convergence, KKT convergence, multiplier recovery, and
 bound-stationarity diagnostics are core policy. The adapters only pass options
 and relay the resulting status/progress data.
 
-An ASCEND-only experimental parameter, `try_lsq`, can be set to `OFF`, `GAUSS`,
-or `LM`. The default is `LM`. When set to `GAUSS` or `LM`, the ASCEND adapter
-asks the system layer to recognise an unconstrained sum-of-squares objective and
-build a residual-expression view. If that succeeds, `liba4sqp.so` runs the
-core least-squares loop using adapter-supplied residual/Jacobian callbacks. If
-recognition is not applicable, the ordinary SQP path is used. The least-squares
-step policy remains core-owned; the adapter only performs expression analysis,
-value updates for callback evaluation, and status/progress translation.
+A4SQP tries LM by default on recognised unconstrained least-squares
+objectives. The ASCEND parameter `try_lsq` also accepts `OFF`, `GAUSS`,
+`PROJECTED_NEWTON` and, in LAPACK builds, `CONTINUATION`. To request reduced Newton on a native model, use
+
+```ascend
+OPTION try_lsq 'PROJECTED_NEWTON';
+OPTION lsq_variable_projection 'ON';
+```
+
+At each trial the core refits a structurally identified jointly affine
+block by weighted pivoted QR. At accepted points it requests the exact
+objective Hessian in original variables, forms the Schur complement using
+the same QR factors and computes the Newton step in the remaining
+variables. It shifts indefinite curvature and backtracks on the refitted
+objective. The convergence test uses the largest absolute component of the
+full, unscaled objective gradient. The LSQ mode requires an unbounded
+problem and a full-column-rank affine block. The usual SQP handoff applies
+when projection is unavailable or the LSQ solve fails. The dense objective
+Hessian costs quadratic storage in the variable count. Trial evaluations
+during backtracking require neither a new objective Hessian nor a full
+residual Jacobian from the core. A frontend may evaluate derivatives to
+construct the affine block itself.
+
+With `try_lsq 'CONTINUATION'` and projection enabled, the core follows a
+sequence of objectives `F(x) + mu * sum(x_i^2)`, where `F` is the original
+weighted least-squares objective. The affine fit uses augmented pivoted QR.
+The Schur complement uses singular values of the augmented affine matrix,
+with a relative cutoff of `1e-13`. Each free coordinate uses
+`x_j = u_j sinh(v_j)`, with `u_j = max(abs(x_j at start), 1e-8)`.
+A trust region limits the scaled step. The schedule and coordinate map
+depend on the numerical units of the original variables and objective.
+
+The total trial budget is `lsq_max_iter`. Each stage takes at most 25
+trials. The solver can finish at any stage when the original full gradient
+meets the configured strict or enabled acceptable tolerance. Rejected
+trials reuse the current eigensystem. If the budget expires, the core
+returns the accepted point with the lowest original objective, including
+the starting point among the candidates. This option requires LAPACK
+at build time (`sudo apt-get install liblapack-dev` on Ubuntu).
 
 ## Public C API
 

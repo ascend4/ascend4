@@ -28,6 +28,7 @@
 
 #include <solvers/a4sqp/asc_a4sqp_internal.h>
 #include <solvers/a4sqp/a4sqp_c.h>
+#include <solvers/a4sqp/a4sqp_lsq.h>
 #include <solvers/a4sqp/a4sqp_qp_highs.h>
 
 #include <test/common.h>
@@ -1559,6 +1560,297 @@ static void test_a4sqp_bqp1var_solve(void){
 	);
 }
 
+/* Weighted separable problem with a nonzero residual at the minimum.
+ * Solver order (u,z,a), declared affine order (a,u), b = 100 u. */
+struct projected_newton_case {
+	double x[3];
+	int hessian_calls;
+	int fail_hessian;
+	int reject_trials;
+	int rejected;
+	int singular;
+	double background;
+};
+
+static int newton_affine(void *data, const double *x, int k, double *offset, double *basis){
+	double z = x[1];
+	double offsets[] = {-2,-1,-1,z*z-1.2,0.3*z-0.2,0};
+	double columns[] = {1,100*z, 0,100, 1,0, 0,0, 0,0, 0,0};
+	struct projected_newton_case *ctx = data;
+	offsets[5] = ctx->background;
+	if(k == 1){
+		/* Alternate partition retaining u and z, eliminating a alone. */
+		for(int i = 0; i < 6; ++i){
+			offset[i] = offsets[i] + columns[2*i+1]*x[0];
+			basis[i] = columns[2*i];
+		}
+		return 0;
+	}
+	if(k != 2)return 1;
+	if(ctx->reject_trials && z != 1.3){
+		ctx->rejected++;
+		return 1;
+	}
+	if(ctx->singular){
+		for(int i = 0; i < 5; ++i)columns[2*i+1] = columns[2*i];
+	}
+	memcpy(offset,offsets,sizeof(offsets));
+	memcpy(basis,columns,sizeof(columns));
+	return 0;
+}
+
+static int newton_residuals(void *data, const double *x, double *r){
+	struct projected_newton_case *ctx = data;
+	double basis[12];
+	if(newton_affine(ctx,x,2,r,basis))return 1;
+	for(int i = 0; i < 6; ++i)r[i] += basis[2*i]*x[2] + basis[2*i+1]*x[0];
+	memcpy(ctx->x,x,sizeof(ctx->x));
+	return 0;
+}
+
+static int newton_row(void *data, int row, int capacity, int *cols, double *values, int *nnz){
+	struct projected_newton_case *ctx = data;
+	double z = ctx->x[1], b = 100*ctx->x[0];
+	double rows[][3] = {{100*z,b,1},{100,0,0},{0,0,1},{0,2*z,0},{0,.3,0},{0,0,0}};
+	if(row < 0 || row >= 6 || capacity < 3)return 1;
+	for(int j = 0; j < 3; ++j)cols[j] = j;
+	memcpy(values,rows[row],sizeof(rows[row]));
+	*nnz = 3;
+	return 0;
+}
+
+static int newton_hessian(void *data, const double *x, double *h){
+	struct projected_newton_case *ctx = data;
+	double z = x[1], b = 100*x[0], r = x[2]+b*z-2;
+	double hz = 200*(z*b+r);
+	double matrix[] = {10000*(2*z*z+3),hz,200*z, hz,2*b*b+6*z*z-2.4+.045,2*b, 200*z,2*b,6};
+	ctx->hessian_calls++;
+	memcpy(h,matrix,sizeof(matrix));
+	return ctx->fail_hessian;
+}
+
+/* Differentiate the scalar objective after eliminating a and b analytically.
+ * Weights are (2,3,4,1,0.5,1). This oracle is independent of the QR and Schur code. */
+static double newton_profile_gradient(double z){
+	double r = (z-1)/(1.5+2*z*z/3);
+	double b = 1 - 2*z*r/3;
+	return 2*r*b + 2*z*(z*z-1.2) + .15*(.3*z-.2);
+}
+
+/* After eliminating a alone, its first and third residuals contribute
+ * (2/3)(b*z-1)^2 to the profile objective. */
+static void newton_two_variable_gradient(double u, double z, double *g){
+	double b = 100*u;
+	double mixed = (4.0/3.0)*(b*z-1);
+	g[0] = 100*(z*mixed + 3*(b-1));
+	g[1] = b*mixed + 2*z*(z*z-1.2) + .15*(.3*z-.2);
+}
+
+static void test_a4sqp_projected_newton_step(void){
+	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
+
+	struct projected_newton_case ctx = {0};
+	int linear[] = {2,0};
+	double weights[] = {2,3,4,1,.5,1};
+	struct A4SqpLsqProjection projection = {2,linear,newton_affine};
+	struct A4SqpLsqProblem problem = {.n_var=3,.n_res=6,.weights=weights,.userdata=&ctx,
+		.eval_residuals=newton_residuals,.eval_jacobian_row=newton_row,
+		.eval_objective_hessian=newton_hessian,.projection=&projection};
+	struct A4SqpLsqOptions opt = {.mode=A4SQP_LSQ_MODE_PROJECTED_NEWTON,.max_iter=1,.grad_tol=1e-9};
+	struct A4SqpLsqStats stats = {0};
+	double z = 1.3, x[] = {0,z,0}, delta = 1e-5;
+	double curvature = (newton_profile_gradient(z+delta)-newton_profile_gradient(z-delta))/(2*delta);
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_DOUBLE_EQUAL(x[1],z-newton_profile_gradient(z)/curvature,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(stats.grad_inf,fabs(newton_profile_gradient(x[1])),1e-11);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,1);
+	CU_ASSERT_EQUAL(stats.accepted_steps,1);
+	CU_ASSERT_EQUAL(stats.lambda,0);
+
+	/* A constant residual masks the decrease in rounded objective totals. */
+	ctx.background = 1e9;
+	x[1] = z;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_EQUAL(stats.accepted_steps,1);
+	CU_ASSERT_DOUBLE_EQUAL(x[1],z-newton_profile_gradient(z)/curvature,1e-9);
+	ctx.background = 0;
+
+	/* Start with negative reduced curvature and check full stationarity. */
+	x[1] = 0;
+	opt.max_iter = 50;
+	opt.acceptable_tol = 1e-7;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+	CU_ASSERT(stats.objective > 0);
+	CU_ASSERT(fabs(newton_profile_gradient(x[1])) < 1e-7);
+	CU_ASSERT_DOUBLE_EQUAL(stats.grad_inf,fabs(newton_profile_gradient(x[1])),1e-10);
+
+	/* A stationary conditional fit needs only residuals and J, even if a
+	 * second-derivative evaluation would fail at this point. */
+	int calls = ctx.hessian_calls;
+	opt.grad_tol = 1e-7;
+	ctx.fail_hessian = 1;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,calls);
+	CU_ASSERT_EQUAL(stats.iterations,0);
+
+	x[1] = z;
+	ctx.fail_hessian = 0;
+	ctx.reject_trials = 1;
+	opt.max_backtrack = 3;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(ctx.rejected,3);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,calls+1);
+	CU_ASSERT_EQUAL(stats.accepted_steps,0);
+	CU_ASSERT_EQUAL(x[1],z);
+	CU_ASSERT_DOUBLE_EQUAL(x[0],ctx.x[0],1e-15);
+	CU_ASSERT_EQUAL(ctx.x[1],z);
+	CU_ASSERT_DOUBLE_EQUAL(stats.grad_inf,fabs(newton_profile_gradient(z)),1e-10);
+	ctx.reject_trials = 0;
+	ctx.singular = 1;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,calls+1);
+	ctx.singular = 0;
+	ctx.fail_hessian = 1;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(stats.accepted_steps,0);
+	CU_ASSERT_EQUAL(x[1],z);
+	problem.eval_objective_hessian = NULL;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_INVALID_PROBLEM);
+	problem.eval_objective_hessian = newton_hessian;
+	problem.projection = NULL;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_INVALID_PROBLEM);
+	/* Keep two free coordinates to exercise off-diagonal curvature.
+	 * Central differences of the refitted gradient give both Hessian
+	 * columns independently of the supplied full objective Hessian. */
+	ctx.fail_hessian = 0;
+	projection.n_linear = 1;
+	problem.projection = &projection;
+	double u = .0098;
+	z = 1.15;
+	x[0] = u;
+	x[1] = z;
+	double gu[2], plus[2], minus[2], huu, hzu, huz, hzz;
+	newton_two_variable_gradient(u,z,gu);
+	newton_two_variable_gradient(u+1e-7,z,plus);
+	newton_two_variable_gradient(u-1e-7,z,minus);
+	huu = (plus[0]-minus[0])/2e-7;
+	hzu = (plus[1]-minus[1])/2e-7;
+	newton_two_variable_gradient(u,z+delta,plus);
+	newton_two_variable_gradient(u,z-delta,minus);
+	huz = (plus[0]-minus[0])/(2*delta);
+	hzz = (plus[1]-minus[1])/(2*delta);
+	double det = huu*hzz-huz*hzu;
+	opt.max_iter = 1;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_EQUAL(stats.accepted_steps,1);
+	CU_ASSERT_EQUAL(stats.lambda,0);
+	CU_ASSERT_DOUBLE_EQUAL(x[0],u-(hzz*gu[0]-huz*gu[1])/det,1e-11);
+	CU_ASSERT_DOUBLE_EQUAL(x[1],z-(huu*gu[1]-hzu*gu[0])/det,1e-9);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+}
+
+/* Profile the first-stage objective analytically. At fixed z, the optimal
+ * a and b = 100u solve a two-by-two linear system including mu=1 on x.
+ * The derivative below is in v where z=1.3 sinh(v). */
+static double continuation_profile_gradient(double v){
+	double z = 1.3*sinh(v);
+	double bb = 2*z*z+3+.0002, det = 8*bb-4*z*z;
+	double a = (8*bb-2*z*(4*z+3))/det;
+	double b = (8*(4*z+3)-16*z)/det;
+	return 1.3*cosh(v)*(2*(a+b*z-2)*b+2*z*(z*z-1.2)+.15*(.3*z-.2)+2*z);
+}
+
+static void test_a4sqp_lsq_continuation(void){
+	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
+	typedef A4SqpBool (*info_fn)(char *,struct A4SqpOptionInfo *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	info_fn option_info = (info_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"GetA4SqpOptionInfoByName");
+	struct A4SqpOptionInfo info;
+	CU_ASSERT_PTR_NOT_NULL_FATAL(option_info);
+	CU_ASSERT_TRUE_FATAL(option_info("try_lsq",&info));
+	const char *const *choice = info.choices;
+	while(*choice && strcmp(*choice,"CONTINUATION") != 0)++choice;
+	if(!*choice){
+		(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+		CU_SKIP("Continuation requires the optional LAPACK backend.");
+		return;
+	}
+	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
+	struct projected_newton_case ctx = {0};
+	int linear[] = {2,0};
+	double weights[] = {2,3,4,1,.5,1};
+	struct A4SqpLsqProjection projection = {2,linear,newton_affine};
+	struct A4SqpLsqProblem problem = {.n_var=3,.n_res=6,.weights=weights,.userdata=&ctx,
+		.eval_residuals=newton_residuals,.eval_jacobian_row=newton_row,
+		.eval_objective_hessian=newton_hessian,.projection=&projection};
+	struct A4SqpLsqOptions opt = {.mode=A4SQP_LSQ_MODE_CONTINUATION,.max_iter=1,.grad_tol=1e-9};
+	struct A4SqpLsqStats stats;
+	double x[] = {0,1.3,0}, v = asinh(1.), delta = 1e-5;
+	double curvature = (continuation_profile_gradient(v+delta)-continuation_profile_gradient(v-delta))/(2*delta);
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_EQUAL(stats.iterations,1);
+	CU_ASSERT_EQUAL(stats.accepted_steps,1);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,1);
+	CU_ASSERT_DOUBLE_EQUAL(x[1],1.3*sinh(v-continuation_profile_gradient(v)/curvature),1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(ctx.x[1],x[1],1e-15);
+
+	opt.max_iter = 200;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+	CU_ASSERT(stats.lambda < 1.);
+	double b = 100*x[0], z = x[1], a = x[2], r = a+b*z-2;
+	double g_a = 2*r+4*(a-1), g_u = 100*(2*r*z+3*(b-1));
+	double g_z = 2*r*b+2*z*(z*z-1.2)+.15*(.3*z-.2);
+	double norm = fmax(fabs(g_u),fmax(fabs(g_a),fabs(g_z)));
+	CU_ASSERT(norm <= opt.grad_tol);
+	CU_ASSERT_DOUBLE_EQUAL(stats.grad_inf,norm,1e-12);
+	double f = r*r+1.5*(b-1)*(b-1)+2*(a-1)*(a-1)
+		+.5*(z*z-1.2)*(z*z-1.2)+.25*(.3*z-.2)*(.3*z-.2);
+	CU_ASSERT_DOUBLE_EQUAL(stats.objective,f,1e-14);
+	ctx.fail_hessian = 1;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_EQUAL(stats.iterations,0);
+	x[1] = 1.3;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(stats.accepted_steps,0);
+	/* Rejected trial fits may shrink the radius repeatedly. Only the
+	 * initial accepted point needs an objective Hessian in this stage. */
+	ctx.fail_hessian = 0;
+	ctx.reject_trials = 1;
+	ctx.rejected = 0;
+	int hessian_calls = ctx.hessian_calls;
+	opt.max_iter = 3;
+	x[0] = x[2] = 0;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_EQUAL(stats.accepted_steps,0);
+	CU_ASSERT_EQUAL(ctx.rejected,3);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,hessian_calls+1);
+	CU_ASSERT_EQUAL(ctx.x[1],x[1]);
+	ctx.reject_trials = 0;
+	linear[1] = linear[0];
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_INVALID_PROBLEM);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_continuation_dependent","sim_lsq_continuation"),0);
+}
+
+static void test_a4sqp_projected_newton_native(void){
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_projected_newton","sim_lsq_newton"),0);
+}
+
 static void test_a4sqp_lsq_basic_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c","lsq_basic","sim_lsq_basic"),
@@ -1720,6 +2012,9 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_bqp1var_solve) \
 	T(a4sqp_lsq_basic_solve) \
 	T(a4sqp_lsq_dense_qr_solve) \
+	T(a4sqp_projected_newton_step) \
+	T(a4sqp_projected_newton_native) \
+	T(a4sqp_lsq_continuation) \
 	T(a4sqp_lsq_projected_solve) \
 	T(a4sqp_bt10_solve) \
 	T(a4sqp_cb2_bfgs_lagrangian) \

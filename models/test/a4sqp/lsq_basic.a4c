@@ -82,3 +82,35 @@ METHOD self_test;
 	ASSERT abs(d - 0.05) < 1e-5;
 END self_test;
 END lsq_projected_rational;
+
+MODEL lsq_projected_newton REFINES lsq_projected_rational;
+METHODS
+METHOD on_load;
+	RUN lsq_projected_rational::on_load;
+	OPTION try_lsq 'PROJECTED_NEWTON';
+END on_load;
+END lsq_projected_newton;
+
+MODEL lsq_continuation_dependent;
+	a, b, z IS_A solver_var;
+	obj: MINIMIZE ((a+b)*z+4)^2 + (z^2-4)^2 + (a+b-2)^2;
+METHODS
+METHOD on_load;
+	a := 0;
+	b := 0;
+	z := -1.5;
+	SOLVER A4SQP;
+	OPTION try_lsq 'CONTINUATION';
+	OPTION lsq_variable_projection 'ON';
+	OPTION max_iter 1;
+	OPTION lsq_max_iter 200;
+	OPTION feas_tol 1e-10;
+	OPTION acceptable_iter 0;
+END on_load;
+
+METHOD self_test;
+	ASSERT abs(a-1) < 1e-7;
+	ASSERT abs(b-1) < 1e-7;
+	ASSERT abs(z+2) < 1e-7;
+END self_test;
+END lsq_continuation_dependent;

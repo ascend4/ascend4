@@ -109,6 +109,13 @@ struct A4SqpProblemInfo {
 #define A4SQP_OPT_STR(NAME,LABEL,PAGE,DESC,DEFAULT,CHOICES,PROBLEM) \
 	{NAME,LABEL,DESC,PAGE,A4SqpOptionString,0.0,0.0,0.0,DEFAULT,CHOICES,PROBLEM}
 
+static const char *const lsq_modes[] = {"OFF","GAUSS","LM","PROJECTED_NEWTON",
+#ifdef A4SQP_WITH_LAPACK
+	"CONTINUATION",
+#endif
+	NULL
+};
+
 static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 	A4SQP_OPT_STR("scaleopt","Scaling option",1,
 		"Scaling option for the A4SQP problem view.",
@@ -120,8 +127,8 @@ static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 		"Multiplier source for exact Lagrangian Hessian callbacks: ROW_DUAL_SIGNED, ROW_DUAL, or RECOVERED.",
 		"ROW_DUAL_SIGNED",((const char *const[]){"ROW_DUAL_SIGNED","ROW_DUAL","RECOVERED",NULL}),A4SQP_TRUE),
 	A4SQP_OPT_STR("try_lsq","Try least squares",1,
-		"Attempt the dedicated least-squares path for recognised unconstrained sum-of-squares objectives: OFF, GAUSS, or LM.",
-		"LM",((const char *const[]){"OFF","GAUSS","LM",NULL}),A4SQP_FALSE),
+		"Attempt the dedicated least-squares path for recognised unconstrained sum-of-squares objectives: OFF, GAUSS, LM, PROJECTED_NEWTON, or CONTINUATION (projected exact Newton modes require a jointly affine block; continuation requires LAPACK).",
+		"LM",lsq_modes,A4SQP_FALSE),
 	A4SQP_OPT_INT("lsq_max_iter","LSQ maximum iterations",1,
 		"Maximum iterations for the least-squares pre-solve; zero reuses max_iter.",
 		0,0,1000000,A4SQP_FALSE),

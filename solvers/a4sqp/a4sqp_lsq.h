@@ -12,7 +12,10 @@
 
 enum A4SqpLsqMode {
 	A4SQP_LSQ_MODE_GAUSS = 0,
-	A4SQP_LSQ_MODE_LM
+	A4SQP_LSQ_MODE_LM,
+	/* Requires an unbounded problem, a full-rank jointly affine block and an exact objective Hessian. */
+	A4SQP_LSQ_MODE_PROJECTED_NEWTON,
+	A4SQP_LSQ_MODE_CONTINUATION
 };
 
 enum A4SqpLsqLinearSolver {
@@ -100,7 +103,16 @@ struct A4SqpLsqProblem {
 	);
 	int (*progress)(void *userdata, const struct A4SqpLsqIteration *iteration);
 	const struct A4SqpLsqProjection *projection;
+	/* Optional exact Hessian of 0.5 * sum_i weights[i] * residuals[i]^2
+	 * at x, in original solver coordinates (unit weights when NULL).
+	 * Fill both triangles of the caller's n_var-by-n_var row-major buffer.
+	 * Return zero on success. Excludes penalties, scaling and projection. */
+	int (*eval_objective_hessian)(void *userdata, const real64 *x, real64 *hessian);
 };
+
+/* Internal LAPACK-backed continuation solver, after common validation. */
+enum A4SqpLsqStatus a4sqp_lsq_continuation(const struct A4SqpLsqProblem *,
+	const struct A4SqpLsqOptions *, real64 *, struct A4SqpLsqStats *);
 
 A4SQP_CORE_EXPORT enum A4SqpLsqStatus a4sqp_lsq_solve(
 	const struct A4SqpLsqProblem *problem,
