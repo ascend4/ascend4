@@ -7,7 +7,6 @@
 #include "a4sqp_view.h"
 
 #include "asc_a4sqp_adapter.h"
-#include "a4sqp_scale.h"
 
 #include <ascend/system/relman.h>
 #include <ascend/system/rel.h>
@@ -336,7 +335,7 @@ static int a4sqp_view_capture_objective(struct A4SqpView *view, int safe){
 	return 0;
 }
 
-int a4sqp_view_build(struct A4SqpView *view, slv_system_t server, int safe, const char *scaleopt){
+int a4sqp_view_capture(struct A4SqpView *view, slv_system_t server, int safe){
 	struct var_variable **vars;
 	if(view == NULL || server == NULL){
 		return 1;
@@ -371,10 +370,5 @@ int a4sqp_view_build(struct A4SqpView *view, slv_system_t server, int safe, cons
 		a4sqp_view_destroy(view);
 		return 1;
 	}
-	if(a4sqp_view_apply_scaling(view,scaleopt)){
-		a4sqp_view_destroy(view);
-		return 1;
-	}
-
 	return 0;
 }

@@ -98,6 +98,12 @@ Useful environment/option overrides:
   (default `2.0`)
 - `--elastic-penalty VALUE` or `A4SQP_ELASTIC_PENALTY=VALUE`
 - `--a4sqp-hessian BFGS|BFGS_LAGRANGIAN|EXACT_OBJ|EXACT_LAGRANGIAN|AUTO` or `A4SQP_HESSIAN=...`
+- `A4SQP_VARIABLE_SCALE_PRIORITY=AUTO|MODEL|START` selects variable nominals.
+  The default `AUTO` uses supplied scales and can infer nominals on an eligible
+  constrained retry when neither variable nor row scales were supplied.
+  `MODEL` uses supplied variable nominals (unit scales if absent) on every
+  attempt. `START` prefers starting magnitudes from the first SQP attempt.
+  The separate `scaleopt` option controls row scaling.
 - `--try-lsq OFF|GAUSS|LM` or `A4SQP_TRY_LSQ=...` controls the experimental
   CUTEst objective-group least-squares path. The runner default is `LM`, but
   only compatible unconstrained sum-of-squares problems use it; other problems
@@ -194,16 +200,33 @@ three standard A4SQP profiles (`BFGS`, `EXACT_OBJ`, `EXACT_LAGRANGIAN`) with
 `scaleopt=AUTO`, `--acceptable-iter 5`, `--restoration`, six parallel workers,
 and then calls `generate_cutest_progress.py`.
 
-The original `broad_stratified_89.tsv` problem set is kept as the stable
-baseline. The expanded `broad_stratified_160.tsv` set is a superset used for
-broader exploration; generate a separate report for it rather than replacing the
-89-problem ledger:
+The 160-case overview keeps the per-problem traffic lights and category
+totals for the current solver comparisons. It compares A4SQP and IPOPT
+by Hessian availability and shows which problems pass in one mode only.
+The lights use classified outcomes. A4SQP's verified counts also require
+the independent original-unit endpoint audit. The companion matrix keeps
+all recorded profile columns, including superseded solver revisions.
+[160-case overview](../CUTEST_PROGRESS_160.md) · [Full matrix](../CUTEST_PROFILE_MATRIX_160.md)
+
+For an exploratory run of the 160-case superset, generate a scratch matrix:
 
 ```sh
 solvers/a4sqp/cutest/update_cutest_progress.py \
   --problem-set solvers/a4sqp/cutest/problem_sets/broad_stratified_160.tsv \
-  --out /tmp/CUTEST_PROGRESS_160.md
+  --out /tmp/CUTEST_PROFILE_MATRIX_160.md
 ```
+
+For a published refresh, give `generate_cutest_progress.py` the retained
+and new profile TSVs and write `../CUTEST_PROFILE_MATRIX_160.md`.
+Run `python3 solvers/a4sqp/cutest/refresh_cutest_160_tables.py` from the
+repository root to refresh the category table, traffic lights and legend
+from that matrix. Its `PROFILES` mapping selects the overview columns.
+Update the narrative by comparing the audited sets by problem name. The local archive
+`~/Download/ascend-acop/profile-overlap.tar.gz` contains the inputs for the
+19-profile matrix, the objective-Hessian run and the audit tables.
+From an extracted copy, run `bash profile-overlap/matrix.sh /path/to/ascend`
+to regenerate the matrix, or `python3 profile-overlap/overlap.py` to list
+the problems unique to each side of the comparisons. The subsequent `~/Download/ascend-acop/qo-retry-study.tar.gz` bundle includes all inputs for the current matrix, endpoint audits and the replay commands. Run `bash qo-retry-study/matrix.sh /path/to/ascend` from the extracted archive to refresh both reports’ tables.
 
 To include previously generated IPOPT or CONOPT TSVs without rerunning them,
 pass `--input-tsv path/to/results.tsv` one or more times. To rerun IPOPT

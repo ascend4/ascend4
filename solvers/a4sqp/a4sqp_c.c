@@ -71,6 +71,7 @@ struct A4SqpCOptions {
 	char hessian[32];
 	char exact_lagrangian_multipliers[32];
 	char scaleopt[32];
+	char variable_scale_priority[8];
 	char lsq_variable_projection[32];
 	char lsq_damping_update[32];
 	double lsq_lambda_init;
@@ -276,7 +277,10 @@ static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 		A4SQP_C_DEFAULT_LOWER_INF,-1e300,0.0,A4SQP_TRUE),
 	A4SQP_OPT_NUM("nlp_upper_bound_inf","NLP upper infinity",3,
 		"Values greater than or equal to this are treated as absent upper bounds.",
-		A4SQP_C_DEFAULT_UPPER_INF,0.0,1e300,A4SQP_TRUE)
+		A4SQP_C_DEFAULT_UPPER_INF,0.0,1e300,A4SQP_TRUE),
+	A4SQP_OPT_STR("variable_scale_priority","Variable scale priority",1,
+		"AUTO prefers supplied nominals and permits inference on a mixed-scale AUTO retry without supplied scales. MODEL disables inference. START prefers starting magnitudes from the first attempt.",
+		"AUTO",((const char *const[]){"AUTO","MODEL","START",NULL}),A4SQP_TRUE)
 };
 
 #undef A4SQP_OPT_INT
@@ -293,6 +297,7 @@ struct A4SqpCSolve {
 	struct A4SqpDenseHessian bfgs_hess;
 	double *lambda;
 	double *secant_multiplier;
+	const double *scale_start; /* Borrowed from A4SqpSolve for this attempt. */
 	double *old_constraint_gradient;
 	double *new_constraint_gradient;
 	double trust_radius;
@@ -401,6 +406,7 @@ static void a4sqp_c_default_options(struct A4SqpCOptions *opt){
 	strcpy(opt->hessian,"BFGS");
 	strcpy(opt->exact_lagrangian_multipliers,"ROW_DUAL_SIGNED");
 	strcpy(opt->scaleopt,"ROW_2NORM");
+	strcpy(opt->variable_scale_priority,"AUTO");
 	strcpy(opt->lsq_variable_projection,"OFF");
 	strcpy(opt->lsq_damping_update,"NIELSEN");
 	opt->lsq_lambda_init = 0.0;
@@ -568,6 +574,13 @@ A4SqpBool AddA4SqpStrOption(A4SqpProblem problem, char *keyword, char *val){
 			return A4SQP_TRUE;
 		}
 		return A4SQP_FALSE;
+	}
+	if(a4sqp_c_streq(keyword,"variable_scale_priority")){
+		if(!a4sqp_c_streq(val,"AUTO") && !a4sqp_c_streq(val,"MODEL") && !a4sqp_c_streq(val,"START")){
+			return A4SQP_FALSE;
+		}
+		strcpy(p->opt.variable_scale_priority,val);
+		return A4SQP_TRUE;
 	}
 	if(a4sqp_c_streq(keyword,"scaleopt")){
 		if(a4sqp_c_streq(val,"AUTO")){
@@ -862,6 +875,7 @@ A4SqpBool AddA4SqpIntOption(A4SqpProblem problem, char *keyword, A4SqpInt val){
 		p->opt.filter_accept = val != 0;
 		return A4SQP_TRUE;
 	}
+
 	if(a4sqp_c_streq(keyword,"second_order_correction")){
 		p->opt.second_order_correction = val != 0;
 		return A4SQP_TRUE;
@@ -1068,7 +1082,10 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 		return 1;
 	}
 	for(i = 0; i < p->n; ++i){
-		double scale = p->x_scale != NULL ? p->x_scale[i] : 1.0;
+		double scale = p->x_scale ? p->x_scale[i] : 1.0;
+		if(solve->scale_start){
+			scale = a4sqp_start_nominal(solve->scale_start[i],scale);
+		}
 		double lower = a4sqp_c_map_bound(p->x_l[i],p->opt.lower_inf,p->opt.upper_inf);
 		double upper = a4sqp_c_map_bound(p->x_u[i],p->opt.lower_inf,p->opt.upper_inf);
 		view->var_value[i] = x[i];
@@ -1286,6 +1303,36 @@ static const double *a4sqp_c_stationarity_multipliers(struct A4SqpCSolve *solve)
 	return solve->lambda_est.lambda;
 }
 
+/* The usual least-squares multiplier estimate minimizes a different norm
+ * from the infinity norm used for convergence. Near the acceptable cutoff,
+ * try a sign-constrained minimax fit and verify the complete KKT residual. */
+static double *a4sqp_c_refit_kkt(struct A4SqpCSolve *solve, struct A4SqpKktResidual *residual){
+	struct A4SqpProblemInfo *p = solve->problem;
+	if(!p->opt.kkt_convergence || !solve->has_objective || p->m <= 0 || p->n <= 0
+		|| !solve->accepted_step_count || p->opt.acceptable_iter <= 0
+		|| residual->primal_inf > p->opt.feas_tol || residual->kkt_error <= p->opt.acceptable_tol
+		|| residual->kkt_error > 2.0 * p->opt.acceptable_tol
+	){
+		return NULL;
+	}
+	struct A4SqpQpSolveOptions options = {0};
+	options.time_limit = p->opt.qp_time_limit;
+	options.iteration_limit = p->opt.qp_iteration_limit;
+	double *fit = A4SQP_NEW_ARRAY(double,(size_t)p->m+1);
+	if(fit && a4sqp_qp_fit_stationarity(&solve->view,p->opt.feas_tol,&options,fit)
+		&& fit[p->m] <= p->opt.acceptable_tol
+	){
+		struct A4SqpKktResidual check;
+		a4sqp_core_kkt_error(&solve->view,1,fit,p->opt.feas_tol,&check);
+		if(check.lambda_sign == 1 && check.kkt_error <= p->opt.acceptable_tol){
+			*residual = check;
+			return fit;
+		}
+	}
+	A4SQP_FREE(fit);
+	return NULL;
+}
+
 static void a4sqp_c_update_kkt_stats(struct A4SqpCSolve *solve){
 	struct A4SqpKktResidual residual;
 	struct A4SqpCoreBoundStats bound_stats;
@@ -1305,6 +1352,8 @@ static void a4sqp_c_update_kkt_stats(struct A4SqpCSolve *solve){
 		solve->problem->opt.feas_tol,
 		&residual
 	);
+	double *fit = a4sqp_c_refit_kkt(solve,&residual);
+	if(fit) stat_lambda = fit;
 	solve->problem->stats.kkt_error = residual.kkt_error;
 	solve->problem->stats.dual_infeasibility_inf = residual.dual_inf;
 	solve->problem->stats.complementarity_inf = residual.complementarity_inf;
@@ -1324,6 +1373,7 @@ static void a4sqp_c_update_kkt_stats(struct A4SqpCSolve *solve){
 		solve->problem->stats.bound_stationarity_inf = bound_stats.stationarity_inf;
 		solve->problem->stats.bound_worst_lagrangian_gradient = bound_stats.worst_lagrangian_gradient;
 	}
+	A4SQP_FREE(fit);
 }
 
 static int a4sqp_c_hess_reset_identity(struct A4SqpCSolve *solve, double diag){
@@ -3319,10 +3369,12 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *
 static void a4sqp_c_solve_state_init(
 	struct A4SqpCSolve *solve,
 	struct A4SqpProblemInfo *problem,
-	A4SqpUserDataPtr user_data
+	A4SqpUserDataPtr user_data,
+	const double *scale_start
 ){
 	memset(solve,0,sizeof(*solve));
 	solve->problem = problem;
+	solve->scale_start = scale_start;
 	solve->user_data = user_data;
 	solve->has_objective = problem != NULL && problem->eval_f != NULL;
 	a4sqp_dense_hessian_init(&solve->hess);
@@ -3363,6 +3415,23 @@ static int a4sqp_c_should_restart_with_bfgs(
 	}
 	return p->stats.kkt_error > p->opt.acceptable_tol
 		|| p->stats.max_constraint_violation > p->opt.acceptable_tol;
+}
+
+/* Try starting-value nominals on a mixed-scale AUTO retry. Use two decades
+ * of spread as a heuristic and honor explicit variable and row scales. */
+static int a4sqp_c_set_retry_nominals(struct A4SqpCSolve *solve, const double *start){
+	struct A4SqpProblemInfo *p = solve->problem;
+	double smallest = HUGE_VAL, largest = 0.0;
+	if(!a4sqp_c_streq(p->opt.variable_scale_priority,"AUTO") || p->m <= 0 || p->x_scale || p->g_scale) return 0;
+	for(int i = 0; i < p->n; ++i){
+		if(!isfinite(start[i])) return 0;
+		double nominal = fmax(1.0,fabs(start[i]));
+		smallest = fmin(smallest,nominal);
+		largest = fmax(largest,nominal);
+	}
+	if(largest / smallest < 100.0) return 0;
+	solve->scale_start = start;
+	return 1;
 }
 
 static int a4sqp_c_should_restart_with_strict_row_scaling(
@@ -3413,11 +3482,13 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		}
 		memcpy(x_initial,x,(size_t)p->n * sizeof(*x_initial));
 	}
+	const double *scale_start = a4sqp_c_streq(p->opt.variable_scale_priority,"START")
+		&& !a4sqp_c_streq(original_scaleopt,"NONE") ? x_initial : NULL;
 	memset(&p->stats,0,sizeof(p->stats));
 	if(a4sqp_c_streq(original_scaleopt,"AUTO")){
 		strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
 	}
-	a4sqp_c_solve_state_init(&solve,p,user_data);
+	a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
 	status = a4sqp_c_solve_impl(&solve,x);
 	if(
 		a4sqp_c_should_restart_with_strict_row_scaling(p,original_scaleopt,status)
@@ -3427,8 +3498,10 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		memcpy(x,x_initial,(size_t)p->n * sizeof(*x));
 		memset(&p->stats,0,sizeof(p->stats));
 		strcpy(p->opt.hessian,original_hessian);
-		strcpy(p->opt.scaleopt,"ROW_2NORM");
-		a4sqp_c_solve_state_init(&solve,p,user_data);
+		a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
+		int scaled_retry = a4sqp_c_streq(original_hessian,"BFGS_LAGRANGIAN")
+			&& a4sqp_c_set_retry_nominals(&solve,x_initial);
+		strcpy(p->opt.scaleopt,scaled_retry ? "ROW_2NORM_T5" : "ROW_2NORM");
 		status = a4sqp_c_solve_impl(&solve,x);
 	}
 	if(
@@ -3439,8 +3512,14 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		a4sqp_c_solve_state_destroy(&solve);
 		memcpy(x,x_initial,(size_t)p->n * sizeof(*x));
 		memset(&p->stats,0,sizeof(p->stats));
-		strcpy(p->opt.hessian,"BFGS");
-		a4sqp_c_solve_state_init(&solve,p,user_data);
+		a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
+		int lag_retry = p->m > 0 && !p->x_scale && !p->g_scale
+			&& a4sqp_c_streq(original_scaleopt,"AUTO")
+			&& a4sqp_c_streq(original_hessian,"EXACT_LAGRANGIAN");
+		strcpy(p->opt.hessian,lag_retry ? "BFGS_LAGRANGIAN" : "BFGS");
+		if(lag_retry && a4sqp_c_set_retry_nominals(&solve,x_initial)){
+			strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
+		}
 		status = a4sqp_c_solve_impl(&solve,x);
 		strcpy(p->opt.hessian,original_hessian);
 	}else{

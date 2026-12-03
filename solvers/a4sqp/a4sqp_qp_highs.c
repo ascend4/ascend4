@@ -52,6 +52,91 @@ static real64 a4sqp_qp_to_highs_bound(real64 value, real64 inf){
 	return value;
 }
 
+/* Minimize t subject to |grad f + J' lambda| <= t on free variables.
+ * At a variable bound only the feasible one-sided condition is needed.
+ * Inactive rows have zero multipliers. Upper rows have nonnegative
+ * multipliers, lower rows nonpositive, and equalities unrestricted. */
+int a4sqp_qp_fit_stationarity(const struct A4SqpView *view, real64 active_tol,
+		const struct A4SqpQpSolveOptions *options, real64 *solution){
+	int n = view->n_var;
+	int m = view->n_rel;
+	int fitted = 0;
+	void *highs = Highs_create();
+	if(!highs){
+		return 0;
+	}
+	const double inf = Highs_getInfinity(highs);
+	/* Use the same two rows per variable for all columns, including t.
+	 * Sparse callbacks can supply more than n entries in a row. */
+	int capacity = n;
+	for(int row = 0; row < m; ++row){
+		int length = view->jac_row_start[row+1] - view->jac_row_start[row];
+		if(length > capacity) capacity = length;
+	}
+	if(capacity > INT_MAX / 2){
+		Highs_destroy(highs);
+		return 0;
+	}
+	HighsInt *index = A4SQP_NEW_ARRAY(HighsInt,2*capacity);
+	double *values = A4SQP_NEW_ARRAY(double,2*capacity);
+	double *lower = A4SQP_NEW_ARRAY(double,2*n);
+	double *upper = A4SQP_NEW_ARRAY(double,2*n);
+	if(!index || !values || !lower || !upper) goto cleanup;
+	for(int i = 0; i < n; ++i){
+		double x = view->scaled_var_value[i];
+		lower[i] = lower[n+i] = -inf;
+		upper[i] = x <= view->scaled_var_lower[i] + active_tol ? inf : -view->scaled_obj_gradient[i];
+		upper[n+i] = x >= view->scaled_var_upper[i] - active_tol ? inf : view->scaled_obj_gradient[i];
+	}
+	Highs_setBoolOptionValue(highs,"output_flag",0);
+	Highs_setDoubleOptionValue(highs,"primal_feasibility_tolerance",1e-9);
+	Highs_setDoubleOptionValue(highs,"dual_feasibility_tolerance",1e-9);
+	if(options->time_limit > 0) Highs_setDoubleOptionValue(highs,"time_limit",options->time_limit);
+	if(options->iteration_limit > 0){
+		Highs_setIntOptionValue(highs,"simplex_iteration_limit",options->iteration_limit);
+		Highs_setIntOptionValue(highs,"ipm_iteration_limit",options->iteration_limit);
+	}
+	if(Highs_addRows(highs,2*n,lower,upper,0,NULL,NULL,NULL) == kHighsStatusError) goto cleanup;
+	for(int row = 0; row < m; ++row){
+		double value = view->scaled_rel_residual[row];
+		int at_lower = value <= view->scaled_rel_lower[row] + active_tol;
+		int at_upper = value >= view->scaled_rel_upper[row] - active_tol;
+		int equality = view->rel_kind[row] == A4SQP_REL_KIND_EQUALITY;
+		int count = 0;
+		double lower_dual = 0.0, upper_dual = 0.0;
+		if(equality || at_lower != at_upper){
+			lower_dual = equality || at_lower ? -inf : 0.0;
+			upper_dual = equality || at_upper ? inf : 0.0;
+			for(int k = view->jac_row_start[row]; k < view->jac_row_start[row+1]; ++k){
+				int col = view->jac_col_index[k];
+				index[count] = col;
+				values[count++] = view->scaled_jac_value[k];
+				index[count] = n+col;
+				values[count++] = -view->scaled_jac_value[k];
+			}
+		}
+		if(Highs_addCol(highs,0.0,lower_dual,upper_dual,count,index,values) == kHighsStatusError) goto cleanup;
+	}
+	for(int i = 0; i < 2*n; ++i){
+		index[i] = i;
+		values[i] = -1.0;
+	}
+	if(Highs_addCol(highs,1.0,0.0,inf,2*n,index,values) != kHighsStatusError
+		&& Highs_run(highs) != kHighsStatusError
+		&& Highs_getModelStatus(highs) == kHighsModelStatusOptimal
+		&& Highs_getSolution(highs,solution,NULL,NULL,NULL) != kHighsStatusError
+	){
+		fitted = 1;
+	}
+cleanup:
+	A4SQP_FREE(index);
+	A4SQP_FREE(values);
+	A4SQP_FREE(lower);
+	A4SQP_FREE(upper);
+	Highs_destroy(highs);
+	return fitted;
+}
+
 void a4sqp_qp_init(struct A4SqpQp *qp){
 	if(qp == NULL){
 		return;

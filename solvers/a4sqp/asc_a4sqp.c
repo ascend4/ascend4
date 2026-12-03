@@ -198,6 +198,7 @@ static int a4sqp_destroy(slv_system_t server, SlvClientToken asys){
 
 	a4sqp_view_destroy(&sys->view);
 	a4sqp_x_destroy(sys);
+	ASC_FREE(sys->start_nominals);
 	slv_destroy_parms(&sys->params);
 	ascfree(sys);
 	
@@ -644,7 +645,8 @@ static int asc_a4sqp_set_core_options(A4SqpProblem problem, struct A4SqpSystem *
 		if(!GetA4SqpOptionInfo(i,&info)){
 			return 1;
 		}
-		if(!info.problem_option){
+		/* The adapter passes the resolved presolve scales to the core. */
+		if(!info.problem_option || pindex == A4SQP_PARAM_VARIABLE_SCALE_PRIORITY){
 			continue;
 		}
 		switch(info.type){
@@ -1197,6 +1199,9 @@ static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 
 	MSG("Presolve...");
 
+	ASC_FREE(sys->start_nominals);
+	sys->start_nominals = NULL;
+	sys->start_nominals_n = 0;
 	slv_sort_rels_and_vars(server,&sorted_rels,&sorted_vars);
 	if(sorted_vars < 0 || sorted_rels < 0){
 		sys->status.ok = FALSE;
@@ -1328,7 +1333,14 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 	}
 	ctx.problem = problem;
 	asc_a4sqp_set_core_options(problem,sys);
-	SetA4SqpProblemScaling(problem,1.0,sys->view.var_scale,sys->view.rel_scale);
+	if(!SetA4SqpProblemScaling(problem,1.0,sys->view.var_scale,sys->view.rel_scale)){
+		sys->status.ok = FALSE;
+		sys->status.calc_ok = FALSE;
+		FreeA4SqpProblem(problem);
+		ASC_FREE(g);
+		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP failed to copy the ASCEND problem scales.");
+		return 1;
+	}
 	SetA4SqpIntermediateCallback(problem,asc_a4sqp_intermediate_cb);
 	solve_status = A4SqpSolve(problem,sys->x,g,&obj_value,NULL,NULL,NULL,&ctx);
 	GetA4SqpSolveStatistics(problem,&stats);

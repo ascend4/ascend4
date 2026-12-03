@@ -557,6 +557,7 @@ static void test_a4sqp_basic_view_presolve(void){
 	int lerow;
 	int gerow;
 	int scale_idx;
+	int priority_idx;
 	int trust_radius_idx;
 	int acceptable_tol_idx;
 	int acceptable_iter_idx;
@@ -693,6 +694,9 @@ static void test_a4sqp_basic_view_presolve(void){
 
 	slv_get_parameters(sys,&params);
 	scale_idx = find_param_index(&params,"scaleopt");
+	priority_idx = find_param_index(&params,"variable_scale_priority");
+	CU_ASSERT_FATAL(priority_idx != -1);
+	CU_ASSERT_STRING_EQUAL(SLV_PARAM_CHAR(&params,priority_idx),"AUTO");
 	trust_radius_idx = find_param_index(&params,"trust_radius_init");
 	acceptable_tol_idx = find_param_index(&params,"acceptable_tol");
 	acceptable_iter_idx = find_param_index(&params,"acceptable_iter");
@@ -718,6 +722,7 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT_EQUAL(SLV_PARAM_BOOL(&params,kkt_convergence_idx),0);
 	CU_ASSERT_STRING_EQUAL(SLV_PARAM_CHAR(&params,try_lsq_idx),"LM");
 	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,scale_idx)),"NONE");
+	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,priority_idx)),"START");
 	slv_set_parameters(sys,&params);
 	CU_ASSERT_FATAL(0 == slv_presolve(sys));
 
@@ -746,6 +751,12 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT_DOUBLE_EQUAL(a4sqp_scaled_jac_value(view,eqrow,view->var_sindex[ycol]),2.0,1e-9);
 
 	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,scale_idx)),"ROW_2NORM");
+	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,priority_idx)),"MODEL");
+	slv_set_parameters(sys,&params);
+	CU_ASSERT_FATAL(0 == slv_presolve(sys));
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[xcol],2.0,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[ycol],4.0,1e-9);
+	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,priority_idx)),"START");
 	SLV_PARAM_REAL(&params,trust_radius_idx) = 10.0;
 	slv_set_parameters(sys,&params);
 	CU_ASSERT_FATAL(0 == slv_presolve(sys));
@@ -764,6 +775,9 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT_FATAL(gerow != -1);
 
 	CU_ASSERT_FATAL(0 == slv_iterate(sys));
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[xcol],1.0,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[ycol],2.0,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(view->var_nominal[ycol],4.0,1e-9);
 	slv_get_status(sys,&slvstatus);
 	CU_ASSERT(slvstatus.converged);
 	CU_ASSERT(!slvstatus.diverged);
@@ -772,6 +786,15 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT_EQUAL(a4sys->line_search_failed,0);
 	CU_ASSERT(a4sys->view.obj_value < 4.0);
 	CU_ASSERT(a4sys->last_violation_max <= SLV_PARAM_REAL(&a4sys->params,A4SQP_PARAM_FEAS_TOL));
+
+	var_set_value(view->vars[xcol],0.0);
+	var_set_value(view->vars[ycol],-0.25);
+	CU_ASSERT_FATAL(0 == slv_presolve(sys));
+	xcol = a4sqp_find_var_by_value(view,0.0);
+	ycol = a4sqp_find_var_by_value(view,-0.25);
+	CU_ASSERT_FATAL(xcol != -1 && ycol != -1);
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[xcol],2.0,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[ycol],1.0,1e-9);
 
 cleanup:
 	slv_clear_progress_callback();
