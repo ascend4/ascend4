@@ -1573,6 +1573,13 @@ static void test_a4sqp_bt2_solve(void){
 	);
 }
 
+static void test_a4sqp_cantilvr_solve(void){
+	CU_ASSERT_EQUAL(
+		a4sqp_run_model_self_test("test/a4sqp/cantilvr.a4c","cantilvr","sim_cantilvr"),
+		0
+	);
+}
+
 static void test_a4sqp_brownbs_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/brownbs.a4c","brownbs","sim_brownbs"),
@@ -1682,6 +1689,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_cb2_bfgs_lagrangian) \
 	T(a4sqp_cb3_solve) \
 	T(a4sqp_bt2_solve) \
+	T(a4sqp_cantilvr_solve) \
 	T(a4sqp_brownbs_solve) \
 	T(a4sqp_alsotame_solve) \
 	T(a4sqp_bt4_solve) \

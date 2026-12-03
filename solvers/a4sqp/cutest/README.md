@@ -226,7 +226,12 @@ Update the narrative by comparing the audited sets by problem name. The local ar
 19-profile matrix, the objective-Hessian run and the audit tables.
 From an extracted copy, run `bash profile-overlap/matrix.sh /path/to/ascend`
 to regenerate the matrix, or `python3 profile-overlap/overlap.py` to list
-the problems unique to each side of the comparisons. The subsequent `~/Download/ascend-acop/qo-retry-study.tar.gz` bundle includes all inputs for the current matrix, endpoint audits and the replay commands. Run `bash qo-retry-study/matrix.sh /path/to/ascend` from the extracted archive to refresh both reports’ tables.
+the problems unique to each side of the comparisons. The QO retry and multiplier-refit runs are in
+`~/Download/ascend-acop/qo-retry-study.tar.gz`. The subsequent
+`~/Download/ascend-acop/cantilvr-study.tar.gz` includes the current matrix
+inputs, endpoint audits and replay commands. Extract it and run
+`bash cantilvr-study/matrix.sh /path/to/ascend` to refresh both reports’ tables.
+[CANTILVR study](../CUTEST_CANTILVR.md)
 
 To include previously generated IPOPT or CONOPT TSVs without rerunning them,
 pass `--input-tsv path/to/results.tsv` one or more times. To rerun IPOPT

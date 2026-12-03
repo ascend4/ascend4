@@ -1,6 +1,6 @@
 # CUTEst progress on 160 problems
 
-A4SQP passes **120/160 with Lagrangian BFGS** and **130/160 with the exact Lagrangian Hessian** under independent feasibility and stationarity checks. The exact profile covers all 120 BFGS passes. Supplying only the objective Hessian recovers two additional problems, **CSFI1** and **DIXCHLNG**, bringing verified coverage across configurations to **132/160**. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
+A4SQP passes **121/160 with Lagrangian BFGS** and **131/160 with the exact Lagrangian Hessian** under independent feasibility and stationarity checks. The exact profile covers all 121 BFGS passes. Supplying only the objective Hessian recovers two additional problems, **CSFI1** and **DIXCHLNG**, bringing verified coverage across configurations to **133/160**. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
 
 ## What derivative information does the solver use?
 
@@ -8,17 +8,17 @@ All these CUTEst runs have analytical objective gradients and constraint Jacobia
 
 | Hessian information used | A4SQP classified / verified | IPOPT classified |
 | --- | ---: | ---: |
-| First derivatives only, quasi-Newton curvature | 122 / **120** (Lagrangian BFGS) | **130** (limited-memory) |
-| Objective and constraint Hessians available | 131 / **130** (exact Lagrangian) | **138** (exact) |
-| Objective Hessian only | 117 / **115** (exact objective) | — |
+| First derivatives only, quasi-Newton curvature | 123 / **121** (Lagrangian BFGS) | **130** (limited-memory) |
+| Objective and constraint Hessians available | 132 / **131** (exact Lagrangian) | **138** (exact) |
+| Objective Hessian only | 118 / **116** (exact objective) | — |
 
 SLSQP classified 96 passes and CONOPT 99. *Classified* means the benchmark accepted the solver’s outcome. *Verified* also requires original-unit violation and a sign-constrained stationarity residual both at most 1e-5, with activity tolerance 1e-6. The comparator runs have their own stopping rules and used a 30-second limit including setup. Current A4SQP runs allow 30 seconds per prebuilt problem, 200 major iterations per attempt and 2,000 iterations per QP. [Benchmark contract](CUTEST_PROFILE_MATRIX_160.md#benchmark-contract) · [Audit method](CUTEST_QO.md#regression-and-cost-checks)
 
 ## Do the same problems pass?
 
 - **A4SQP, approximate versus exact.** The exact Lagrangian profile adds ten verified cases over Lagrangian BFGS. They are AIRPORT, ALLINIT, BATCH, BENNETT5LS, BT12, DALLASM, DECONVC, DEVGLA2B, DNIEPER and GIGOMEZ2. GIGOMEZ2 was a classified BFGS pass whose endpoint missed the audit.
-- **A4SQP, choice of approximation.** Default objective BFGS verifies 107, with 106 in common with Lagrangian BFGS. Switching to Lagrangian BFGS gains fourteen and loses BT12. All 84 verified passes with KKT convergence disabled also pass with it enabled in objective BFGS. [BFGS study](CUTEST_BFGS_SECANT_EXPERIMENT.md)
-- **A4SQP, partial Hessian.** Exact objective and exact Lagrangian share 113 verified passes. Two pass only with exact objective and seventeen only with exact Lagrangian. ELATTAR also reports strict success with exact objective, but its returned point violates the original MF51 constraint by 198.87.
+- **A4SQP, choice of approximation.** Default objective BFGS verifies 108, with 107 in common with Lagrangian BFGS. Switching to Lagrangian BFGS gains fourteen and loses BT12. All 84 verified passes with KKT convergence disabled also pass with it enabled in objective BFGS. [BFGS study](CUTEST_BFGS_SECANT_EXPERIMENT.md)
+- **A4SQP, partial Hessian.** Exact objective and exact Lagrangian share 114 verified passes. Two pass only with exact objective and seventeen only with exact Lagrangian. ELATTAR also reports strict success with exact objective, but its returned point violates the original MF51 constraint by 198.87.
 - **IPOPT.** The two modes share 124 classified passes. Exact adds fourteen. Only limited-memory passes CERI651BLS, CRESC4, DISCS, DJTL, ELATTAR and EQC. Together the modes cover 144 distinct problems. [Per-problem outcomes](CUTEST_PROFILE_MATRIX_160.md#problem-outcomes)
 
 Every problem with a classified pass in an earlier A4SQP profile also has a classified pass in at least one current profile. The historical columns remain useful for tracing when a particular solver configuration gained or lost a case. [Profile history](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
@@ -27,9 +27,11 @@ Every problem with a classified pass in an earlier A4SQP profile also has a clas
 
 Counts below are classified passes. For QO (quadratic objective, other constraints), Lagrangian BFGS passes 7/10 and the exact-Lagrangian profile adds DNIEPER for 8/10. Both gained ACOPR14 and DEMBO7 with the revised solver. [QO case study](CUTEST_QO.md) · [QO and OO convergence experiments](CUTEST_QO_OO.md)
 
+CANTILVR now passes in all four audited A4SQP profiles. This raises the two main profiles to 11/14 in LO (linear objective, other constraints). [CANTILVR and row scaling](CUTEST_CANTILVR.md)
+
 | Cat | Meaning | Problems | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Total | All categories | 160 | 122/160 | 117/160 | 131/160 | 130/160 | 138/160 | 96/160 | 99/160 |
+| Total | All categories | 160 | 123/160 | 118/160 | 132/160 | 130/160 | 138/160 | 96/160 | 99/160 |
 | SU | sum-of-squares objective; unconstrained | 51 | 37/51 | 38/51 | 38/51 | 34/51 | 39/51 | 21/51 | 37/51 |
 | OU | other objective; unconstrained | 6 | 5/6 | 5/6 | 5/6 | 6/6 | 5/6 | 2/6 | 5/6 |
 | SX | sum-of-squares objective; fixed variables only | 5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 |
@@ -50,7 +52,7 @@ Counts below are classified passes. For QO (quadratic objective, other constrain
 | SO | sum-of-squares objective; other constraints | 1 | 0/1 | 1/1 | 0/1 | 1/1 | 1/1 | 0/1 | 1/1 |
 | OO | other objective; other constraints | 10 | 6/10 | 7/10 | 7/10 | 8/10 | 8/10 | 7/10 | 3/10 |
 | QO | quadratic objective; other constraints | 10 | 7/10 | 2/10 | 8/10 | 7/10 | 8/10 | 7/10 | 0/10 |
-| LO | linear objective; other constraints | 14 | 10/14 | 8/14 | 10/14 | 14/14 | 13/14 | 13/14 | 9/14 |
+| LO | linear objective; other constraints | 14 | 11/14 | 9/14 | 11/14 | 14/14 | 13/14 | 13/14 | 9/14 |
 
 ## Problem Outcomes
 
@@ -190,13 +192,13 @@ Counts below are classified passes. For QO (quadratic objective, other constrain
 | [BATCH](https://bitbucket.org/optrove/sif/src/HEAD/BATCH.SIF) | OO | OOR2-AN-46-73 | 48 | 73 | 🔴9 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴18 | 🔴8 |
 | [BT11](https://bitbucket.org/optrove/sif/src/HEAD/BT11.SIF) | OO | OOR2-AY-5-3 | 5 | 3 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
 | [BT6](https://bitbucket.org/optrove/sif/src/HEAD/BT6.SIF) | OO | OOR2-AY-5-2 | 5 | 2 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
-| [CRESC100](https://bitbucket.org/optrove/sif/src/HEAD/CRESC100.SIF) | OO | OOR2-MY-6-200 | 6 | 200 | 🔴9 | 🔴9 | 🔴9 | 🔴8 | 🟠3 | 🔴16 | 🔴11 |
-| [CRESC4](https://bitbucket.org/optrove/sif/src/HEAD/CRESC4.SIF) | OO | OOR2-MY-6-8 | 6 | 8 | 🔴9 | 🔴9 | 🔴9 | 🟢1 | 🟠3 | 🟢1 | 🔴7 |
-| [CRESC50](https://bitbucket.org/optrove/sif/src/HEAD/CRESC50.SIF) | OO | OOR2-MY-6-100 | 6 | 100 | 🔴9 | 🔴9 | 🔴9 | 🔴8 | 🟢1 | 🔴21 | 🔴11 |
+| [CRESC100](https://bitbucket.org/optrove/sif/src/HEAD/CRESC100.SIF) | OO | OOR2-MY-6-200 | 6 | 200 | 🔴7P | 🔴7P | 🔴7P | 🔴8 | 🟠3 | 🔴16 | 🔴11 |
+| [CRESC4](https://bitbucket.org/optrove/sif/src/HEAD/CRESC4.SIF) | OO | OOR2-MY-6-8 | 6 | 8 | 🔴7P | 🔴8 | 🔴7P | 🟢1 | 🟠3 | 🟢1 | 🔴7 |
+| [CRESC50](https://bitbucket.org/optrove/sif/src/HEAD/CRESC50.SIF) | OO | OOR2-MY-6-100 | 6 | 100 | 🔴7P | 🔴8 | 🔴7P | 🔴8 | 🟢1 | 🔴21 | 🔴11 |
 | [DIPIGRI](https://bitbucket.org/optrove/sif/src/HEAD/DIPIGRI.SIF) | OO | OOR2-AN-7-4 | 7 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPP14](https://bitbucket.org/optrove/sif/src/HEAD/ACOPP14.SIF) [(a4c)](../../models/test/a4sqp/acopp14.a4c) | QO | QOR2-AY-38-68 | 38 | 68 | 🟢2P | 🔴7P | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPP30](https://bitbucket.org/optrove/sif/src/HEAD/ACOPP30.SIF) [(a4c)](../../models/test/a4sqp/acopp30.a4c) | QO | QOR2-AY-72-142 | 72 | 142 | 🟢2 | 🔴7P | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
-| [ACOPP57](https://bitbucket.org/optrove/sif/src/HEAD/ACOPP57.SIF) | QO | QOR2-AY-128-274 | 128 | 274 | 🟢2 | 🔴7P | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
+| [ACOPP57](https://bitbucket.org/optrove/sif/src/HEAD/ACOPP57.SIF) | QO | QOR2-AY-128-274 | 128 | 274 | 🟢2 | 🔴12 | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPR14](https://bitbucket.org/optrove/sif/src/HEAD/ACOPR14.SIF) | QO | QOR2-AN-38-82 | 38 | 82 | 🟢2 | 🔴7P | 🟢2P | 🔴15 | 🟢1 | 🟢1 | 🔴8 |
 | [ACOPR30](https://bitbucket.org/optrove/sif/src/HEAD/ACOPR30.SIF) | QO | QOR2-AN-72-172 | 72 | 172 | 🟢2P | 🔴7P | 🟢2P | 🔴15 | 🔴8 | 🟢1 | 🔴11 |
 | [BURKEHAN](https://bitbucket.org/optrove/sif/src/HEAD/BURKEHAN.SIF) | QO | QOR2-AN-1-1 | 1 | 1 | 🔴9 | 🔴9 | 🔴9 | 🔴15 | 🔴15 | 🔴21 | 🔴11 |
@@ -206,7 +208,7 @@ Counts below are classified passes. For QO (quadratic objective, other constrain
 | [FLT](https://bitbucket.org/optrove/sif/src/HEAD/FLT.SIF) | QO | QOR2-AN-2-2 | 2 | 2 | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴21 | 🔴11 |
 | [BT10](https://bitbucket.org/optrove/sif/src/HEAD/BT10.SIF) [(a4c)](../../models/test/a4sqp/bt10.a4c) | LO | LOR2-AN-2-2 | 2 | 2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [BT9](https://bitbucket.org/optrove/sif/src/HEAD/BT9.SIF) | LO | LOR2-AN-4-2 | 4 | 2 | 🟢1 | 🔴8 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
-| [CANTILVR](https://bitbucket.org/optrove/sif/src/HEAD/CANTILVR.SIF) [(a4c)](../../models/test/a4sqp/cantilvr.a4c) | LO | LOR2-MN-5-1 | 5 | 1 | 🔴9 | 🔴9 | 🔴9 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [CANTILVR](https://bitbucket.org/optrove/sif/src/HEAD/CANTILVR.SIF) [(a4c)](../../models/test/a4sqp/cantilvr.a4c) | LO | LOR2-MN-5-1 | 5 | 1 | 🟢2 | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [CB2](https://bitbucket.org/optrove/sif/src/HEAD/CB2.SIF) [(a4c)](../../models/test/a4sqp/cb2.a4c) | LO | LOR2-AN-3-3 | 3 | 3 | 🟢1 | 🔴8 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [CB3](https://bitbucket.org/optrove/sif/src/HEAD/CB3.SIF) [(a4c)](../../models/test/a4sqp/cb3.a4c) | LO | LOR2-AN-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [CHACONN1](https://bitbucket.org/optrove/sif/src/HEAD/CHACONN1.SIF) | LO | LOR2-AY-3-3 | 3 | 3 | 🟢1 | 🔴8 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
