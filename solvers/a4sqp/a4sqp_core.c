@@ -8,6 +8,7 @@
 
 #include "a4sqp_view.h"
 
+#include <float.h>
 #include <math.h>
 #include <string.h>
 
@@ -1225,7 +1226,7 @@ static int a4sqp_core_restoration_materially_infeasible(real64 max_violation, re
 	return isfinite(max_violation) && max_violation > a4sqp_core_restoration_entry_tol(feas_tol);
 }
 
-static int a4sqp_core_restoration_view_has_finite_var_bound(const struct A4SqpCoreView *view){
+static int a4sqp_core_view_has_finite_var_bound(const struct A4SqpCoreView *view){
 	int32 i;
 	if(view == NULL){
 		return 0;
@@ -1305,7 +1306,7 @@ static int a4sqp_core_restoration_choose(
 	 * work more than feasibility-only restoration. Delay restoration there, while
 	 * still allowing faster rescue on bound-constrained or line-search-failed cases.
 	 */
-	if(!a4sqp_core_restoration_view_has_finite_var_bound(view) && trigger_iter < 10){
+	if(!a4sqp_core_view_has_finite_var_bound(view) && trigger_iter < 10){
 		trigger_iter = 10;
 	}
 	entry_tol = a4sqp_core_restoration_entry_tol(exit_tol);
@@ -1589,6 +1590,13 @@ static int a4sqp_core_make_unconstrained_gradient_step(
 	*scaled_step_inf = 0.0;
 	for(i = 0; i < core->n_var; ++i){
 		real64 scaled_step = -core->scaled_obj_gradient[i] / fmax(1.0,grad_inf);
+		/* The fallback bypasses the QP, so enforce the same variable bounds. */
+		if(core->scaled_var_lower && !a4sqp_core_is_lower_inf(core->scaled_var_lower[i])){
+			scaled_step = fmax(scaled_step,core->scaled_var_lower[i] - core->scaled_var_value[i]);
+		}
+		if(core->scaled_var_upper && !a4sqp_core_is_upper_inf(core->scaled_var_upper[i])){
+			scaled_step = fmin(scaled_step,core->scaled_var_upper[i] - core->scaled_var_value[i]);
+		}
 		physical_step[i] = core->var_scale[i] * scaled_step;
 		pred += core->scaled_obj_gradient[i] * (-scaled_step);
 		*step_norm2 += physical_step[i] * physical_step[i];
@@ -1604,6 +1612,36 @@ static int a4sqp_core_make_unconstrained_gradient_step(
 	result->step_norm = sqrt(*step_norm2);
 	result->scaled_step_inf = *scaled_step_inf;
 	return 0;
+}
+
+/* When objective subtraction loses the last few bits, integrate the
+ * directional derivative along the step using the trapezoidal rule.
+ * Only use the estimate if the gradient also contracts substantially. */
+static real64 a4sqp_core_gradient_decrease(
+	const real64 *before,
+	const real64 *after,
+	const real64 *step,
+	int n
+){
+	real64 old_norm = 0.0, new_norm = 0.0;
+	real64 old_slope = 0.0, new_slope = 0.0;
+	int i;
+	if(after == NULL){
+		return 0.0;
+	}
+	for(i = 0; i < n; ++i){
+		if(!isfinite(before[i]) || !isfinite(after[i])){
+			return 0.0;
+		}
+		old_norm = fmax(old_norm,fabs(before[i]));
+		new_norm = fmax(new_norm,fabs(after[i]));
+		old_slope += before[i] * step[i];
+		new_slope += after[i] * step[i];
+	}
+	if(old_slope < 0.0 && new_norm <= 0.5 * old_norm){
+		return -0.5 * (old_slope + new_slope);
+	}
+	return 0.0;
 }
 
 static void a4sqp_core_line_search_record_accept(
@@ -1647,6 +1685,7 @@ int a4sqp_core_line_search_vector(
 	real64 scaled_step_inf = 0.0;
 	real64 violation_before = 0.0;
 	real64 max_violation_before = 0.0;
+	real64 roundoff = 0.0;
 	int32 i;
 	int trial;
 	int accepted = 0;
@@ -1700,6 +1739,16 @@ int a4sqp_core_line_search_vector(
 	violation_before = a4sqp_core_violation(&core,&max_violation_before,NULL);
 	result->model_merit_after = (core.has_objective ? core.obj_value : 0.0) + qp->objective_value;
 	result->predicted_reduction = result->merit_before - result->model_merit_after;
+	if(core.has_objective && core.n_rel == 0 && qp->objective_value < 0.0){
+		/* Keep a tiny predicted improvement before adding it to the objective
+		 * rounds it away. A full unconstrained step can be checked by gradient. */
+		real64 uncertainty = 8.0 * DBL_EPSILON * fabs(core.obj_value);
+		if(isfinite(uncertainty) && -qp->objective_value <= uncertainty
+			&& !a4sqp_core_view_has_finite_var_bound(&core)){
+			roundoff = uncertainty;
+			result->predicted_reduction = -qp->objective_value;
+		}
+	}
 	result->step_norm = sqrt(step_norm2);
 	result->scaled_step_inf = scaled_step_inf;
 	/* Test the proposed displacement here. An additive objective constant
@@ -1717,7 +1766,7 @@ int a4sqp_core_line_search_vector(
 		}
 	}
 retry_line_search:
-	if(fabs(result->predicted_reduction) <= options->merit_tol){
+	if(roundoff == 0.0 && fabs(result->predicted_reduction) <= options->merit_tol){
 		if(!using_fallback_direction && !a4sqp_core_make_unconstrained_gradient_step(
 			&core,
 			options,
@@ -1758,6 +1807,14 @@ retry_line_search:
 		}
 		if(alpha * result->predicted_reduction > options->merit_tol){
 			trust_ratio = merit_decrease / (alpha * result->predicted_reduction);
+		}
+		if(alpha == 1.0 && roundoff > 0.0 && fabs(merit_decrease) <= roundoff){
+			real64 estimate = a4sqp_core_gradient_decrease(old_scaled_grad,
+				current.scaled_obj_gradient,qp->col_value,n);
+			if(isfinite(estimate) && estimate > 0.0){
+				merit_decrease = estimate;
+				trust_ratio = estimate / result->predicted_reduction;
+			}
 		}
 		if(
 			options->restoration
@@ -1864,7 +1921,7 @@ retry_line_search:
 					ops->accepted(ctx,old_scaled_x,old_scaled_grad,options->restoration);
 				}
 				a4sqp_core_line_search_record_accept(
-					&core,
+					&current,
 					old_x,
 					x,
 					alpha,
@@ -1882,7 +1939,12 @@ retry_line_search:
 			for(i = 0; i < n; ++i){
 				x[i] = old_x[i];
 			}
-			(void)ops->evaluate(ctx,x,view);
+			if(ops->evaluate(ctx,x,view)){
+				goto cleanup;
+			}
+			a4sqp_view_get_core(view,&core);
+			core.has_objective = has_objective;
+			roundoff = 0.0;
 			if(!a4sqp_core_make_unconstrained_gradient_step(
 				&core,
 				options,

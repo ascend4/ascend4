@@ -53,3 +53,23 @@ Baseline `3e8294d7`, HiGHS 1.15.1, published CUTEst starts. All primary profiles
 The shifted native CUnit failed on the baseline and passed after rebuilding. The A4SQP suite reported 33 passed, zero failed and three existing skips. On 13 cases including all four ACOP comparisons, the built repository library reproduced the deletion prototype's final vectors, statuses, iterations and objective-gradient call counts.
 
 The local archive at `~/Download/ascend-acop/zero-step-study.tar.gz` contains the raw endpoints, audited TSVs, per-case Markdown comparison and replay scripts. Extract it and run `bash zero-step-study/replay.sh /path/to/ascend` alongside the existing CUTEst download kit. Set `QUICK=1` for the shift experiments and a three-case CUTEst check. The historical 160-case tracking report uses its original profiles. [Historical report](CUTEST_PROFILE_MATRIX_160.md)
+
+## BROWNDEN at objective roundoff
+
+The Brown–Dennis fit has four free parameters and twenty positive or zero residuals. At sample time $t=i/5$, let $a=x_1+t x_2-\exp(t)$ and $b=x_3+\sin(t)x_4-\cos(t)$. Each residual is $r=a^2+b^2$, and the objective is $\sum_i r_i^2$. The residuals are substantial at the optimum. The exact Hessian includes $2\sum_i r_i\nabla^2 r_i$ in addition to the Gauss–Newton term $2J^TJ$. Near the solution, the exact directional curvature can be about 280 times the Gauss–Newton prediction. With the matrix settings, Levenberg–Marquardt reduces the objective from 7.93 million to 1.25 million in 200 iterations and hands the point to SQP. [Native formulation](../../models/test/a4sqp/brownden.a4c)
+
+With the WATER baseline (3c1b94a9), all three SQP profiles reach an objective of 85,822.20162469 but return a line-search error with maximum gradient 9.44e−4. At that point the predicted improvement from a Newton step is about 6.4e−12. Adjacent double-precision objectives are 1.46e−11 apart. Computing the model decrease directly from the QP preserves the prediction, but alone it still leaves all three profiles stalled.
+
+For a full QP descent step $s$ on a smooth unconstrained problem, the objective decrease can also be estimated by integrating its directional derivative. The trapezoidal estimate is $-s^T(g_{\rm old}+g_{\rm trial})/2$, exact for a quadratic. A4SQP uses it when both the positive QP prediction and the observed absolute objective change are within $8\epsilon |f|$, and the trial cuts the scaled gradient infinity norm by at least half. The estimate goes through the existing sufficient-decrease and trust-ratio checks. Both endpoint gradients come from the ordinary line search. The outer solver still tests stationarity. [Shared line search](a4sqp_core.c)
+
+| CUTEst Hessian profile | SQP iterations after LSQ | Audited gradient infinity norm | CUTEst objective-gradient calls, before → after |
+| --- | ---: | ---: | ---: |
+| Lagrangian BFGS | 35 | 3.03e−8 | 473 → 199 |
+| Exact objective | 9 | 2.18e−11 | 1,665 → 53 |
+| Exact Lagrangian | 9 | 2.18e−11 | 1,665 → 53 |
+
+All three results are strict successes from the published start with LSQ AUTO. The objective-gradient counts come from CUTEst and exclude the separate LSQ residual evaluations. A control with the LSQ pre-solve disabled takes 12 SQP iterations with exact curvature. The native model evaluates its coefficients directly at each sample time, giving an objective of 85,822.20162636. Its self-test checks that objective and all four analytic gradient components. Run it with `./a4 run models/test/a4sqp/brownden.a4c`.
+
+A separate C API regression starts at $x=1+10^{-5}$ on $10^8+(x-1)^2/2$. The starting objective and the minimum round to the same double. The strict solve fails on the baseline and passes with the gradient test. A bounded companion checks every trial point against its upper limit. It exposed a second issue in the steepest-descent fallback following a rejected QP step. Re-evaluating the original point can replace the view's arrays, and the gradient fallback must clip its displacement to the variable bounds. Run both controls with `./a4 cutest solver_a4sqp.a4sqp_c_api_objective_only`. [C API regression](../../ascend/solver/test/test_a4sqp.c)
+
+Relative to the WATER baseline, the 480 matched runs retain every independently verified pass. All three profiles gain BROWNDEN and DJTL. The two exact profiles also gain CHWIRUT1LS and GAUSS2LS, while BFGS gains ALLINIT and DEVGLA2B. FBRAIN2LS moves from strict to acceptable with exact curvature and still passes the independent stationarity audit. [Current matrix](CUTEST_PROGRESS_160.md) · [Endpoint audits](cutest/results/current_160.tsv)

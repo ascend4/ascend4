@@ -402,6 +402,41 @@ static A4SqpBool a4sqp_c_smoke_eval_grad_f(
 	return A4SQP_TRUE;
 }
 
+struct a4sqp_quadratic_test_data {
+	A4SqpNumber offset;
+	A4SqpNumber largest_trial;
+};
+
+static A4SqpBool a4sqp_shifted_quadratic_f(
+	A4SqpIndex n,
+	A4SqpNumber *x,
+	A4SqpBool new_x,
+	A4SqpNumber *obj_value,
+	A4SqpUserDataPtr user_data
+){
+	(void)n;
+	(void)new_x;
+	struct a4sqp_quadratic_test_data *data = user_data;
+	*obj_value = 0.5 * (x[0] - 1.0) * (x[0] - 1.0);
+	*obj_value += data->offset;
+	data->largest_trial = fmax(data->largest_trial,x[0]);
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool a4sqp_shifted_quadratic_grad(
+	A4SqpIndex n,
+	A4SqpNumber *x,
+	A4SqpBool new_x,
+	A4SqpNumber *grad_f,
+	A4SqpUserDataPtr user_data
+){
+	(void)n;
+	(void)new_x;
+	(void)user_data;
+	grad_f[0] = x[0] - 1.0;
+	return A4SQP_TRUE;
+}
+
 static void test_a4sqp_c_api_objective_only(void){
 	const char *lib = A4SQP_CORE_LIBRARY;
 	a4sqp_create_problem_fn create_problem;
@@ -474,6 +509,38 @@ static void test_a4sqp_c_api_objective_only(void){
 	CU_ASSERT(stats.projected_gradient_inf <= 1e-6);
 	CU_ASSERT(stats.kkt_error <= 1e-6);
 	CU_ASSERT(stats.dual_infeasibility_inf <= 1e-6);
+
+	/* The full step changes the gradient while both objective values round
+	 * to the same double. Require strict stationarity from the public API. */
+	{
+		struct a4sqp_quadratic_test_data data = {1e8,0.0};
+		free_problem(problem);
+		problem = create_problem(1,x_l,x_u,0,NULL,NULL,0,0,0,
+			a4sqp_shifted_quadratic_f,NULL,a4sqp_shifted_quadratic_grad,NULL,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(problem);
+		CU_ASSERT(add_int_option(problem,"acceptable_iter",0));
+		x[0] = 1.0 + 1e-5;
+		CU_ASSERT(add_int_option(problem,"kkt_convergence",1));
+		status = solve(problem,x,NULL,&obj,NULL,NULL,NULL,&data);
+		CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
+		CU_ASSERT_EQUAL(obj,data.offset);
+		CU_ASSERT_DOUBLE_EQUAL(x[0],1.0,1e-7);
+
+		/* The gradient fallback must respect a bound even when every
+		 * trial objective rounds to the same value. */
+		free_problem(problem);
+		x_u[0] = 1.0 - 5e-6;
+		problem = create_problem(1,x_l,x_u,0,NULL,NULL,0,0,0,
+			a4sqp_shifted_quadratic_f,NULL,a4sqp_shifted_quadratic_grad,NULL,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(problem);
+		CU_ASSERT(add_int_option(problem,"max_iter",10));
+		CU_ASSERT(add_int_option(problem,"acceptable_iter",0));
+		CU_ASSERT(add_int_option(problem,"kkt_convergence",1));
+		x[0] = 1.0 - 1e-5;
+		data.largest_trial = x[0];
+		(void)solve(problem,x,NULL,&obj,NULL,NULL,NULL,&data);
+		CU_ASSERT_DOUBLE_EQUAL(data.largest_trial,x_u[0],1e-14);
+	}
 
 cleanup:
 	if(problem != NULL && free_problem != NULL){
