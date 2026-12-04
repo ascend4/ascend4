@@ -1,0 +1,33 @@
+REQUIRE "system.a4l";
+REQUIRE "atoms.a4l";
+IMPORT "a4sqp";
+
+(* The dependent row makes the undamped multiplier system singular. With
+   one major iteration the remaining error requires the terminal correction. *)
+MODEL dependent_balances;
+	x, y IS_A solver_var;
+	balance: x + y = 3;
+	repeat_balance: 2*x + 2*y = 6;
+	obj: MINIMIZE (x^2 - 1)^2;
+
+METHODS
+METHOD on_load;
+	x := 1.01;
+	y := 1.99;
+	SOLVER A4SQP;
+	OPTION hessian 'EXACT_OBJ';
+	OPTION hess_fallback_ratio 0.0;
+	OPTION scaleopt 'NONE';
+	OPTION max_iter 1;
+	OPTION kkt_convergence TRUE;
+	OPTION acceptable_iter 5;
+	OPTION acceptable_tol 1e-5;
+	OPTION restoration TRUE;
+	OPTION reduced_gradient_polish_mode 'FALLBACK';
+END on_load;
+METHOD self_test;
+	ASSERT abs(x - 1.0) < 1e-6;
+	ASSERT SATISFIED(balance,1e-7);
+	ASSERT SATISFIED(repeat_balance,1e-7);
+END self_test;
+END dependent_balances;

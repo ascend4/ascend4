@@ -1,24 +1,24 @@
 # CUTEst progress on 160 problems
 
-A4SQP passes **121/160 with Lagrangian BFGS** and **137/160 with the exact Lagrangian Hessian and automatic LSQ discovery** under independent feasibility and stationarity checks. The exact profile covers all 121 BFGS passes. Supplying only the objective Hessian recovers two additional problems, **CSFI1** and **DIXCHLNG**, bringing verified coverage across configurations to **139/160**. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
+A4SQP verifies **121/160 with Lagrangian BFGS**, **123/160 with the exact objective Hessian** and **138/160 with the exact Lagrangian Hessian**. The last profile covers all 121 BFGS passes. The exact objective Hessian also solves CSFI1 and DIXCHLNG, bringing verified coverage across profiles to **140/160**. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
 
 ## What derivative information does the solver use?
 
-All these CUTEst runs have analytical objective gradients and constraint Jacobians where applicable. The profiles vary in the **second derivatives** they use. The exact Lagrangian column also enables `--try-lsq AUTO` uniformly across the suite. The other A4SQP columns use the runner’s default LM policy. There is no run with finite-difference gradients or Jacobians. A4SQP’s two BFGS modes use different gradient changes to estimate curvature. The exact Lagrangian mode includes constraint curvature and can fall back to BFGS. Eligible least-squares problems can finish in the common least-squares solver before the SQP Hessian choice takes effect. [A4SQP options](a4sqp_c.c) · [CUTEst driver](cutest/a4sqp_main.c)
+All three A4SQP columns use analytical first derivatives and the same automatic least-squares policy (`--try-lsq AUTO`) on every problem. The columns differ in access to second derivatives. Both exact profiles can discover affine variables in eligible least-squares fits. The first-derivative profile can use the residual Jacobian and runs Levenberg–Marquardt without a Hessian probe. [CUTEst driver](cutest/a4sqp_main.c) · [Automatic discovery](CUTEST_DIAMON.md#blind-cutest-fallback-and-memory-limits)
 
 | Hessian information used | A4SQP classified / verified | IPOPT classified |
 | --- | ---: | ---: |
-| First derivatives only, quasi-Newton curvature | 123 / **121** (Lagrangian BFGS) | **130** (limited-memory) |
-| Objective and constraint Hessians available | 138 / **137** (exact Lagrangian + LSQ AUTO) | **138** (exact) |
-| Objective Hessian only | 118 / **116** (exact objective) | — |
+| First derivatives only, quasi-Newton curvature | 123 / **121** | **130** (limited-memory) |
+| Objective and constraint Hessians available | 139 / **138** | **138** (exact) |
+| Objective Hessian only | 125 / **123** | — |
 
 SLSQP classified 96 passes and CONOPT 99. *Classified* means the benchmark accepted the solver’s outcome. *Verified* also requires original-unit violation and a sign-constrained stationarity residual both at most 1e-5, with activity tolerance 1e-6. The comparator runs have their own stopping rules and used a 30-second limit including setup. Current A4SQP runs allow 30 seconds per prebuilt problem, 200 major iterations per attempt and 2,000 iterations per QP. [Benchmark contract](CUTEST_PROFILE_MATRIX_160.md#benchmark-contract) · [Audit method](CUTEST_QO.md#regression-and-cost-checks)
 
 ## Do the same problems pass?
 
-- **A4SQP, approximate versus exact.** With LM in both profiles, the exact Lagrangian Hessian adds ten verified cases over Lagrangian BFGS. They are AIRPORT, ALLINIT, BATCH, BENNETT5LS, BT12, DALLASM, DECONVC, DEVGLA2B, DNIEPER and GIGOMEZ2. Enabling LSQ AUTO with that Hessian adds six diffraction cases, for sixteen additional verified passes in the displayed profile. GIGOMEZ2 was a classified BFGS pass whose endpoint missed the audit.
+- **A4SQP, approximate versus exact.** Exact Lagrangian curvature adds 17 verified cases over Lagrangian BFGS, including SPANHYD and six CUTEst diffraction cases. [Network results](CUTEST_NETWORK_CONSTRAINTS.md#spanhyd-terminal-newton-step)
 - **A4SQP, choice of approximation.** Default objective BFGS verifies 108, with 107 in common with Lagrangian BFGS. Switching to Lagrangian BFGS gains fourteen and loses BT12. All 84 verified passes with KKT convergence disabled also pass with it enabled in objective BFGS. [BFGS study](CUTEST_BFGS_SECANT_EXPERIMENT.md)
-- **A4SQP, partial Hessian.** The exact objective + LM and exact Lagrangian + LSQ AUTO profiles share 114 verified passes. Two pass only in the former and 23 only in the latter. ELATTAR also reports strict success with exact objective, but its returned point violates the original MF51 constraint by 198.87.
+- **A4SQP, partial Hessian.** The two exact profiles share 121 verified passes. Two pass only with the objective Hessian and 17 only with the Lagrangian Hessian. ELATTAR reports strict success with exact objective curvature, but its returned point violates the original MF51 constraint by 198.87.
 - **IPOPT.** The two modes share 124 classified passes. Exact adds fourteen. Only limited-memory passes CERI651BLS, CRESC4, DISCS, DJTL, ELATTAR and EQC. Together the modes cover 144 distinct problems. [Per-problem outcomes](CUTEST_PROFILE_MATRIX_160.md#problem-outcomes)
 
 Every problem with a classified pass in an earlier A4SQP profile also has a classified pass in at least one current profile. The historical columns remain useful for tracing when a particular solver configuration gained or lost a case. [Profile history](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
@@ -27,14 +27,14 @@ Every problem with a classified pass in an earlier A4SQP profile also has a clas
 
 Counts below are classified passes. For QO (quadratic objective, other constraints), Lagrangian BFGS passes 7/10 and the exact-Lagrangian profile adds DNIEPER for 8/10. Both gained ACOPR14 and DEMBO7 with the revised solver. [QO case study](CUTEST_QO.md) · [QO and OO convergence experiments](CUTEST_QO_OO.md)
 
-CANTILVR now passes in all four audited A4SQP profiles. This raises the two main profiles to 11/14 in LO (linear objective, other constraints). [CANTILVR and row scaling](CUTEST_CANTILVR.md)
+CANTILVR passes in all three displayed profiles. Lagrangian BFGS and the exact Lagrangian Hessian each pass 11/14 in LO (linear objective, other constraints). [CANTILVR and row scaling](CUTEST_CANTILVR.md)
 
-The eight DIAMON/DMN rows in SU comprise six distinct powder diffraction fits. The **A4SQP exact Lagr + LSQ AUTO** column verifies six of the eight names (four distinct fits) from their published starts. DMN37142LS reached its iteration limit and DMN37143LS timed out. The exact Lagrangian + LM baseline remains in the full matrix under `A4SQP Exact Lagr (row retry)`. [Blind fallback and memory limits](CUTEST_DIAMON.md#blind-cutest-fallback-and-memory-limits)
+Both exact profiles pass SPANHYD on the original 33 balances, bringing each to 4/5 in ON (other objective, network constraints). WATER remains open. Both also verify six of the eight DIAMON/DMN names in SU, representing four distinct diffraction fits. [SPANHYD convergence](CUTEST_NETWORK_CONSTRAINTS.md#spanhyd-terminal-newton-step) · [Diffraction results](CUTEST_DIAMON.md#blind-cutest-fallback-and-memory-limits)
 
-| Cat | Meaning | Problems | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr + LSQ AUTO | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
+| Cat | Meaning | Problems | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Total | All categories | 160 | 123/160 | 118/160 | 138/160 | 130/160 | 138/160 | 96/160 | 99/160 |
-| SU | sum-of-squares objective; unconstrained | 51 | 37/51 | 38/51 | 44/51 | 34/51 | 39/51 | 21/51 | 37/51 |
+| Total | All categories | 160 | 123/160 | 125/160 | 139/160 | 130/160 | 138/160 | 96/160 | 99/160 |
+| SU | sum-of-squares objective; unconstrained | 51 | 37/51 | 44/51 | 44/51 | 34/51 | 39/51 | 21/51 | 37/51 |
 | OU | other objective; unconstrained | 6 | 5/6 | 5/6 | 5/6 | 6/6 | 5/6 | 2/6 | 5/6 |
 | SX | sum-of-squares objective; fixed variables only | 5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 |
 | OX | other objective; fixed variables only | 1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
@@ -49,7 +49,7 @@ The eight DIAMON/DMN rows in SU comprise six distinct powder diffraction fits. T
 | OQ | other objective; quadratic constraints | 1 | 1/1 | 0/1 | 1/1 | 1/1 | 1/1 | 1/1 | 0/1 |
 | QQ | quadratic objective; quadratic constraints | 6 | 5/6 | 3/6 | 6/6 | 6/6 | 6/6 | 5/6 | 5/6 |
 | LQ | linear objective; quadratic constraints | 7 | 6/7 | 4/7 | 6/7 | 7/7 | 6/7 | 4/7 | 5/7 |
-| ON | other objective; network constraints | 5 | 2/5 | 3/5 | 3/5 | 4/5 | 5/5 | 3/5 | 1/5 |
+| ON | other objective; network constraints | 5 | 2/5 | 4/5 | 4/5 | 4/5 | 5/5 | 3/5 | 1/5 |
 | LN | linear objective; network constraints | 1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
 | SO | sum-of-squares objective; other constraints | 1 | 0/1 | 1/1 | 0/1 | 1/1 | 1/1 | 0/1 | 1/1 |
 | OO | other objective; other constraints | 10 | 6/10 | 7/10 | 7/10 | 8/10 | 8/10 | 7/10 | 3/10 |
@@ -60,7 +60,7 @@ The eight DIAMON/DMN rows in SU comprise six distinct powder diffraction fits. T
 
 🟢 indicates a classified pass, 🟠 a near or suspect result, and 🔴 a failure or driver error. The number identifies the outcome. An `L` suffix marks use of the least-squares solver and `P` marks an accepted reduced-gradient polish step. Native ASCEND models are linked beside their SIFs where available. [Outcome key](#outcome-key) · [All profile columns](CUTEST_PROFILE_MATRIX_160.md#problem-outcomes)
 
-| Problem | Cat | Class | n | m | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr + LSQ AUTO | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
+| Problem | Cat | Class | n | m | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [BA-L1LS](https://bitbucket.org/optrove/sif/src/HEAD/BA-L1LS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🔴16 | 🟢1 |
 | [BA-L1SPLS](https://bitbucket.org/optrove/sif/src/HEAD/BA-L1SPLS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟠4L | 🟠4L | 🟠4L | 🟢1 | 🟢1 | 🔴16 | 🟢1 |
@@ -92,13 +92,13 @@ The eight DIAMON/DMN rows in SU comprise six distinct powder diffraction fits. T
 | [DENSCHNF](https://bitbucket.org/optrove/sif/src/HEAD/DENSCHNF.SIF) | SU | SUR2-AY-2-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [DEVGLA1](https://bitbucket.org/optrove/sif/src/HEAD/DEVGLA1.SIF) | SU | SUR2-MN-4-0 | 4 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [DEVGLA2](https://bitbucket.org/optrove/sif/src/HEAD/DEVGLA2.SIF) | SU | SUR2-MN-5-0 | 5 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟠3 | 🟢1 | 🔴16 | 🟢1 |
-| [DIAMON2DLS](https://bitbucket.org/optrove/sif/src/HEAD/DIAMON2DLS.SIF) [(a4c)](../../models/test/a4sqp/diamon2dls.a4c) | SU | SUR2-MN-66-0 | 66 | 0 | 🔴7 | 🔴12 | 🟢2L | 🟠3 | 🔴12 | 🔴16 | 🔴12 |
-| [DIAMON3DLS](https://bitbucket.org/optrove/sif/src/HEAD/DIAMON3DLS.SIF) | SU | SUR2-MN-99-0 | 99 | 0 | 🔴7 | 🔴12 | 🟢2L | 🔴12 | 🔴12 | 🔴12 | 🔴12 |
-| [DMN15102LS](https://bitbucket.org/optrove/sif/src/HEAD/DMN15102LS.SIF) | SU | SUR2-MN-66-0 | 66 | 0 | 🔴7 | 🔴12 | 🟢2L | 🟠3 | 🔴12 | 🔴16 | 🔴12 |
-| [DMN15103LS](https://bitbucket.org/optrove/sif/src/HEAD/DMN15103LS.SIF) | SU | SUR2-MN-99-0 | 99 | 0 | 🔴7 | 🔴12 | 🟢2L | 🟠3 | 🔴12 | 🔴16 | 🔴12 |
-| [DMN15332LS](https://bitbucket.org/optrove/sif/src/HEAD/DMN15332LS.SIF) | SU | SUR2-MN-66-0 | 66 | 0 | 🔴7 | 🔴12 | 🟢2L | 🟠3 | 🔴12 | 🔴16 | 🔴12 |
-| [DMN15333LS](https://bitbucket.org/optrove/sif/src/HEAD/DMN15333LS.SIF) | SU | SUR2-MN-99-0 | 99 | 0 | 🔴7 | 🔴12 | 🟢2L | 🔴12 | 🔴12 | 🔴12 | 🔴12 |
-| [DMN37142LS](https://bitbucket.org/optrove/sif/src/HEAD/DMN37142LS.SIF) | SU | SUR2-MN-66-0 | 66 | 0 | 🔴7 | 🔴12 | 🔴7L | 🟠3 | 🔴12 | 🔴16 | 🔴12 |
+| [DIAMON2DLS](https://bitbucket.org/optrove/sif/src/HEAD/DIAMON2DLS.SIF) [(a4c)](../../models/test/a4sqp/diamon2dls.a4c) | SU | SUR2-MN-66-0 | 66 | 0 | 🔴7 | 🟢2L | 🟢2L | 🟠3 | 🔴12 | 🔴16 | 🔴12 |
+| [DIAMON3DLS](https://bitbucket.org/optrove/sif/src/HEAD/DIAMON3DLS.SIF) | SU | SUR2-MN-99-0 | 99 | 0 | 🔴7 | 🟢2L | 🟢2L | 🔴12 | 🔴12 | 🔴12 | 🔴12 |
+| [DMN15102LS](https://bitbucket.org/optrove/sif/src/HEAD/DMN15102LS.SIF) | SU | SUR2-MN-66-0 | 66 | 0 | 🔴7 | 🟢2L | 🟢2L | 🟠3 | 🔴12 | 🔴16 | 🔴12 |
+| [DMN15103LS](https://bitbucket.org/optrove/sif/src/HEAD/DMN15103LS.SIF) | SU | SUR2-MN-99-0 | 99 | 0 | 🔴7 | 🟢2L | 🟢2L | 🟠3 | 🔴12 | 🔴16 | 🔴12 |
+| [DMN15332LS](https://bitbucket.org/optrove/sif/src/HEAD/DMN15332LS.SIF) | SU | SUR2-MN-66-0 | 66 | 0 | 🔴7 | 🟢2L | 🟢2L | 🟠3 | 🔴12 | 🔴16 | 🔴12 |
+| [DMN15333LS](https://bitbucket.org/optrove/sif/src/HEAD/DMN15333LS.SIF) | SU | SUR2-MN-99-0 | 99 | 0 | 🔴7 | 🟢2L | 🟢2L | 🔴12 | 🔴12 | 🔴12 | 🔴12 |
+| [DMN37142LS](https://bitbucket.org/optrove/sif/src/HEAD/DMN37142LS.SIF) | SU | SUR2-MN-66-0 | 66 | 0 | 🔴7 | 🔴7L | 🔴7L | 🟠3 | 🔴12 | 🔴16 | 🔴12 |
 | [DMN37143LS](https://bitbucket.org/optrove/sif/src/HEAD/DMN37143LS.SIF) | SU | SUR2-MN-99-0 | 99 | 0 | 🔴7 | 🔴12 | 🔴12 | 🔴12 | 🔴12 | 🔴16 | 🔴12 |
 | [ECKERLE4LS](https://bitbucket.org/optrove/sif/src/HEAD/ECKERLE4LS.SIF) | SU | SUR2-MN-3-0 | 3 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [EGGCRATE](https://bitbucket.org/optrove/sif/src/HEAD/EGGCRATE.SIF) | SU | SUR2-MN-4-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
@@ -184,7 +184,7 @@ The eight DIAMON/DMN rows in SU comprise six distinct powder diffraction fits. T
 | [DALLASM](https://bitbucket.org/optrove/sif/src/HEAD/DALLASM.SIF) | ON | ONR2-MN-196-151 | 196 | 151 | 🔴7 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🔴21 | 🔴11 |
 | [DALLASS](https://bitbucket.org/optrove/sif/src/HEAD/DALLASS.SIF) [(a4c)](../../models/test/a4sqp/dallass.a4c) | ON | ONR2-MN-46-31 | 46 | 31 | 🟢1 | 🟢1 | 🟢1 | 🟠3 | 🟢1 | 🟢1 | 🔴8 |
 | [LSNNODOC](https://bitbucket.org/optrove/sif/src/HEAD/LSNNODOC.SIF) [(a4c)](../../models/test/a4sqp/lsnnodoc.a4c) | ON | ONR2-AY-5-4 | 5 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴18 | 🔴11 |
-| [SPANHYD](https://bitbucket.org/optrove/sif/src/HEAD/SPANHYD.SIF) | ON | ONR2-RN-97-33 | 97 | 33 | 🔴8 | 🔴7 | 🔴8 | 🟢2 | 🟢2 | 🟢1 | 🟢1 |
+| [SPANHYD](https://bitbucket.org/optrove/sif/src/HEAD/SPANHYD.SIF) | ON | ONR2-RN-97-33 | 97 | 33 | 🔴8 | 🟢2 | 🟢2 | 🟢2 | 🟢2 | 🟢1 | 🟢1 |
 | [WATER](https://bitbucket.org/optrove/sif/src/HEAD/WATER.SIF) | ON | ONR2-MN-31-10 | 31 | 10 | 🔴8 | 🔴15 | 🔴8 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
 | [LINSPANH](https://bitbucket.org/optrove/sif/src/HEAD/LINSPANH.SIF) | LN | LNR2-MN-97-33 | 97 | 33 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [DIXCHLNG](https://bitbucket.org/optrove/sif/src/HEAD/DIXCHLNG.SIF) | SO | SOR2-AN-10-5 | 10 | 5 | 🔴9 | 🟢2P | 🔴9 | 🟢1 | 🟢1 | 🔴16 | 🟢1 |
@@ -200,7 +200,7 @@ The eight DIAMON/DMN rows in SU comprise six distinct powder diffraction fits. T
 | [DIPIGRI](https://bitbucket.org/optrove/sif/src/HEAD/DIPIGRI.SIF) | OO | OOR2-AN-7-4 | 7 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPP14](https://bitbucket.org/optrove/sif/src/HEAD/ACOPP14.SIF) [(a4c)](../../models/test/a4sqp/acopp14.a4c) | QO | QOR2-AY-38-68 | 38 | 68 | 🟢2P | 🔴7P | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPP30](https://bitbucket.org/optrove/sif/src/HEAD/ACOPP30.SIF) [(a4c)](../../models/test/a4sqp/acopp30.a4c) | QO | QOR2-AY-72-142 | 72 | 142 | 🟢2 | 🔴7P | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
-| [ACOPP57](https://bitbucket.org/optrove/sif/src/HEAD/ACOPP57.SIF) | QO | QOR2-AY-128-274 | 128 | 274 | 🟢2 | 🔴12 | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
+| [ACOPP57](https://bitbucket.org/optrove/sif/src/HEAD/ACOPP57.SIF) | QO | QOR2-AY-128-274 | 128 | 274 | 🟢2 | 🔴7P | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPR14](https://bitbucket.org/optrove/sif/src/HEAD/ACOPR14.SIF) | QO | QOR2-AN-38-82 | 38 | 82 | 🟢2 | 🔴7P | 🟢2P | 🔴15 | 🟢1 | 🟢1 | 🔴8 |
 | [ACOPR30](https://bitbucket.org/optrove/sif/src/HEAD/ACOPR30.SIF) | QO | QOR2-AN-72-172 | 72 | 172 | 🟢2P | 🔴7P | 🟢2P | 🔴15 | 🔴8 | 🟢1 | 🔴11 |
 | [BURKEHAN](https://bitbucket.org/optrove/sif/src/HEAD/BURKEHAN.SIF) | QO | QOR2-AN-1-1 | 1 | 1 | 🔴9 | 🔴9 | 🔴9 | 🔴15 | 🔴15 | 🔴21 | 🔴11 |

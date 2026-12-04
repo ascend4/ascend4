@@ -8,9 +8,9 @@ from generate_cutest_progress import markdown_table
 
 REPORT_DIR = Path(__file__).resolve().parents[1]
 PROFILES = {
-    "A4SQP Lag BFGS (row retry)": "A4SQP Lag BFGS",
-    "A4SQP Exact obj (row retry)": "A4SQP exact obj",
-    "A4SQP Exact Lagr (LSQ AUTO)": "A4SQP exact Lagr + LSQ AUTO",
+    "A4SQP Lag BFGS": "A4SQP Lag BFGS",
+    "A4SQP Exact obj": "A4SQP exact obj",
+    "A4SQP Exact Lagr": "A4SQP exact Lagr",
     "IPOPT L-BFGS": "IPOPT L-BFGS",
     "IPOPT Exact": "IPOPT exact",
     "SLSQP": "SLSQP",

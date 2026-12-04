@@ -13,6 +13,8 @@
 #include "a4sqp_trust.h"
 #include "a4sqp_view.h"
 
+#include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -253,7 +255,7 @@ static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 		"Enable an experimental feasible-point reduced-gradient polish followed by restoration.",
 		0,A4SQP_TRUE),
 	A4SQP_OPT_STR("reduced_gradient_polish_mode","Reduced-gradient polish mode",3,
-		"Reduced-gradient polish control: OFF disables it, FALLBACK runs it only after feasible stationarity stalls, ON enables the current opt-in behavior.",
+		"FALLBACK polishes stalled feasible points and may try a final Newton step for equality constraints with exact curvature. ON enables iteration-level reduced-gradient polishing. OFF disables both.",
 		"OFF",((const char *const[]){"OFF","FALLBACK","ON",NULL}),A4SQP_TRUE),
 	A4SQP_OPT_INT("restoration_trigger_iter","Restoration trigger",2,
 		"Number of consecutive materially infeasible non-improving iterations before restoration steps are requested; zero uses the conservative default.",
@@ -2031,7 +2033,9 @@ static void a4sqp_c_record_line_search_result(
 	solve->last_ls_trials = result->trials;
 }
 
-static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double *x){
+static int a4sqp_c_try_stationarity_correction(
+	struct A4SqpCSolve *solve, double *x, int terminal_face
+){
 	struct A4SqpProblemInfo *p;
 	struct A4SqpCoreView core;
 	double *old_x = NULL;
@@ -2063,7 +2067,12 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 	if(p->stats.kkt_error <= p->opt.feas_tol || p->stats.kkt_error <= 0.0 || !isfinite(p->stats.kkt_error)){
 		return 0;
 	}
-	if(solve->last_alpha > 0.0){
+	if(terminal_face && (!solve->accepted_step_count || solve->callback_error || !p->opt.kkt_convergence
+		|| !p->opt.restoration || !a4sqp_c_uses_exact_hessian(p) || p->nele_hess <= 0
+		|| a4sqp_c_original_max_violation(&solve->view) > p->opt.acceptable_tol)){
+		return 0;
+	}
+	if(!terminal_face && solve->last_alpha > 0.0){
 		double stationarity_step_trigger = fmax(10.0 * p->opt.step_tol,1e-8);
 		if(p->opt.acceptable_tol > 0.0 && p->opt.acceptable_tol < 1.0){
 			stationarity_step_trigger = fmax(stationarity_step_trigger,sqrt(p->opt.acceptable_tol));
@@ -2084,10 +2093,18 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 		if(activity == A4SQP_ROW_EQUALITY || activity == A4SQP_ROW_ACTIVE){
 			++nactive;
 		}
+		if(terminal_face && activity != A4SQP_ROW_EQUALITY){
+			return 0;
+		}
 	}
-	if(nactive <= 0){
+	if(nactive <= 0 || nactive > INT_MAX - n){
 		return 0;
 	}
+	dim = n + nactive;
+	if((size_t)dim > SIZE_MAX / sizeof(*system) / (size_t)dim){
+		return 0;
+	}
+	const double old_obj = solve->view.obj_value;
 	old_kkt = p->stats.kkt_error;
 	old_vio = p->stats.max_constraint_violation;
 	old_merit = a4sqp_core_view_merit(&solve->view,solve->has_objective,solve->elastic_penalty);
@@ -2104,7 +2121,6 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 	old_x = A4SQP_NEW_ARRAY_OR_NULL(double,n);
 	lag_grad = A4SQP_NEW_ARRAY_CLEAR(double,n);
 	eq_rows = A4SQP_NEW_ARRAY_OR_NULL(int,nactive);
-	dim = n + nactive;
 	system = A4SQP_NEW_ARRAY_CLEAR(double,(size_t)dim * (size_t)dim);
 	rhs = A4SQP_NEW_ARRAY_CLEAR(double,dim);
 	if(old_x == NULL || lag_grad == NULL || eq_rows == NULL || system == NULL || rhs == NULL){
@@ -2149,6 +2165,11 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 		double upper_gap = a4sqp_c_is_upper_inf(upper) ? HUGE_VAL : fabs(upper - residual);
 		double target = lower_gap <= upper_gap ? lower : upper;
 		int sys_row = n + i;
+		/* A redundant balance leaves its multiplier undetermined. Regularize the
+		 * multiplier block in scaled units and check the original rows at the trial. */
+		if(terminal_face){
+			system[(size_t)sys_row * (size_t)dim + (size_t)sys_row] = -DBL_EPSILON;
+		}
 		rhs[sys_row] = -(solve->view.scaled_rel_residual[erow] - target);
 		for(k = solve->view.jac_row_start[erow]; k < solve->view.jac_row_start[erow + 1]; ++k){
 			int col = solve->view.jac_col_index[k];
@@ -2169,10 +2190,10 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 		double displacement;
 		size_t row_offset = (size_t)i * (size_t)dim;
 		if(!a4sqp_c_is_lower_inf(lower)
-			&& (lower == upper || (value - lower <= p->opt.feas_tol && lag_grad[i] >= 0.0))){
+			&& (lower == upper || (value - lower <= p->opt.feas_tol && (terminal_face || lag_grad[i] >= 0.0)))){
 			displacement = lower - value;
 		}else if(!a4sqp_c_is_upper_inf(upper)
-			&& upper - value <= p->opt.feas_tol && lag_grad[i] <= 0.0){
+			&& upper - value <= p->opt.feas_tol && (terminal_face || lag_grad[i] <= 0.0)){
 			displacement = upper - value;
 		}else{
 			continue;
@@ -2202,7 +2223,8 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 		if(step_inf > limit && limit > 0.0){
 			step_scale = limit / step_inf;
 		}
-		for(; alpha >= 1.0 / 1024.0; alpha *= 0.5){
+		const double min_alpha = terminal_face ? 1.0 : 1.0 / 1024.0;
+		for(; alpha >= min_alpha; alpha *= 0.5){
 			double new_maxvio = 0.0;
 			double new_merit;
 			double step_norm2 = 0.0;
@@ -2226,11 +2248,23 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 			a4sqp_c_refresh_stats(solve,p->stats.iterations);
 			new_maxvio = p->stats.max_constraint_violation;
 			new_merit = a4sqp_core_view_merit(&solve->view,solve->has_objective,solve->elastic_penalty);
+			if(terminal_face){
+				const double objective_limit = old_obj + 16 * DBL_EPSILON * (1.0 + fabs(old_obj));
+				if(!(a4sqp_c_original_max_violation(&solve->view) <= p->opt.feas_tol
+					&& solve->view.obj_value <= objective_limit
+					&& (a4sqp_c_has_converged(solve) || a4sqp_c_acceptability_satisfied(solve)))){
+					break;
+				}
+			}
 			if(
 				new_maxvio <= fmax(p->opt.acceptable_tol,10.0 * old_vio)
 				&& p->stats.kkt_error < old_kkt
 				&& (p->stats.kkt_error <= 0.5 * old_kkt || new_merit <= old_merit + p->opt.acceptable_tol)
 			){
+				if(terminal_face && p->opt.verbosity > 0){
+					fprintf(stderr,"A4SQP terminal Newton step accepted (KKT %.6g to %.6g)\n",
+						old_kkt,p->stats.kkt_error);
+				}
 				solve->last_alpha = alpha;
 				solve->last_step_norm = sqrt(step_norm2);
 				solve->last_scaled_step_inf = scaled_step_inf;
@@ -2518,8 +2552,13 @@ static int a4sqp_c_try_terminal_reduced_gradient_polish(struct A4SqpCSolve *solv
 		accepted = 1;
 		a4sqp_c_refresh_stats(solve,p->stats.iterations);
 		if(a4sqp_c_has_converged(solve) || a4sqp_c_acceptability_satisfied(solve)){
-			break;
+			return 1;
 		}
+	}
+	/* Try one Newton step on the current face before abandoning a feasible
+	 * equality-constrained iterate. Accept only a terminal KKT point. */
+	if(a4sqp_c_try_stationarity_correction(solve,x,1)){
+		return 1;
 	}
 	return accepted;
 }
@@ -3330,7 +3369,7 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *
 		}
 		++solve->accepted_step_count;
 		a4sqp_c_refresh_stats(solve,iter + 1);
-		if(a4sqp_c_try_stationarity_correction(solve,x)){
+		if(a4sqp_c_try_stationarity_correction(solve,x,0)){
 			a4sqp_c_refresh_stats(solve,iter + 1);
 		}
 		if(p->opt.reduced_gradient_polish == 1 && a4sqp_c_try_reduced_gradient_polish(solve,x,&line_options,&line_ops,&line_ctx)){

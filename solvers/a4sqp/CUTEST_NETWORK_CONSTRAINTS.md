@@ -1,6 +1,6 @@
 # A4SQP on the five CUTEst network problems
 
-A4SQP solves LSNNODOC, nearly minimizes three other objectives, and has a substantial feasibility failure on WATER. The 1/5 A4SQP, 3/5 SLSQP and 5/5 exact-Hessian IPOPT counts measure different stopping criteria. In particular, SLSQP's three passes all have feasible flows and large first-order residuals. The most promising solver change from this study is narrowly defined. On a feasible problem, A4SQP sometimes replaces a useful QP step with a zero step because the predicted change is small compared with the **absolute merit value**. [160-case report](CUTEST_PROGRESS_160.md)
+The initial A4SQP run solved LSNNODOC, nearly minimized three other objectives, and had a substantial feasibility failure on WATER. Subsequent exact-Hessian runs solve DALLASS, DALLASM and [SPANHYD](#spanhyd-terminal-newton-step). The 1/5 A4SQP, 3/5 SLSQP and 5/5 exact-Hessian IPOPT counts measure different stopping criteria. In particular, SLSQP's three passes all have feasible flows and large first-order residuals. The most promising solver change from this study is narrowly defined. On a feasible problem, A4SQP sometimes replaces a useful QP step with a zero step because the predicted change is small compared with the **absolute merit value**. [160-case report](CUTEST_PROGRESS_160.md)
 
 ## Endpoints from the original SIF starts
 
@@ -31,6 +31,34 @@ Both Dallas cases minimize separable pipe energies, elliptic pump energies and l
 The Spanish hydroelectric scheduling objective gives an independent check stronger than comparing solvers. It sums three costs of the form `P1 + P2*PS + P3*PS²` with positive `P3`. Completing each square gives a global lower bound of **239.738000658319** by summing `P1 − P2²/(4*P3)`. A4SQP's feasible objective is only **8.28e−8** above that bound. IPOPT reaches it to displayed precision and returns acceptable status. Its unscaled stationarity residual is 0.00131 under the same endpoint check.
 
 The gradient test is demanding here. The objective contains just three squared deviations in a 97-variable model, and the starting gradient infinity norm is 8.61e7. Very small objective gaps can coexist with measurable downhill derivatives. A4SQP records zero steps near the end. Retaining the small predicted step lowers the audited residual from 0.168 to 0.0839, but the last attempt then records 170 line-search failures and no accepted reduced-gradient polish. A second path in the core can accept a zero step after an unsuccessful line search when both the balances and QP elastic slacks are small. The early null-step change alone does not resolve this case. SLSQP returns the supplied feasible starting vector exactly. [SPANHYD SIF](https://bitbucket.org/optrove/sif/src/HEAD/SPANHYD.SIF)
+
+#### SPANHYD terminal Newton step
+
+The standard exact-Lagrangian run reaches a nearly stationary point, fails to solve its next QP and eventually restarts from the supplied start with BFGS. That last attempt returns an objective of 617,210 and an original-unit violation of 23.2. Suppressing the BFGS restart exposes the earlier feasible endpoint. In a control with row scaling fixed at `ROW_2NORM_T5` and Hessian fallback disabled, the objective is 239.7380041223 and the signed stationarity residual is 0.447. The exact-objective profile also stalls, at 239.7380006792 with a residual of 0.0839.
+
+At the fixed-scaling endpoint there are 23 independent directions that preserve the balance equations and hold the active bounds fixed. In those directions the three largest Hessian eigenvalues are approximately 62,100, 881,000 and 1,034,000. The next largest is 0.0000027. This agrees with the objective's three squared deviations. A diagnostic Newton step using only the three large eigenvalues reached the analytical lower bound to rounding precision. This experiment used the original callbacks and supplied no target generation levels to the solver.
+
+The implementation reuses A4SQP's stationarity correction when ordinary polishing has exhausted its options on a feasible equality-constrained iterate. It tries one exact-curvature step with the active bounds held at their limits. The 33 rows have rank 32, so the ordinary Newton equations cannot determine a unique set of balance multipliers. In the scaled linear system the lower equation becomes `J p − ε Δλ = −(c − b)`, where `p` is the variable step, `Δλ` the multiplier step and `ε` double-precision machine epsilon. This gives the solver a pivot for the redundant multiplier. All 33 physical balances are evaluated again at the candidate. A terminal attempt refreshes the Hessian and evaluates at most one candidate. A rejected candidate also requires rebuilding the previous model values. The trial must improve stationarity, pass the solver's convergence check, satisfy the original rows to the strict feasibility tolerance and preserve or reduce the objective within rounding error. The existing `reduced_gradient_polish_mode=FALLBACK` selects this path. [Stationarity correction](a4sqp_c.c)
+
+| SPANHYD profile, published start | Status | Major iterations in final attempt | Objective | Original violation | Signed stationarity |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Lagrangian BFGS | Iteration limit | 200 | 617210.214254 | 23.2 | 382191 |
+| Exact objective | Acceptable | 45 | 239.738000658319 | 2.27e−13 | 6.80e−7 |
+| Exact Lagrangian | Acceptable | 45 | 239.738000658319 | 2.27e−13 | 6.80e−7 |
+
+Both exact profiles reach the same point on the first scaling attempt. Each uses 93 CUTEst objective calls and 47 objective-gradient calls. The previous exact-Lagrangian run used 587 and 294, respectively, and the previous exact-objective run used 35,129 and 17,565. The run uses all 33 balances, the original bounds, a 200-iteration budget and the 1e−5 acceptable threshold. The CUTEst Hessian of every balance is zero. A native ASCEND regression isolates the same failure with two dependent balances and one major iteration. With the preceding solver it misses the solution assertion. With the terminal correction it passes both balances and the solution check. Run `./a4 cutest solver_a4sqp.a4sqp_dependent_balances` to repeat it. [Native regression](../../models/test/a4sqp/dependent_balances.a4c)
+
+Three runs removed one part of the correction at a time. Restoring the old small-step trigger prevented the terminal attempt. Keeping the terminal trigger but removing the dual diagonal, or allowing bound releases according to the estimated multiplier signs, also lost the SPANHYD pass. Each run eventually returned the same stalled BFGS endpoint. Across all 160 problems, both exact profiles and Lagrangian BFGS retained every previously verified pass. [Per-case audits](cutest/results/terminal_correction_160.tsv)
+
+With the CUTEst package hooks installed, the following command selects the exact-Lagrangian benchmark settings. The matrix times prebuilt executables separately from decoding. [Driver setup](cutest/README.md)
+
+```sh
+solvers/a4sqp/cutest/run_a4sqp_cutest.py SPANHYD \
+  --a4sqp-hessian EXACT_LAGRANGIAN --a4sqp-qp-iteration-limit 2000 \
+  --try-lsq AUTO --restoration --reduced-gradient-polish-mode FALLBACK \
+  --kkt-convergence --acceptable-iter 5 --acceptable-tol 1e-5 \
+  --out /tmp/spanhyd.jsonl --log-dir /tmp/spanhyd-logs
+```
 
 ### WATER
 

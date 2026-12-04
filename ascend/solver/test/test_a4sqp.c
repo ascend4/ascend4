@@ -1977,6 +1977,13 @@ static void test_a4sqp_lsnnodoc_solve(void){
 	);
 }
 
+static void test_a4sqp_dependent_balances(void){
+	CU_ASSERT_EQUAL(
+		a4sqp_run_model_self_test("test/a4sqp/dependent_balances.a4c","dependent_balances","sim_balances"),
+		0
+	);
+}
+
 static void test_a4sqp_degenlpb_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/degenlpb.a4c","degenlpb","sim_degenlpb"),
@@ -2031,6 +2038,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_brownden_solve) \
 	T(a4sqp_objective_shift_solve) \
 	T(a4sqp_lsnnodoc_solve) \
+	T(a4sqp_dependent_balances) \
 	T(a4sqp_degenlpb_solve) \
 	T(a4sqp_jannson3_solve) \
 	T(a4sqp_jannson3_auto_exact_lagrangian) \
