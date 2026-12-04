@@ -1,6 +1,6 @@
 # CUTEst progress on 160 problems
 
-A4SQP verifies **121/160 with Lagrangian BFGS**, **123/160 with the exact objective Hessian** and **138/160 with the exact Lagrangian Hessian**. The last profile covers all 121 BFGS passes. The exact objective Hessian also solves CSFI1 and DIXCHLNG, bringing verified coverage across profiles to **140/160**. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
+A4SQP verifies **122/160 with Lagrangian BFGS**, **124/160 with the exact objective Hessian** and **139/160 with the exact Lagrangian Hessian**. The last profile covers all 122 BFGS passes. The exact objective Hessian also solves CSFI1 and DIXCHLNG, bringing verified coverage across profiles to **141/160**. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
 
 ## What derivative information does the solver use?
 
@@ -8,17 +8,17 @@ All three A4SQP columns use analytical first derivatives and the same automatic 
 
 | Hessian information used | A4SQP classified / verified | IPOPT classified |
 | --- | ---: | ---: |
-| First derivatives only, quasi-Newton curvature | 123 / **121** | **130** (limited-memory) |
-| Objective and constraint Hessians available | 139 / **138** | **138** (exact) |
-| Objective Hessian only | 125 / **123** | — |
+| First derivatives only, quasi-Newton curvature | 124 / **122** | **130** (limited-memory) |
+| Objective and constraint Hessians available | 140 / **139** | **138** (exact) |
+| Objective Hessian only | 126 / **124** | — |
 
 SLSQP classified 96 passes and CONOPT 99. *Classified* means the benchmark accepted the solver’s outcome. *Verified* also requires original-unit violation and a sign-constrained stationarity residual both at most 1e-5, with activity tolerance 1e-6. The comparator runs have their own stopping rules and used a 30-second limit including setup. Current A4SQP runs allow 30 seconds per prebuilt problem, 200 major iterations per attempt and 2,000 iterations per QP. [Benchmark contract](CUTEST_PROFILE_MATRIX_160.md#benchmark-contract) · [Audit method](CUTEST_QO.md#regression-and-cost-checks)
 
 ## Do the same problems pass?
 
 - **A4SQP, approximate versus exact.** Exact Lagrangian curvature adds 17 verified cases over Lagrangian BFGS, including SPANHYD and six CUTEst diffraction cases. [Network results](CUTEST_NETWORK_CONSTRAINTS.md#spanhyd-terminal-newton-step)
-- **A4SQP, choice of approximation.** Default objective BFGS verifies 108, with 107 in common with Lagrangian BFGS. Switching to Lagrangian BFGS gains fourteen and loses BT12. All 84 verified passes with KKT convergence disabled also pass with it enabled in objective BFGS. [BFGS study](CUTEST_BFGS_SECANT_EXPERIMENT.md)
-- **A4SQP, partial Hessian.** The two exact profiles share 121 verified passes. Two pass only with the objective Hessian and 17 only with the Lagrangian Hessian. ELATTAR reports strict success with exact objective curvature, but its returned point violates the original MF51 constraint by 198.87.
+- **A4SQP, choice of approximation.** In the matched row-retry runs, objective BFGS verified 108, with 107 in common with Lagrangian BFGS. Switching to Lagrangian BFGS gained fourteen and lost BT12. All 84 verified passes with KKT convergence disabled also pass with it enabled in objective BFGS. [BFGS study](CUTEST_BFGS_SECANT_EXPERIMENT.md)
+- **A4SQP, partial Hessian.** The two exact profiles share 122 verified passes. Two pass only with the objective Hessian and 17 only with the Lagrangian Hessian. ELATTAR reports strict success with exact objective curvature, but its returned point violates the original MF51 constraint by 198.87.
 - **IPOPT.** The two modes share 124 classified passes. Exact adds fourteen. Only limited-memory passes CERI651BLS, CRESC4, DISCS, DJTL, ELATTAR and EQC. Together the modes cover 144 distinct problems. [Per-problem outcomes](CUTEST_PROFILE_MATRIX_160.md#problem-outcomes)
 
 Every problem with a classified pass in an earlier A4SQP profile also has a classified pass in at least one current profile. The historical columns remain useful for tracing when a particular solver configuration gained or lost a case. [Profile history](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
@@ -29,11 +29,11 @@ Counts below are classified passes. For QO (quadratic objective, other constrain
 
 CANTILVR passes in all three displayed profiles. Lagrangian BFGS and the exact Lagrangian Hessian each pass 11/14 in LO (linear objective, other constraints). [CANTILVR and row scaling](CUTEST_CANTILVR.md)
 
-Both exact profiles pass SPANHYD on the original 33 balances, bringing each to 4/5 in ON (other objective, network constraints). WATER remains open. Both also verify six of the eight DIAMON/DMN names in SU, representing four distinct diffraction fits. [SPANHYD convergence](CUTEST_NETWORK_CONSTRAINTS.md#spanhyd-terminal-newton-step) · [Diffraction results](CUTEST_DIAMON.md#blind-cutest-fallback-and-memory-limits)
+All three A4SQP profiles now pass WATER. Both exact profiles solve all five ON network problems, and Lagrangian BFGS solves three. The two exact profiles also verify six of the eight DIAMON/DMN names in SU, representing four distinct diffraction fits. [WATER feasibility restart](CUTEST_NETWORK_CONSTRAINTS.md#water-feasibility-restart) · [SPANHYD convergence](CUTEST_NETWORK_CONSTRAINTS.md#spanhyd-terminal-newton-step) · [Diffraction results](CUTEST_DIAMON.md#blind-cutest-fallback-and-memory-limits)
 
 | Cat | Meaning | Problems | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Total | All categories | 160 | 123/160 | 125/160 | 139/160 | 130/160 | 138/160 | 96/160 | 99/160 |
+| Total | All categories | 160 | 124/160 | 126/160 | 140/160 | 130/160 | 138/160 | 96/160 | 99/160 |
 | SU | sum-of-squares objective; unconstrained | 51 | 37/51 | 44/51 | 44/51 | 34/51 | 39/51 | 21/51 | 37/51 |
 | OU | other objective; unconstrained | 6 | 5/6 | 5/6 | 5/6 | 6/6 | 5/6 | 2/6 | 5/6 |
 | SX | sum-of-squares objective; fixed variables only | 5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 |
@@ -49,7 +49,7 @@ Both exact profiles pass SPANHYD on the original 33 balances, bringing each to 4
 | OQ | other objective; quadratic constraints | 1 | 1/1 | 0/1 | 1/1 | 1/1 | 1/1 | 1/1 | 0/1 |
 | QQ | quadratic objective; quadratic constraints | 6 | 5/6 | 3/6 | 6/6 | 6/6 | 6/6 | 5/6 | 5/6 |
 | LQ | linear objective; quadratic constraints | 7 | 6/7 | 4/7 | 6/7 | 7/7 | 6/7 | 4/7 | 5/7 |
-| ON | other objective; network constraints | 5 | 2/5 | 4/5 | 4/5 | 4/5 | 5/5 | 3/5 | 1/5 |
+| ON | other objective; network constraints | 5 | 3/5 | 5/5 | 5/5 | 4/5 | 5/5 | 3/5 | 1/5 |
 | LN | linear objective; network constraints | 1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
 | SO | sum-of-squares objective; other constraints | 1 | 0/1 | 1/1 | 0/1 | 1/1 | 1/1 | 0/1 | 1/1 |
 | OO | other objective; other constraints | 10 | 6/10 | 7/10 | 7/10 | 8/10 | 8/10 | 7/10 | 3/10 |
@@ -185,7 +185,7 @@ Both exact profiles pass SPANHYD on the original 33 balances, bringing each to 4
 | [DALLASS](https://bitbucket.org/optrove/sif/src/HEAD/DALLASS.SIF) [(a4c)](../../models/test/a4sqp/dallass.a4c) | ON | ONR2-MN-46-31 | 46 | 31 | 🟢1 | 🟢1 | 🟢1 | 🟠3 | 🟢1 | 🟢1 | 🔴8 |
 | [LSNNODOC](https://bitbucket.org/optrove/sif/src/HEAD/LSNNODOC.SIF) [(a4c)](../../models/test/a4sqp/lsnnodoc.a4c) | ON | ONR2-AY-5-4 | 5 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴18 | 🔴11 |
 | [SPANHYD](https://bitbucket.org/optrove/sif/src/HEAD/SPANHYD.SIF) | ON | ONR2-RN-97-33 | 97 | 33 | 🔴8 | 🟢2 | 🟢2 | 🟢2 | 🟢2 | 🟢1 | 🟢1 |
-| [WATER](https://bitbucket.org/optrove/sif/src/HEAD/WATER.SIF) | ON | ONR2-MN-31-10 | 31 | 10 | 🔴8 | 🔴15 | 🔴8 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
+| [WATER](https://bitbucket.org/optrove/sif/src/HEAD/WATER.SIF) | ON | ONR2-MN-31-10 | 31 | 10 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
 | [LINSPANH](https://bitbucket.org/optrove/sif/src/HEAD/LINSPANH.SIF) | LN | LNR2-MN-97-33 | 97 | 33 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [DIXCHLNG](https://bitbucket.org/optrove/sif/src/HEAD/DIXCHLNG.SIF) | SO | SOR2-AN-10-5 | 10 | 5 | 🔴9 | 🟢2P | 🔴9 | 🟢1 | 🟢1 | 🔴16 | 🟢1 |
 | [ALLINITA](https://bitbucket.org/optrove/sif/src/HEAD/ALLINITA.SIF) | OO | OOR2-AY-4-4 | 4 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |

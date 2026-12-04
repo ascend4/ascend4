@@ -1,6 +1,6 @@
 # A4SQP on the five CUTEst network problems
 
-The initial A4SQP run solved LSNNODOC, nearly minimized three other objectives, and had a substantial feasibility failure on WATER. Subsequent exact-Hessian runs solve DALLASS, DALLASM and [SPANHYD](#spanhyd-terminal-newton-step). The 1/5 A4SQP, 3/5 SLSQP and 5/5 exact-Hessian IPOPT counts measure different stopping criteria. In particular, SLSQP's three passes all have feasible flows and large first-order residuals. The most promising solver change from this study is narrowly defined. On a feasible problem, A4SQP sometimes replaces a useful QP step with a zero step because the predicted change is small compared with the **absolute merit value**. [160-case report](CUTEST_PROGRESS_160.md)
+The initial A4SQP run solved LSNNODOC, nearly minimized three other objectives, and had a substantial feasibility failure on WATER. Subsequent exact-Hessian runs solve all five network problems, including [SPANHYD](#spanhyd-terminal-newton-step) and [WATER](#water-feasibility-restart). The 1/5 A4SQP, 3/5 SLSQP and 5/5 exact-Hessian IPOPT counts measure different stopping criteria. In particular, SLSQP's three passes all have feasible flows and large first-order residuals. The most promising solver change from this study is narrowly defined. On a feasible problem, A4SQP sometimes replaces a useful QP step with a zero step because the predicted change is small compared with the **absolute merit value**. [160-case report](CUTEST_PROGRESS_160.md)
 
 ## Endpoints from the original SIF starts
 
@@ -62,7 +62,7 @@ solvers/a4sqp/cutest/run_a4sqp_cutest.py SPANHYD \
 
 ### WATER
 
-All 31 variables start at a bound with a maximum balance error of 1,120. A4SQP's last attempt spends 189 of 200 iterations in restoration. It reports 103 failed QPs, a final trust radius of 0.015625 and a scaled violation of 605. The physical error is 1,047. Tracing HiGHS identifies iteration-limit exits on the failing QPs. Raising the per-QP limit from 2,000 to 10,000 reproduces the same endpoint.
+All 31 variables start at a bound with a maximum balance error of 1,120. In the initial network study, A4SQP's last attempt spent 189 of 200 iterations in restoration. It reports 103 failed QPs, a final trust radius of 0.015625 and a scaled violation of 605. The physical error is 1,047. Tracing HiGHS identifies iteration-limit exits on the failing QPs. Raising the per-QP limit from 2,000 to 10,000 reproduces the same endpoint.
 
 Two independent experiments localize the problem to obtaining a feasible start and then finishing stationarity.
 
@@ -74,6 +74,28 @@ Two independent experiments localize the problem to obtaining a feasible start a
 | Same LP start, exact curvature with fallback disabled | 2.3e−13 | 4.21e−6 | Acceptable |
 
 The LP uses only the original bounds and balances. It requires no reference flows or nonlinear objective information. Increasing only the maximum radius left the original failure intact. Increasing only the initial radius still left a physical balance error above 100. This makes a bounded linear feasibility solve a specific candidate to investigate for linearly constrained problems with large starting violations.
+
+#### WATER feasibility restart
+
+At the published all-zero start the reservoir balance is `Q0102 + Q01_0 − Q0201 = 1120`. All three flows are nonnegative. With unit variable scales and a maximum trust radius of 100, a single step can supply at most 200. Reaching feasibility requires a largest displacement of **at least 560**. Solving a bounded linear program over all ten balances shows that 560 is attainable. Several shorter steps could in principle reach feasibility. In the baseline the elastic QPs and restoration instead return a physical violation of 1,047 with BFGS and exact Lagrangian curvature.
+
+The exact-objective profile encounters a separate domain error. The eight nonlinear flow costs contain `Q^2.852`, whose Hessian is zero at the supplied start. When this profile receives an all-zero Hessian, its finite-difference fallback evaluates the gradient at `Q = −1e−6`, outside the flow bounds. A direct CUTEst probe gives a finite gradient at zero and at +1e−6, and NaN at −1e−6. The run returns `A4SqpInvalidNumberDetected`. A diagnostic build retaining the supplied zero Hessian eliminates the evaluation error, but still stalls on feasibility at the standard radii. Increasing the initial and maximum radii to 100 and 1,000 in that build gives acceptable convergence in 17 iterations. With the stock solver those radii also work for Lagrangian BFGS and the exact Lagrangian Hessian. [Objective Hessian fallback](a4sqp_c.c)
+
+The solver now tries a bounded LP on the existing AUTO scaling retry when restoration is enabled. At the original start of the retry it checks whether any equality's linearized target lies outside the largest scaled trust box, taking the direction and remaining room at each bound into account. Only equality-constrained models qualify. The LP minimizes `t` subject to `J d = b − c(x)`, the variable bounds, and `−t ≤ d[i] ≤ t`. The solver evaluates the candidate through the original callbacks and accepts it as a new start only if all original rows meet the strict feasibility tolerance. This matters for nonlinear equalities, where a linearized solution can still have a large physical residual. The LP uses the configured HiGHS time and iteration limits. The restart point can lie outside the SQP trust box. Subsequent SQP steps use the normal trust radii. Setting `restoration=OFF` skips the LP. [Restart and original-equation check](a4sqp_c.c) · [HiGHS LP](a4sqp_qp_highs.c)
+
+| WATER from the SIF start | Status | SQP iterations on successful attempt | Objective | Maximum original violation | Signed stationarity | Objective-gradient calls across attempts |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Lagrangian BFGS | Strict | 26 | 10549.379466957 | 8.53e−14 | 3.46e−8 | 236 |
+| Exact objective | Strict | 14 | 10549.379466957 | 1.14e−13 | 8.77e−8 | 22 |
+| Exact Lagrangian | Strict | 14 | 10549.379466957 | 1.14e−13 | 8.77e−8 | 220 |
+
+As an independent objective check, every feasible point lies above the tangent plane to this convex objective. Minimizing the tangent plane at the BFGS endpoint over the original box and all ten balances gives a numerical lower bound of 10,549.3794557, within 0.0000113 of the reported value.
+
+An upfront version of the same LP also passed in all three profiles. It used 30, 18 and 18 objective-gradient calls respectively. Applying it on the retry lets the solver try the supplied operating point first, which matters when a nonlinear model has several solutions. A zero-cost LP was also sufficient, but the feasible vertex selected by SciPy/HiGHS needed 106 BFGS or 193 exact-Hessian iterations on the successful attempt. The minimum-displacement objective avoids an arbitrary choice of distant start and yielded faster convergence here.
+
+This path uses the existing `scaleopt=AUTO` retry with solver-managed scaling. The native ASCEND adapter supplies explicit presolve scales and therefore bypasses this retry. The C API regression checks acceptance on a linear equality, rejection on a curved equality, recovery after a failed model callback and an infeasible bounded LP. Run `./a4 cutest solver_a4sqp.a4sqp_feasible_restart` for the regression. To repeat WATER through CUTEst, use the [SPANHYD runner command](#spanhyd-terminal-newton-step) with `WATER` as the problem name and select the desired Hessian profile. [C API regression](../../ascend/solver/test/test_a4sqp.c)
+
+The matched 160-case replay changed only WATER in each profile. Both exact profiles now verify all five network cases. Lagrangian BFGS verifies DALLASS, LSNNODOC and WATER. [Traffic-light matrix](CUTEST_PROGRESS_160.md#problem-outcomes) · [480 audited outcomes](cutest/results/current_160.tsv)
 
 ### SLSQP and the dependent balance
 

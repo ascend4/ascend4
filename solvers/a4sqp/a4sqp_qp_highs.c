@@ -524,6 +524,55 @@ static HighsInt *a4sqp_qp_copy_int_array(const int32 *src, int32 len){
 	return dest;
 }
 
+/* Solve min t subject to J*d = target - c, variable bounds, and
+ * -t <= d[i] <= t in the current scaled coordinates. */
+int a4sqp_qp_minimum_feasible_step(const struct A4SqpView *view,
+		const struct A4SqpQpSolveOptions *options, real64 *step){
+	const int n = view->n_var;
+	if(n >= INT_MAX || n > (INT_MAX - view->n_rel) / 2
+		|| n > (INT_MAX - view->jac_nnz) / 4){
+		return 0;
+	}
+	void *highs = Highs_create();
+	if(!highs) return 0;
+	const double inf = Highs_getInfinity(highs);
+	int solved = 0;
+	HighsInt *cols = a4sqp_qp_copy_int_array(view->jac_col_index,view->jac_nnz);
+	if(!cols) goto cleanup;
+	Highs_setBoolOptionValue(highs,"output_flag",0);
+	Highs_setStringOptionValue(highs,"solver","simplex");
+	if(options->time_limit > 0) Highs_setDoubleOptionValue(highs,"time_limit",options->time_limit);
+	if(options->iteration_limit > 0) Highs_setIntOptionValue(highs,"simplex_iteration_limit",options->iteration_limit);
+	for(int i = 0; i < n; ++i){
+		double lower = a4sqp_qp_is_lower_inf(view->scaled_var_lower[i]) ? -inf
+			: view->scaled_var_lower[i] - view->scaled_var_value[i];
+		double upper = a4sqp_qp_is_upper_inf(view->scaled_var_upper[i]) ? inf
+			: view->scaled_var_upper[i] - view->scaled_var_value[i];
+		if(Highs_addCol(highs,0,lower,upper,0,NULL,NULL) == kHighsStatusError) goto cleanup;
+	}
+	if(Highs_addCol(highs,1,0,inf,0,NULL,NULL) == kHighsStatusError) goto cleanup;
+	for(int row = 0; row < view->n_rel; ++row){
+		int k = view->jac_row_start[row];
+		int count = view->jac_row_start[row+1] - k;
+		double rhs = view->scaled_rel_lower[row] - view->scaled_rel_residual[row];
+		if(Highs_addRow(highs,rhs,rhs,count,cols+k,view->scaled_jac_value+k) == kHighsStatusError) goto cleanup;
+	}
+	for(int i = 0; i < n; ++i){
+		HighsInt pair[] = {i,n};
+		double terms[] = {1,-1};
+		if(Highs_addRow(highs,-inf,0,2,pair,terms) == kHighsStatusError) goto cleanup;
+		terms[0] = -1;
+		if(Highs_addRow(highs,-inf,0,2,pair,terms) == kHighsStatusError) goto cleanup;
+	}
+	solved = Highs_run(highs) != kHighsStatusError
+		&& Highs_getModelStatus(highs) == kHighsModelStatusOptimal
+		&& Highs_getSolution(highs,step,NULL,NULL,NULL) != kHighsStatusError;
+cleanup:
+	A4SQP_FREE(cols);
+	Highs_destroy(highs);
+	return solved;
+}
+
 static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 	int32 n;
 	int32 i;

@@ -243,7 +243,7 @@ static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 		"Apply the scaled trust-region radius and trust retries to unconstrained objective-only problems.",
 		0,A4SQP_TRUE),
 	A4SQP_OPT_BOOL("restoration","Restoration phase",2,
-		"Enable feasibility restoration steps after repeated lack of constraint-violation progress.",
+		"Enable feasibility restoration after stalled progress. On an AUTO scaling retry, a bounded feasibility LP may initialize an equality-constrained solve.",
 		0,A4SQP_TRUE),
 	A4SQP_OPT_BOOL("active_bound_restoration","Active-bound restoration probe",3,
 		"Enable the experimental core probe that moves a stationarity-blocking variable to a bound before a short restoration attempt.",
@@ -3193,7 +3193,73 @@ static void a4sqp_c_accumulate_core_step_stats(
 	p->stats.restoration_handoffs += step_stats->restoration_handoffs;
 }
 
-static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *solve, double *x){
+/* An equality cannot be satisfied in one trust step if even the greatest
+ * available movement towards its target falls short. This rowwise test is
+ * sufficient to justify the LP; coupled rows can impose tighter limits. */
+static int a4sqp_c_balance_outside_trust_box(const struct A4SqpView *v, const struct A4SqpCOptions *opt){
+	struct A4SqpTrustOptions trust;
+	a4sqp_c_trust_options(opt,&trust);
+	double max_radius = a4sqp_trust_clamp_value(&trust,trust.radius_max);
+	int outside = 0;
+	for(int row = 0; row < v->n_rel; ++row){
+		if(v->rel_kind[row] != A4SQP_REL_KIND_EQUALITY || v->rel_lower[row] != v->rel_upper[row]) return 0;
+		double error = v->scaled_rel_lower[row] - v->scaled_rel_residual[row];
+		if(outside || fabs(error) <= opt->feas_tol) continue;
+		double available = 0.0;
+		for(int k = v->jac_row_start[row]; k < v->jac_row_start[row+1]; ++k){
+			int col = v->jac_col_index[k];
+			double coeff = v->scaled_jac_value[k];
+			if(col < 0 || col >= v->n_var || !isfinite(coeff)) return 0;
+			double room = (error > 0) == (coeff > 0)
+				? v->scaled_var_upper[col] - v->scaled_var_value[col]
+				: v->scaled_var_value[col] - v->scaled_var_lower[col];
+			available += fabs(coeff) * fmin(max_radius,fmax(0.0,room));
+		}
+		if(fabs(error) > available + opt->feas_tol) outside = 1;
+	}
+	return outside;
+}
+
+/* On the AUTO restart, keep the original start until the proposed point
+ * passes the full callbacks and all original balances in physical units. */
+static int a4sqp_c_try_feasible_restart(struct A4SqpCSolve *solve, double *x){
+	struct A4SqpProblemInfo *p = solve->problem;
+	struct A4SqpView *v = &solve->view;
+	if(!p->opt.restoration || p->nele_jac <= 0 || a4sqp_c_original_max_violation(v) <= p->opt.feas_tol
+		|| !a4sqp_c_balance_outside_trust_box(v,&p->opt)){
+		return 0;
+	}
+	double *candidate = A4SQP_NEW_ARRAY_CLEAR(double,(size_t)p->n + 1);
+	int error = 0;
+	struct A4SqpQpSolveOptions options = {0};
+	options.time_limit = p->opt.qp_time_limit;
+	options.iteration_limit = p->opt.qp_iteration_limit;
+	if(candidate && a4sqp_qp_minimum_feasible_step(v,&options,candidate)){
+		double radius = candidate[p->n];
+		for(int i = 0; i < p->n; ++i){
+			candidate[i] = x[i] + candidate[i] * v->var_scale[i];
+			if(!isfinite(candidate[i])) goto cleanup;
+		}
+		a4sqp_c_project_x_to_bounds(p,candidate);
+		if(!a4sqp_c_build_view(solve,candidate,A4SQP_TRUE) && !solve->callback_error
+			&& a4sqp_c_original_max_violation(v) <= p->opt.feas_tol){
+			memcpy(x,candidate,(size_t)p->n * sizeof(*x));
+			if(p->opt.verbosity > 0){
+				fprintf(stderr,"A4SQP AUTO restart accepted a feasible point at scaled distance %.6g\n",radius);
+			}
+		}else{
+			solve->callback_error = 0;
+			error = a4sqp_c_build_view(solve,x,A4SQP_TRUE);
+		}
+	}
+cleanup:
+	A4SQP_FREE(candidate);
+	return error;
+}
+
+static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
+	struct A4SqpCSolve *solve, double *x, int auto_retry
+){
 	struct A4SqpProblemInfo *p = solve->problem;
 	struct A4SqpTrustOptions trust_opt;
 	int iter;
@@ -3203,6 +3269,10 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *
 	}
 	if(solve->callback_error){
 		return A4SqpInvalidNumberDetected;
+	}
+	if(auto_retry){
+		if(a4sqp_c_try_feasible_restart(solve,x)) return A4SqpInsufficientMemory;
+		if(solve->callback_error) return A4SqpInvalidNumberDetected;
 	}
 	double initial_violation = a4sqp_c_original_max_violation(&solve->view);
 	if(a4sqp_c_hess_reset_identity(solve,1.0)){
@@ -3558,7 +3628,7 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
 	}
 	a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
-	status = a4sqp_c_solve_impl(&solve,x);
+	status = a4sqp_c_solve_impl(&solve,x,0);
 	if(
 		a4sqp_c_should_retry_auto_scaling(p,original_scaleopt,status)
 		&& x_initial != NULL
@@ -3572,7 +3642,7 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		int scaled_retry = a4sqp_c_streq(original_hessian,"BFGS_LAGRANGIAN")
 			&& a4sqp_c_set_retry_nominals(&solve,x_initial);
 		strcpy(p->opt.scaleopt,scaled_retry ? "ROW_2NORM_T5" : retry_rows);
-		status = a4sqp_c_solve_impl(&solve,x);
+		status = a4sqp_c_solve_impl(&solve,x,1);
 	}
 	if(
 		exact_restart_allowed
@@ -3590,7 +3660,7 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		if(lag_retry && a4sqp_c_set_retry_nominals(&solve,x_initial)){
 			strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
 		}
-		status = a4sqp_c_solve_impl(&solve,x);
+		status = a4sqp_c_solve_impl(&solve,x,0);
 		strcpy(p->opt.hessian,original_hessian);
 	}else{
 		strcpy(p->opt.hessian,original_hessian);

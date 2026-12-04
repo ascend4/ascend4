@@ -262,8 +262,9 @@ the problems unique to each side of the comparisons. The QO retry and multiplier
 inputs through the row-retry profiles, endpoint audits and replay commands.
 To regenerate the full matrix, use the generator arguments from
 `cantilvr-study/matrix.sh` and append
-`--input solvers/a4sqp/cutest/results/exact_lagrangian_lsq_auto_160.tsv`
-to the generator command. Retain the current benchmark notes for the AUTO
+both `--input solvers/a4sqp/cutest/results/exact_lagrangian_lsq_auto_160.tsv`
+and `--input solvers/a4sqp/cutest/results/current_160.tsv` to the generator
+command. The latter contains the three current A4SQP profiles. Retain the current benchmark notes for the AUTO
 replay. Then run `refresh_cutest_160_tables.py` to project the current profiles
 into the overview. The AUTO input contains all 160 outcomes and their
 independent verification flags.

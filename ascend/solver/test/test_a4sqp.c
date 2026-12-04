@@ -484,6 +484,77 @@ cleanup:
 	Asc_CompilerDestroy();
 }
 
+enum balance_case { LINEAR_BALANCE, CURVED_BALANCE, INVALID_BALANCE, INFEASIBLE_BOX, RESTORATION_OFF };
+
+struct balance_test_data {
+	enum balance_case kind;
+	int visits_to_lp_point;
+};
+
+static A4SqpBool balance_value(A4SqpIndex n, double *x, A4SqpBool new_x,
+		A4SqpIndex m, double *g, void *data){
+	struct balance_test_data *test = data;
+	(void)n; (void)m; (void)new_x;
+	if(x[0] > 999.0){
+		++test->visits_to_lp_point;
+		if(test->kind == INVALID_BALANCE) return A4SQP_FALSE;
+	}
+	g[0] = test->kind == CURVED_BALANCE ? x[0] + x[0]*x[0] : x[0];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool balance_jacobian(A4SqpIndex n, double *x, A4SqpBool new_x, A4SqpIndex m,
+		A4SqpIndex nnz, A4SqpIndex *row, A4SqpIndex *col, double *values, void *data){
+	struct balance_test_data *test = data;
+	(void)n; (void)m; (void)nnz; (void)new_x;
+	if(values) values[0] = test->kind == CURVED_BALANCE ? 1.0 + 2.0*x[0] : 1.0;
+	else row[0] = col[0] = 0;
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_feasible_restart(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	typedef A4SqpBool (*str_option_fn)(A4SqpProblem,char *,char *);
+	str_option_fn set_str = (str_option_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	CU_ASSERT_FATAL(create && release && set_int && set_str && solve);
+
+	for(int kind = LINEAR_BALANCE; kind <= RESTORATION_OFF; ++kind){
+		struct balance_test_data data = {kind,0};
+		double x = 0, lo = 0, hi = kind == INFEASIBLE_BOX ? 20 : 2000;
+		double target = 1000, g = 0;
+		A4SqpProblem p = create(1,&lo,&hi,1,&target,&target,1,0,0,
+			a4sqp_c_smoke_eval_f,balance_value,a4sqp_c_smoke_eval_grad_f,balance_jacobian,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"scaleopt","AUTO"));
+		CU_ASSERT(set_int(p,"restoration",kind != RESTORATION_OFF));
+		CU_ASSERT(set_int(p,"kkt_convergence",1));
+		CU_ASSERT(set_int(p,"max_iter",1));
+		enum A4SqpApplicationReturnStatus status = solve(p,&x,&g,NULL,NULL,NULL,NULL,&data);
+		if(kind == LINEAR_BALANCE){
+			CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
+			CU_ASSERT_DOUBLE_EQUAL(x,target,1e-7);
+			CU_ASSERT_DOUBLE_EQUAL(g,target,1e-7);
+		}else{
+			CU_ASSERT(status != A4SqpSolveSucceeded && status != A4SqpSolvedToAcceptableLevel);
+			CU_ASSERT(status != A4SqpInvalidNumberDetected);
+			CU_ASSERT(x >= lo && x <= hi && x < 999);
+			double expected = kind == CURVED_BALANCE ? x + x*x : x;
+			CU_ASSERT_DOUBLE_EQUAL(g,expected,1e-7);
+		}
+		CU_ASSERT_EQUAL(data.visits_to_lp_point > 0,kind != INFEASIBLE_BOX && kind != RESTORATION_OFF);
+		release(p);
+	}
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 static void test_a4sqp_register(void){
 	const SlvFunctionsT *solver;
 	int solver_index;
@@ -2006,6 +2077,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 #define TESTS(T) \
 	T(a4sqp_register) \
 	T(a4sqp_qp_highs_spike) \
+	T(a4sqp_feasible_restart) \
 	T(a4sqp_c_api_objective_only) \
 	T(a4sqp_basic_view_presolve) \
 	T(a4sqp_basic_solve) \
