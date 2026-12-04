@@ -653,6 +653,92 @@ static void test_a4sqp_feasible_restart(void){
 	(void)Asc_DynamicUnLoad(lib);
 }
 
+struct correction_test_data {
+	int accepted_point_visits;
+	int fail_on_revisit;
+};
+
+static A4SqpBool correction_objective(A4SqpIndex n, double *x, A4SqpBool new_x,
+		double *f, void *data){
+	(void)n; (void)new_x; (void)data;
+	*f = -150.0*x[0];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool correction_gradient(A4SqpIndex n, double *x, A4SqpBool new_x,
+		double *grad, void *data){
+	(void)n; (void)x; (void)new_x; (void)data;
+	grad[0] = -150.0;
+	grad[1] = 0.0;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool correction_balance(A4SqpIndex n, double *x, A4SqpBool new_x,
+		A4SqpIndex m, double *g, void *data){
+	struct correction_test_data *test = data;
+	(void)n; (void)m; (void)new_x;
+	if(fabs(x[0]-1.0) < 1e-7 && fabs(x[1]+1.0) < 1e-7){
+		++test->accepted_point_visits;
+		if(test->fail_on_revisit && test->accepted_point_visits > 1) return A4SQP_FALSE;
+	}
+	g[0] = x[1] + x[0]*x[0]*(x[1]*x[1] + x[1] + 2.0);
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool correction_jacobian(A4SqpIndex n, double *x, A4SqpBool new_x,
+		A4SqpIndex m, A4SqpIndex nnz, A4SqpIndex *row, A4SqpIndex *col,
+		double *values, void *data){
+	(void)n; (void)new_x; (void)m; (void)nnz; (void)data;
+	if(values){
+		values[0] = 2.0*x[0]*(x[1]*x[1] + x[1] + 2.0);
+		values[1] = 1.0 + x[0]*x[0]*(2.0*x[1] + 1.0);
+	}else{
+		row[0] = row[1] = col[0] = 0;
+		col[1] = 1;
+	}
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_second_order_correction(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	typedef A4SqpBool (*str_option_fn)(A4SqpProblem,char *,char *);
+	str_option_fn set_str = (str_option_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	CU_ASSERT_FATAL(create && release && set_int && set_str && solve);
+
+	/* At (0,0) the linearised balance is y=0. The QP tries (1,0).
+	 * At x=1 the residual is 1+(y+1)^2. The first sweep reaches
+	 * its minimum at y=-1. Both trials in the next sweep worsen it. */
+	for(int fail = 0; fail <= 1; ++fail){
+		struct correction_test_data data = {0,fail};
+		double x[2] = {0,0}, lo[2] = {-10,-10}, hi[2] = {10,10};
+		double target = 0, g = 0;
+		A4SqpProblem p = create(2,lo,hi,1,&target,&target,2,0,0,
+			correction_objective,correction_balance,correction_gradient,correction_jacobian,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"scaleopt","NONE"));
+		CU_ASSERT(set_int(p,"max_iter",1));
+		CU_ASSERT(set_int(p,"max_backtrack",2));
+		CU_ASSERT(set_int(p,"second_order_correction",1));
+		CU_ASSERT(set_int(p,"soc_max_iter",2));
+		CU_ASSERT_EQUAL(solve(p,x,&g,NULL,NULL,NULL,NULL,&data),A4SqpMaximumIterationsExceeded);
+		CU_ASSERT_EQUAL(data.accepted_point_visits,2);
+		/* If rebuilding (1,-1) fails, the ordinary half-step is acceptable. */
+		CU_ASSERT_DOUBLE_EQUAL(x[0],fail ? 0.5 : 1.0,1e-7);
+		CU_ASSERT_DOUBLE_EQUAL(x[1],fail ? 0.0 : -1.0,1e-7);
+		CU_ASSERT_DOUBLE_EQUAL(g,fail ? 0.5 : 1.0,1e-7);
+		release(p);
+	}
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 static void test_a4sqp_register(void){
 	const SlvFunctionsT *solver;
 	int solver_index;
@@ -2180,6 +2266,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_register) \
 	T(a4sqp_qp_highs_spike) \
 	T(a4sqp_feasible_restart) \
+	T(a4sqp_second_order_correction) \
 	T(a4sqp_c_api_objective_only) \
 	T(a4sqp_basic_view_presolve) \
 	T(a4sqp_basic_solve) \

@@ -2359,7 +2359,6 @@ static int a4sqp_core_try_second_order_correction(
 ){
 	struct A4SqpCoreView core;
 	struct A4SqpCoreView trial_core;
-	real64 *trial_x = NULL;
 	real64 *base_x = NULL;
 	real64 *scaled_step = NULL;
 	real64 *physical_step = NULL;
@@ -2386,15 +2385,13 @@ static int a4sqp_core_try_second_order_correction(
 	if(phi_current <= 0.0 || max_current <= options->feas_tol || !isfinite(phi_current)){
 		return 1;
 	}
-	trial_x = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
 	base_x = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
 	scaled_step = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
 	physical_step = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
-	if(trial_x == NULL || base_x == NULL || scaled_step == NULL || physical_step == NULL){
+	if(base_x == NULL || scaled_step == NULL || physical_step == NULL){
 		goto cleanup;
 	}
 	for(i = 0; i < core.n_var; ++i){
-		trial_x[i] = x[i];
 		base_x[i] = x[i];
 	}
 	max_inner = options->soc_max_iter > 0 ? options->soc_max_iter : 2;
@@ -2476,19 +2473,19 @@ static int a4sqp_core_try_second_order_correction(
 				break;
 			}
 		}
-		if(!inner_accepted || max_current <= options->feas_tol){
+		if(!inner_accepted){
+			/* Discard the failed sweep. The caller uses both x and the
+			 * evaluated view when it checks the corrected step's merit. */
+			memcpy(x,base_x,(size_t)core.n_var * sizeof(*x));
+			if(ops->evaluate(ctx,x,view)) accepted = 0;
+			break;
+		}
+		if(max_current <= options->feas_tol){
 			break;
 		}
 	}
 
 cleanup:
-	if(!accepted && trial_x != NULL){
-		for(i = 0; i < core.n_var; ++i){
-			x[i] = trial_x[i];
-		}
-		(void)ops->evaluate(ctx,x,view);
-	}
-	A4SQP_FREE(trial_x);
 	A4SQP_FREE(base_x);
 	A4SQP_FREE(scaled_step);
 	A4SQP_FREE(physical_step);
