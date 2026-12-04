@@ -13,6 +13,8 @@
 #include "a4sqp_trust.h"
 #include "a4sqp_view.h"
 
+#include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,6 +73,10 @@ struct A4SqpCOptions {
 	char hessian[32];
 	char exact_lagrangian_multipliers[32];
 	char scaleopt[32];
+	char variable_scale_priority[8];
+	char lsq_variable_projection[32];
+	char lsq_damping_update[32];
+	double lsq_lambda_init;
 };
 
 struct A4SqpProblemInfo {
@@ -105,22 +111,44 @@ struct A4SqpProblemInfo {
 #define A4SQP_OPT_STR(NAME,LABEL,PAGE,DESC,DEFAULT,CHOICES,PROBLEM) \
 	{NAME,LABEL,DESC,PAGE,A4SqpOptionString,0.0,0.0,0.0,DEFAULT,CHOICES,PROBLEM}
 
+static const char *const lsq_modes[] = {"OFF","GAUSS","LM","PROJECTED_NEWTON",
+#ifdef A4SQP_WITH_LAPACK
+	"CONTINUATION",
+#endif
+	NULL
+};
+
 static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 	A4SQP_OPT_STR("scaleopt","Scaling option",1,
 		"Scaling option for the A4SQP problem view.",
 		"ROW_2NORM",((const char *const[]){"AUTO","NONE","ROW_2NORM","ROW_2NORM_T2","ROW_2NORM_T5","ROW_2NORM_T10","ROW_2NORM_T100","ROW_2NORM_F1E-2","ROW_2NORM_F1E-4","RELNOM",NULL}),A4SQP_TRUE),
 	A4SQP_OPT_STR("hessian","Hessian model",1,
-		"Step Hessian model for the SQP QP: BFGS, EXACT_OBJ, EXACT_LAGRANGIAN, or AUTO.",
-		"BFGS",((const char *const[]){"AUTO","BFGS","EXACT_OBJ","EXACT_LAGRANGIAN",NULL}),A4SQP_TRUE),
+		"BFGS uses objective gradients. BFGS_LAGRANGIAN also uses constraint gradients and signed QP multipliers.",
+		"BFGS",((const char *const[]){"AUTO","BFGS","EXACT_OBJ","EXACT_LAGRANGIAN","BFGS_LAGRANGIAN",NULL}),A4SQP_TRUE),
 	A4SQP_OPT_STR("exact_lagrangian_multipliers","Exact Hessian multipliers",3,
 		"Multiplier source for exact Lagrangian Hessian callbacks: ROW_DUAL_SIGNED, ROW_DUAL, or RECOVERED.",
 		"ROW_DUAL_SIGNED",((const char *const[]){"ROW_DUAL_SIGNED","ROW_DUAL","RECOVERED",NULL}),A4SQP_TRUE),
 	A4SQP_OPT_STR("try_lsq","Try least squares",1,
-		"Attempt the dedicated least-squares path for recognised unconstrained sum-of-squares objectives: OFF, GAUSS, or LM.",
-		"LM",((const char *const[]){"OFF","GAUSS","LM",NULL}),A4SQP_FALSE),
+		"Attempt the dedicated least-squares path for recognised unconstrained sum-of-squares objectives: OFF, GAUSS, LM, PROJECTED_NEWTON, or CONTINUATION (projected exact Newton modes require a jointly affine block; continuation requires LAPACK).",
+		"LM",lsq_modes,A4SQP_FALSE),
 	A4SQP_OPT_INT("lsq_max_iter","LSQ maximum iterations",1,
 		"Maximum iterations for the least-squares pre-solve; zero reuses max_iter.",
 		0,0,1000000,A4SQP_FALSE),
+	A4SQP_OPT_BOOL("lsq_scaled_stationarity","LSQ scaled stationarity",1,
+		"Use diagonal J'J scaling when testing least-squares stationarity.",
+		0,A4SQP_FALSE),
+	A4SQP_OPT_STR("lsq_linear_solver","LSQ linear solver",1,
+		"Linear solver for least-squares trial steps: DENSE_QR or NORMAL.",
+		"DENSE_QR",((const char *const[]){"DENSE_QR","NORMAL",NULL}),A4SQP_FALSE),
+	A4SQP_OPT_STR("lsq_variable_projection","LSQ variable projection",1,
+		"Eliminate structurally linear variables from recognised unconstrained least-squares objectives: OFF, AUTO, or ON.",
+		"OFF",((const char *const[]){"OFF","AUTO","ON",NULL}),A4SQP_FALSE),
+	A4SQP_OPT_STR("lsq_damping_update","LSQ damping update",1,
+		"Levenberg-Marquardt damping update rule for the least-squares path: NIELSEN, MINPACK, BOLD, or TRUST.",
+		"NIELSEN",((const char *const[]){"NIELSEN","MINPACK","BOLD","TRUST",NULL}),A4SQP_FALSE),
+	A4SQP_OPT_NUM("lsq_lambda_init","LSQ initial damping",1,
+		"Initial Levenberg-Marquardt damping for the least-squares path; zero uses the built-in default.",
+		0.0,0.0,1e12,A4SQP_FALSE),
 	A4SQP_OPT_NUM("hess_reg","Hessian regularization",2,
 		"Minimum diagonal margin enforced when regularizing the step Hessian to a convex QP model.",
 		1e-8,0.0,1e12,A4SQP_TRUE),
@@ -215,7 +243,7 @@ static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 		"Apply the scaled trust-region radius and trust retries to unconstrained objective-only problems.",
 		0,A4SQP_TRUE),
 	A4SQP_OPT_BOOL("restoration","Restoration phase",2,
-		"Enable feasibility restoration steps after repeated lack of constraint-violation progress.",
+		"Enable feasibility restoration after stalled progress. On an AUTO scaling retry, a bounded feasibility LP may initialize an equality-constrained solve.",
 		0,A4SQP_TRUE),
 	A4SQP_OPT_BOOL("active_bound_restoration","Active-bound restoration probe",3,
 		"Enable the experimental core probe that moves a stationarity-blocking variable to a bound before a short restoration attempt.",
@@ -227,7 +255,7 @@ static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 		"Enable an experimental feasible-point reduced-gradient polish followed by restoration.",
 		0,A4SQP_TRUE),
 	A4SQP_OPT_STR("reduced_gradient_polish_mode","Reduced-gradient polish mode",3,
-		"Reduced-gradient polish control: OFF disables it, FALLBACK runs it only after feasible stationarity stalls, ON enables the current opt-in behavior.",
+		"FALLBACK polishes stalled feasible points and may try a final Newton step for equality constraints with exact curvature. ON enables iteration-level reduced-gradient polishing. OFF disables both.",
 		"OFF",((const char *const[]){"OFF","FALLBACK","ON",NULL}),A4SQP_TRUE),
 	A4SQP_OPT_INT("restoration_trigger_iter","Restoration trigger",2,
 		"Number of consecutive materially infeasible non-improving iterations before restoration steps are requested; zero uses the conservative default.",
@@ -258,7 +286,10 @@ static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 		A4SQP_C_DEFAULT_LOWER_INF,-1e300,0.0,A4SQP_TRUE),
 	A4SQP_OPT_NUM("nlp_upper_bound_inf","NLP upper infinity",3,
 		"Values greater than or equal to this are treated as absent upper bounds.",
-		A4SQP_C_DEFAULT_UPPER_INF,0.0,1e300,A4SQP_TRUE)
+		A4SQP_C_DEFAULT_UPPER_INF,0.0,1e300,A4SQP_TRUE),
+	A4SQP_OPT_STR("variable_scale_priority","Variable scale priority",1,
+		"AUTO prefers supplied nominals and permits inference on a mixed-scale AUTO retry without supplied scales. MODEL disables inference. START prefers starting magnitudes from the first attempt.",
+		"AUTO",((const char *const[]){"AUTO","MODEL","START",NULL}),A4SQP_TRUE)
 };
 
 #undef A4SQP_OPT_INT
@@ -274,6 +305,10 @@ struct A4SqpCSolve {
 	struct A4SqpDenseHessian hess;
 	struct A4SqpDenseHessian bfgs_hess;
 	double *lambda;
+	double *secant_multiplier;
+	const double *scale_start; /* Borrowed from A4SqpSolve for this attempt. */
+	double *old_constraint_gradient;
+	double *new_constraint_gradient;
 	double trust_radius;
 	int has_objective;
 	int callback_error;
@@ -291,6 +326,7 @@ struct A4SqpCSolve {
 	double elastic_penalty;
 	int elastic_penalty_saturated;
 	int accepted_step_count;
+	int retry_without_row_scaling;
 	int acceptable_count;
 	double exact_hess_norm_inf;
 	double exact_hess_reg_ratio;
@@ -380,6 +416,10 @@ static void a4sqp_c_default_options(struct A4SqpCOptions *opt){
 	strcpy(opt->hessian,"BFGS");
 	strcpy(opt->exact_lagrangian_multipliers,"ROW_DUAL_SIGNED");
 	strcpy(opt->scaleopt,"ROW_2NORM");
+	strcpy(opt->variable_scale_priority,"AUTO");
+	strcpy(opt->lsq_variable_projection,"OFF");
+	strcpy(opt->lsq_damping_update,"NIELSEN");
+	opt->lsq_lambda_init = 0.0;
 }
 
 static double a4sqp_c_map_bound(double value, double lower_inf, double upper_inf){
@@ -521,6 +561,10 @@ A4SqpBool AddA4SqpStrOption(A4SqpProblem problem, char *keyword, char *val){
 			strcpy(p->opt.hessian,"BFGS");
 			return A4SQP_TRUE;
 		}
+		if(a4sqp_c_streq(val,"BFGS_LAGRANGIAN")){
+			strcpy(p->opt.hessian,"BFGS_LAGRANGIAN");
+			return A4SQP_TRUE;
+		}
 		if(a4sqp_c_streq(val,"AUTO")){
 			strcpy(p->opt.hessian,p->eval_h != NULL ? "EXACT_LAGRANGIAN" : "BFGS");
 			return A4SQP_TRUE;
@@ -540,6 +584,13 @@ A4SqpBool AddA4SqpStrOption(A4SqpProblem problem, char *keyword, char *val){
 			return A4SQP_TRUE;
 		}
 		return A4SQP_FALSE;
+	}
+	if(a4sqp_c_streq(keyword,"variable_scale_priority")){
+		if(!a4sqp_c_streq(val,"AUTO") && !a4sqp_c_streq(val,"MODEL") && !a4sqp_c_streq(val,"START")){
+			return A4SQP_FALSE;
+		}
+		strcpy(p->opt.variable_scale_priority,val);
+		return A4SQP_TRUE;
 	}
 	if(a4sqp_c_streq(keyword,"scaleopt")){
 		if(a4sqp_c_streq(val,"AUTO")){
@@ -579,6 +630,40 @@ A4SqpBool AddA4SqpStrOption(A4SqpProblem problem, char *keyword, char *val){
 		}
 		if(a4sqp_c_streq(val,"RECOVERED")){
 			strcpy(p->opt.exact_lagrangian_multipliers,"RECOVERED");
+			return A4SQP_TRUE;
+		}
+		return A4SQP_FALSE;
+	}
+	if(a4sqp_c_streq(keyword,"lsq_variable_projection")){
+		if(a4sqp_c_streq(val,"OFF") || a4sqp_c_streq(val,"FALSE") || a4sqp_c_streq(val,"0")){
+			strcpy(p->opt.lsq_variable_projection,"OFF");
+			return A4SQP_TRUE;
+		}
+		if(a4sqp_c_streq(val,"AUTO")){
+			strcpy(p->opt.lsq_variable_projection,"AUTO");
+			return A4SQP_TRUE;
+		}
+		if(a4sqp_c_streq(val,"ON") || a4sqp_c_streq(val,"TRUE") || a4sqp_c_streq(val,"1")){
+			strcpy(p->opt.lsq_variable_projection,"ON");
+			return A4SQP_TRUE;
+		}
+		return A4SQP_FALSE;
+	}
+	if(a4sqp_c_streq(keyword,"lsq_damping_update")){
+		if(a4sqp_c_streq(val,"NIELSEN")){
+			strcpy(p->opt.lsq_damping_update,"NIELSEN");
+			return A4SQP_TRUE;
+		}
+		if(a4sqp_c_streq(val,"MINPACK")){
+			strcpy(p->opt.lsq_damping_update,"MINPACK");
+			return A4SQP_TRUE;
+		}
+		if(a4sqp_c_streq(val,"BOLD")){
+			strcpy(p->opt.lsq_damping_update,"BOLD");
+			return A4SQP_TRUE;
+		}
+		if(a4sqp_c_streq(val,"TRUST")){
+			strcpy(p->opt.lsq_damping_update,"TRUST");
 			return A4SQP_TRUE;
 		}
 		return A4SQP_FALSE;
@@ -750,6 +835,13 @@ A4SqpBool AddA4SqpNumOption(A4SqpProblem problem, char *keyword, A4SqpNumber val
 		p->opt.bound_push = val;
 		return A4SQP_TRUE;
 	}
+	if(a4sqp_c_streq(keyword,"lsq_lambda_init")){
+		if(val < 0.0 || !isfinite(val)){
+			return A4SQP_FALSE;
+		}
+		p->opt.lsq_lambda_init = val;
+		return A4SQP_TRUE;
+	}
 	if(a4sqp_c_streq(keyword,"qp_time_limit")){
 		if(val < 0.0){
 			return A4SQP_FALSE;
@@ -793,6 +885,7 @@ A4SqpBool AddA4SqpIntOption(A4SqpProblem problem, char *keyword, A4SqpInt val){
 		p->opt.filter_accept = val != 0;
 		return A4SQP_TRUE;
 	}
+
 	if(a4sqp_c_streq(keyword,"second_order_correction")){
 		p->opt.second_order_correction = val != 0;
 		return A4SQP_TRUE;
@@ -999,7 +1092,10 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 		return 1;
 	}
 	for(i = 0; i < p->n; ++i){
-		double scale = p->x_scale != NULL ? p->x_scale[i] : 1.0;
+		double scale = p->x_scale ? p->x_scale[i] : 1.0;
+		if(solve->scale_start){
+			scale = a4sqp_start_nominal(solve->scale_start[i],scale);
+		}
 		double lower = a4sqp_c_map_bound(p->x_l[i],p->opt.lower_inf,p->opt.upper_inf);
 		double upper = a4sqp_c_map_bound(p->x_u[i],p->opt.lower_inf,p->opt.upper_inf);
 		view->var_value[i] = x[i];
@@ -1177,6 +1273,20 @@ static double a4sqp_c_view_violation(const struct A4SqpView *view, double *max_v
 	return a4sqp_core_view_violation(view,max_violation,NULL);
 }
 
+static double a4sqp_c_original_max_violation(const struct A4SqpView *view){
+	double largest = 0.0;
+	for(int row = 0; row < view->n_rel; ++row){
+		double value = view->rel_residual[row];
+		if(!a4sqp_c_is_lower_inf(view->rel_lower[row])){
+			largest = fmax(largest,view->rel_lower[row] - value);
+		}
+		if(!a4sqp_c_is_upper_inf(view->rel_upper[row])){
+			largest = fmax(largest,value - view->rel_upper[row]);
+		}
+	}
+	return largest;
+}
+
 static double a4sqp_c_projected_gradient_inf(struct A4SqpCSolve *solve){
 	return a4sqp_core_projected_gradient_inf(
 		&solve->view,
@@ -1217,6 +1327,36 @@ static const double *a4sqp_c_stationarity_multipliers(struct A4SqpCSolve *solve)
 	return solve->lambda_est.lambda;
 }
 
+/* The usual least-squares multiplier estimate minimizes a different norm
+ * from the infinity norm used for convergence. Near the acceptable cutoff,
+ * try a sign-constrained minimax fit and verify the complete KKT residual. */
+static double *a4sqp_c_refit_kkt(struct A4SqpCSolve *solve, struct A4SqpKktResidual *residual){
+	struct A4SqpProblemInfo *p = solve->problem;
+	if(!p->opt.kkt_convergence || !solve->has_objective || p->m <= 0 || p->n <= 0
+		|| !solve->accepted_step_count || p->opt.acceptable_iter <= 0
+		|| residual->primal_inf > p->opt.feas_tol || residual->kkt_error <= p->opt.acceptable_tol
+		|| residual->kkt_error > 2.0 * p->opt.acceptable_tol
+	){
+		return NULL;
+	}
+	struct A4SqpQpSolveOptions options = {0};
+	options.time_limit = p->opt.qp_time_limit;
+	options.iteration_limit = p->opt.qp_iteration_limit;
+	double *fit = A4SQP_NEW_ARRAY(double,(size_t)p->m+1);
+	if(fit && a4sqp_qp_fit_stationarity(&solve->view,p->opt.feas_tol,&options,fit)
+		&& fit[p->m] <= p->opt.acceptable_tol
+	){
+		struct A4SqpKktResidual check;
+		a4sqp_core_kkt_error(&solve->view,1,fit,p->opt.feas_tol,&check);
+		if(check.lambda_sign == 1 && check.kkt_error <= p->opt.acceptable_tol){
+			*residual = check;
+			return fit;
+		}
+	}
+	A4SQP_FREE(fit);
+	return NULL;
+}
+
 static void a4sqp_c_update_kkt_stats(struct A4SqpCSolve *solve){
 	struct A4SqpKktResidual residual;
 	struct A4SqpCoreBoundStats bound_stats;
@@ -1236,6 +1376,8 @@ static void a4sqp_c_update_kkt_stats(struct A4SqpCSolve *solve){
 		solve->problem->opt.feas_tol,
 		&residual
 	);
+	double *fit = a4sqp_c_refit_kkt(solve,&residual);
+	if(fit) stat_lambda = fit;
 	solve->problem->stats.kkt_error = residual.kkt_error;
 	solve->problem->stats.dual_infeasibility_inf = residual.dual_inf;
 	solve->problem->stats.complementarity_inf = residual.complementarity_inf;
@@ -1255,6 +1397,7 @@ static void a4sqp_c_update_kkt_stats(struct A4SqpCSolve *solve){
 		solve->problem->stats.bound_stationarity_inf = bound_stats.stationarity_inf;
 		solve->problem->stats.bound_worst_lagrangian_gradient = bound_stats.worst_lagrangian_gradient;
 	}
+	A4SQP_FREE(fit);
 }
 
 static int a4sqp_c_hess_reset_identity(struct A4SqpCSolve *solve, double diag){
@@ -1764,6 +1907,24 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x)
 	return 0;
 }
 
+/* D_x J(x)^T lambda, with lambda in the original constraint units. */
+static void a4sqp_c_constraint_gradient(
+	const struct A4SqpView *view, const double *multiplier, double *gradient
+){
+	int row;
+	memset(gradient,0,(size_t)view->n_var * sizeof(*gradient));
+	for(row = 0; row < view->n_rel; ++row){
+		int k;
+		for(k = view->jac_row_start[row]; k < view->jac_row_start[row + 1]; ++k){
+			int col = view->jac_col_index[k];
+			gradient[col] += view->jac_value[k] * multiplier[row];
+		}
+	}
+	for(int col = 0; col < view->n_var; ++col){
+		gradient[col] *= view->var_scale[col];
+	}
+}
+
 static void a4sqp_c_hess_bfgs_update_model(
 	struct A4SqpCSolve *solve,
 	struct A4SqpDenseHessian *model,
@@ -1773,13 +1934,33 @@ static void a4sqp_c_hess_bfgs_update_model(
 	if(solve == NULL || solve->problem == NULL || model == NULL){
 		return;
 	}
-	(void)a4sqp_dense_hessian_bfgs_update(
+	const double *new_grad = solve->view.scaled_obj_gradient;
+	int scale_initial_model = 1;
+	if(solve->secant_multiplier != NULL){
+		double *adjusted = solve->new_constraint_gradient;
+		/* A constant objective gradient supplies no evidence for a global scale.
+		 * Still apply the full Lagrangian rank-two update along the accepted step. */
+		scale_initial_model = 0;
+		a4sqp_c_constraint_gradient(&solve->view,solve->secant_multiplier,adjusted);
+		for(int col = 0; col < solve->view.n_var; ++col){
+			if(new_grad[col] != old_grad[col]){
+				scale_initial_model = 1;
+			}
+			adjusted[col] = new_grad[col] + (adjusted[col] - solve->old_constraint_gradient[col]);
+			if(!isfinite(adjusted[col])){
+				return;
+			}
+		}
+		new_grad = adjusted;
+	}
+	(void)a4sqp_dense_hessian_bfgs_update_with_scaling(
 		model,
 		solve->view.scaled_var_value,
-		solve->view.scaled_obj_gradient,
+		new_grad,
 		old_x,
 		old_grad,
-		solve->problem->opt.hess_reg
+		solve->problem->opt.hess_reg,
+		scale_initial_model
 	);
 	if(model == &solve->hess){
 		solve->problem->stats.regularization_size = solve->hess.last_reg;
@@ -1852,7 +2033,9 @@ static void a4sqp_c_record_line_search_result(
 	solve->last_ls_trials = result->trials;
 }
 
-static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double *x){
+static int a4sqp_c_try_stationarity_correction(
+	struct A4SqpCSolve *solve, double *x, int terminal_face
+){
 	struct A4SqpProblemInfo *p;
 	struct A4SqpCoreView core;
 	double *old_x = NULL;
@@ -1884,7 +2067,12 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 	if(p->stats.kkt_error <= p->opt.feas_tol || p->stats.kkt_error <= 0.0 || !isfinite(p->stats.kkt_error)){
 		return 0;
 	}
-	if(solve->last_alpha > 0.0){
+	if(terminal_face && (!solve->accepted_step_count || solve->callback_error || !p->opt.kkt_convergence
+		|| !p->opt.restoration || !a4sqp_c_uses_exact_hessian(p) || p->nele_hess <= 0
+		|| a4sqp_c_original_max_violation(&solve->view) > p->opt.acceptable_tol)){
+		return 0;
+	}
+	if(!terminal_face && solve->last_alpha > 0.0){
 		double stationarity_step_trigger = fmax(10.0 * p->opt.step_tol,1e-8);
 		if(p->opt.acceptable_tol > 0.0 && p->opt.acceptable_tol < 1.0){
 			stationarity_step_trigger = fmax(stationarity_step_trigger,sqrt(p->opt.acceptable_tol));
@@ -1905,10 +2093,18 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 		if(activity == A4SQP_ROW_EQUALITY || activity == A4SQP_ROW_ACTIVE){
 			++nactive;
 		}
+		if(terminal_face && activity != A4SQP_ROW_EQUALITY){
+			return 0;
+		}
 	}
-	if(nactive <= 0){
+	if(nactive <= 0 || nactive > INT_MAX - n){
 		return 0;
 	}
+	dim = n + nactive;
+	if((size_t)dim > SIZE_MAX / sizeof(*system) / (size_t)dim){
+		return 0;
+	}
+	const double old_obj = solve->view.obj_value;
 	old_kkt = p->stats.kkt_error;
 	old_vio = p->stats.max_constraint_violation;
 	old_merit = a4sqp_core_view_merit(&solve->view,solve->has_objective,solve->elastic_penalty);
@@ -1925,7 +2121,6 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 	old_x = A4SQP_NEW_ARRAY_OR_NULL(double,n);
 	lag_grad = A4SQP_NEW_ARRAY_CLEAR(double,n);
 	eq_rows = A4SQP_NEW_ARRAY_OR_NULL(int,nactive);
-	dim = n + nactive;
 	system = A4SQP_NEW_ARRAY_CLEAR(double,(size_t)dim * (size_t)dim);
 	rhs = A4SQP_NEW_ARRAY_CLEAR(double,dim);
 	if(old_x == NULL || lag_grad == NULL || eq_rows == NULL || system == NULL || rhs == NULL){
@@ -1970,6 +2165,11 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 		double upper_gap = a4sqp_c_is_upper_inf(upper) ? HUGE_VAL : fabs(upper - residual);
 		double target = lower_gap <= upper_gap ? lower : upper;
 		int sys_row = n + i;
+		/* A redundant balance leaves its multiplier undetermined. Regularize the
+		 * multiplier block in scaled units and check the original rows at the trial. */
+		if(terminal_face){
+			system[(size_t)sys_row * (size_t)dim + (size_t)sys_row] = -DBL_EPSILON;
+		}
 		rhs[sys_row] = -(solve->view.scaled_rel_residual[erow] - target);
 		for(k = solve->view.jac_row_start[erow]; k < solve->view.jac_row_start[erow + 1]; ++k){
 			int col = solve->view.jac_col_index[k];
@@ -1980,6 +2180,32 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 			system[(size_t)col * (size_t)dim + (size_t)sys_row] = jac;
 			system[(size_t)sys_row * (size_t)dim + (size_t)col] = jac;
 		}
+	}
+	/* Substitute active bound displacements before solving so the free
+	 * variables can satisfy the linearized constraints in the same step. */
+	for(i = 0; i < n; ++i){
+		double value = core.scaled_var_value[i];
+		double lower = core.scaled_var_lower[i];
+		double upper = core.scaled_var_upper[i];
+		double displacement;
+		size_t row_offset = (size_t)i * (size_t)dim;
+		if(!a4sqp_c_is_lower_inf(lower)
+			&& (lower == upper || (value - lower <= p->opt.feas_tol && (terminal_face || lag_grad[i] >= 0.0)))){
+			displacement = lower - value;
+		}else if(!a4sqp_c_is_upper_inf(upper)
+			&& upper - value <= p->opt.feas_tol && (terminal_face || lag_grad[i] <= 0.0)){
+			displacement = upper - value;
+		}else{
+			continue;
+		}
+		for(int j = 0; j < dim; ++j){
+			size_t entry = (size_t)j * (size_t)dim + (size_t)i;
+			rhs[j] -= system[entry] * displacement;
+			system[entry] = 0.0;
+			system[row_offset + (size_t)j] = 0.0;
+		}
+		system[row_offset + (size_t)i] = 1.0;
+		rhs[i] = displacement;
 	}
 	if(a4sqp_c_solve_dense_system(system,rhs,dim)){
 		goto cleanup;
@@ -1997,7 +2223,8 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 		if(step_inf > limit && limit > 0.0){
 			step_scale = limit / step_inf;
 		}
-		for(; alpha >= 1.0 / 1024.0; alpha *= 0.5){
+		const double min_alpha = terminal_face ? 1.0 : 1.0 / 1024.0;
+		for(; alpha >= min_alpha; alpha *= 0.5){
 			double new_maxvio = 0.0;
 			double new_merit;
 			double step_norm2 = 0.0;
@@ -2021,11 +2248,23 @@ static int a4sqp_c_try_stationarity_correction(struct A4SqpCSolve *solve, double
 			a4sqp_c_refresh_stats(solve,p->stats.iterations);
 			new_maxvio = p->stats.max_constraint_violation;
 			new_merit = a4sqp_core_view_merit(&solve->view,solve->has_objective,solve->elastic_penalty);
+			if(terminal_face){
+				const double objective_limit = old_obj + 16 * DBL_EPSILON * (1.0 + fabs(old_obj));
+				if(!(a4sqp_c_original_max_violation(&solve->view) <= p->opt.feas_tol
+					&& solve->view.obj_value <= objective_limit
+					&& (a4sqp_c_has_converged(solve) || a4sqp_c_acceptability_satisfied(solve)))){
+					break;
+				}
+			}
 			if(
 				new_maxvio <= fmax(p->opt.acceptable_tol,10.0 * old_vio)
 				&& p->stats.kkt_error < old_kkt
 				&& (p->stats.kkt_error <= 0.5 * old_kkt || new_merit <= old_merit + p->opt.acceptable_tol)
 			){
+				if(terminal_face && p->opt.verbosity > 0){
+					fprintf(stderr,"A4SQP terminal Newton step accepted (KKT %.6g to %.6g)\n",
+						old_kkt,p->stats.kkt_error);
+				}
 				solve->last_alpha = alpha;
 				solve->last_step_norm = sqrt(step_norm2);
 				solve->last_scaled_step_inf = scaled_step_inf;
@@ -2313,8 +2552,13 @@ static int a4sqp_c_try_terminal_reduced_gradient_polish(struct A4SqpCSolve *solv
 		accepted = 1;
 		a4sqp_c_refresh_stats(solve,p->stats.iterations);
 		if(a4sqp_c_has_converged(solve) || a4sqp_c_acceptability_satisfied(solve)){
-			break;
+			return 1;
 		}
+	}
+	/* Try one Newton step on the current face before abandoning a feasible
+	 * equality-constrained iterate. Accept only a terminal KKT point. */
+	if(a4sqp_c_try_stationarity_correction(solve,x,1)){
+		return 1;
 	}
 	return accepted;
 }
@@ -2873,12 +3117,19 @@ static void a4sqp_c_core_after_qp_solve(void *vctx, const struct A4SqpQp *qp, in
 			solve->lambda[row] = (qp->row_dual != NULL && row < qp->num_row)
 				? qp->row_dual[row]
 				: 0.0;
+		}
+		if(solve->secant_multiplier != NULL){
+			/* Freeze physical multipliers here. Trial views can have different row scales. */
+			for(row = 0; row < p->m; ++row){
+				solve->secant_multiplier[row] = -solve->lambda[row] * solve->view.rel_scale[row];
 			}
-			options.feas_tol = p->opt.feas_tol;
-			options.elastic_penalty = solve->elastic_penalty;
-			options.row_dual_scale = solve->view.rel_scale;
-			(void)a4sqp_core_multiplier_estimate_update_view(
-				&solve->lambda_est,
+			a4sqp_c_constraint_gradient(&solve->view,solve->secant_multiplier,solve->old_constraint_gradient);
+		}
+		options.feas_tol = p->opt.feas_tol;
+		options.elastic_penalty = solve->elastic_penalty;
+		options.row_dual_scale = solve->view.rel_scale;
+		(void)a4sqp_core_multiplier_estimate_update_view(
+			&solve->lambda_est,
 			&solve->view,
 			qp,
 			&options
@@ -2898,16 +3149,24 @@ static void a4sqp_c_core_after_qp_solve(void *vctx, const struct A4SqpQp *qp, in
 
 static void a4sqp_c_refresh_stats(struct A4SqpCSolve *solve, int iterations){
 	double maxvio = 0.0;
+	double violations = 0.0;
 	if(solve == NULL || solve->problem == NULL){
 		return;
 	}
 	solve->problem->stats.iterations = iterations;
 	solve->problem->stats.objective = solve->view.obj_value;
+	solve->problem->stats.merit_after = solve->last_merit_after;
+	solve->problem->stats.model_merit_after = solve->last_model_merit_after;
+	solve->problem->stats.predicted_reduction = solve->last_predicted_reduction;
+	solve->problem->stats.alpha = solve->last_alpha;
+	solve->problem->stats.trust_ratio = solve->last_trust_ratio;
+	solve->problem->stats.linearized_violation = solve->last_linearized_violation;
 	solve->problem->stats.final_step_norm = solve->last_step_norm;
 	solve->problem->stats.final_trust_radius = solve->trust_radius;
 	solve->problem->stats.final_elastic_max = solve->last_elastic_max;
 	solve->problem->stats.reduced_gradient_polish_mode = solve->problem->opt.reduced_gradient_polish;
-	a4sqp_c_view_violation(&solve->view,&maxvio);
+	violations = a4sqp_c_view_violation(&solve->view,&maxvio);
+	solve->problem->stats.max_constraint_violation_sum = violations;
 	solve->problem->stats.max_constraint_violation = maxvio;
 	solve->problem->stats.projected_gradient_inf = a4sqp_c_projected_gradient_inf(solve);
 	a4sqp_c_update_kkt_stats(solve);
@@ -2934,7 +3193,73 @@ static void a4sqp_c_accumulate_core_step_stats(
 	p->stats.restoration_handoffs += step_stats->restoration_handoffs;
 }
 
-static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *solve, double *x){
+/* An equality cannot be satisfied in one trust step if even the greatest
+ * available movement towards its target falls short. This rowwise test is
+ * sufficient to justify the LP; coupled rows can impose tighter limits. */
+static int a4sqp_c_balance_outside_trust_box(const struct A4SqpView *v, const struct A4SqpCOptions *opt){
+	struct A4SqpTrustOptions trust;
+	a4sqp_c_trust_options(opt,&trust);
+	double max_radius = a4sqp_trust_clamp_value(&trust,trust.radius_max);
+	int outside = 0;
+	for(int row = 0; row < v->n_rel; ++row){
+		if(v->rel_kind[row] != A4SQP_REL_KIND_EQUALITY || v->rel_lower[row] != v->rel_upper[row]) return 0;
+		double error = v->scaled_rel_lower[row] - v->scaled_rel_residual[row];
+		if(outside || fabs(error) <= opt->feas_tol) continue;
+		double available = 0.0;
+		for(int k = v->jac_row_start[row]; k < v->jac_row_start[row+1]; ++k){
+			int col = v->jac_col_index[k];
+			double coeff = v->scaled_jac_value[k];
+			if(col < 0 || col >= v->n_var || !isfinite(coeff)) return 0;
+			double room = (error > 0) == (coeff > 0)
+				? v->scaled_var_upper[col] - v->scaled_var_value[col]
+				: v->scaled_var_value[col] - v->scaled_var_lower[col];
+			available += fabs(coeff) * fmin(max_radius,fmax(0.0,room));
+		}
+		if(fabs(error) > available + opt->feas_tol) outside = 1;
+	}
+	return outside;
+}
+
+/* On the AUTO restart, keep the original start until the proposed point
+ * passes the full callbacks and all original balances in physical units. */
+static int a4sqp_c_try_feasible_restart(struct A4SqpCSolve *solve, double *x){
+	struct A4SqpProblemInfo *p = solve->problem;
+	struct A4SqpView *v = &solve->view;
+	if(!p->opt.restoration || p->nele_jac <= 0 || a4sqp_c_original_max_violation(v) <= p->opt.feas_tol
+		|| !a4sqp_c_balance_outside_trust_box(v,&p->opt)){
+		return 0;
+	}
+	double *candidate = A4SQP_NEW_ARRAY_CLEAR(double,(size_t)p->n + 1);
+	int error = 0;
+	struct A4SqpQpSolveOptions options = {0};
+	options.time_limit = p->opt.qp_time_limit;
+	options.iteration_limit = p->opt.qp_iteration_limit;
+	if(candidate && a4sqp_qp_minimum_feasible_step(v,&options,candidate)){
+		double radius = candidate[p->n];
+		for(int i = 0; i < p->n; ++i){
+			candidate[i] = x[i] + candidate[i] * v->var_scale[i];
+			if(!isfinite(candidate[i])) goto cleanup;
+		}
+		a4sqp_c_project_x_to_bounds(p,candidate);
+		if(!a4sqp_c_build_view(solve,candidate,A4SQP_TRUE) && !solve->callback_error
+			&& a4sqp_c_original_max_violation(v) <= p->opt.feas_tol){
+			memcpy(x,candidate,(size_t)p->n * sizeof(*x));
+			if(p->opt.verbosity > 0){
+				fprintf(stderr,"A4SQP AUTO restart accepted a feasible point at scaled distance %.6g\n",radius);
+			}
+		}else{
+			solve->callback_error = 0;
+			error = a4sqp_c_build_view(solve,x,A4SQP_TRUE);
+		}
+	}
+cleanup:
+	A4SQP_FREE(candidate);
+	return error;
+}
+
+static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
+	struct A4SqpCSolve *solve, double *x, int auto_retry
+){
 	struct A4SqpProblemInfo *p = solve->problem;
 	struct A4SqpTrustOptions trust_opt;
 	int iter;
@@ -2945,6 +3270,11 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *
 	if(solve->callback_error){
 		return A4SqpInvalidNumberDetected;
 	}
+	if(auto_retry){
+		if(a4sqp_c_try_feasible_restart(solve,x)) return A4SqpInsufficientMemory;
+		if(solve->callback_error) return A4SqpInvalidNumberDetected;
+	}
+	double initial_violation = a4sqp_c_original_max_violation(&solve->view);
 	if(a4sqp_c_hess_reset_identity(solve,1.0)){
 		return A4SqpInsufficientMemory;
 	}
@@ -2953,6 +3283,14 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *
 	}
 	solve->elastic_penalty = p->opt.elastic_penalty;
 	if(p->m > 0){
+		if(solve->has_objective && a4sqp_c_streq(p->opt.hessian,"BFGS_LAGRANGIAN")){
+			solve->secant_multiplier = A4SQP_NEW_ARRAY_CLEAR(double,p->m);
+			solve->old_constraint_gradient = A4SQP_NEW_ARRAY_CLEAR(double,p->n);
+			solve->new_constraint_gradient = A4SQP_NEW_ARRAY_CLEAR(double,p->n);
+			if(!solve->secant_multiplier || !solve->old_constraint_gradient || !solve->new_constraint_gradient){
+				return A4SqpInsufficientMemory;
+			}
+		}
 		solve->lambda = A4SQP_NEW_ARRAY_CLEAR(double,p->m);
 		if(solve->lambda == NULL){
 			return A4SqpInsufficientMemory;
@@ -2993,7 +3331,6 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *
 		step_options.trust_tiny_radius_factor = p->opt.trust_tiny_radius_factor;
 		step_options.elastic_penalty = solve->elastic_penalty;
 		step_options.feas_tol = p->opt.feas_tol;
-		step_options.merit_tol = p->opt.merit_tol;
 		step_options.restoration.enable = p->opt.restoration;
 		step_options.restoration.trigger_iter = p->opt.restoration_trigger_iter;
 		step_options.restoration.max_iter = p->opt.restoration_max_iter;
@@ -3091,11 +3428,18 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *
 			if(step_status == A4SQP_CORE_STEP_HESSIAN_ERROR && step_ctx.hessian_memory_error){
 				return A4SqpInsufficientMemory;
 			}
+			/* Changing Jacobian row weights can mask a worsening residual.
+			 * Check for progress in the original units before the AUTO retry. */
+			solve->retry_without_row_scaling = step_status == A4SQP_CORE_STEP_LINE_SEARCH_ERROR
+				&& p->stats.qp_failures == 0
+				&& p->stats.max_constraint_violation > p->opt.feas_tol
+				&& initial_violation > p->opt.feas_tol
+				&& a4sqp_c_original_max_violation(&solve->view) >= initial_violation;
 			return A4SqpErrorInStepComputation;
 		}
 		++solve->accepted_step_count;
 		a4sqp_c_refresh_stats(solve,iter + 1);
-		if(a4sqp_c_try_stationarity_correction(solve,x)){
+		if(a4sqp_c_try_stationarity_correction(solve,x,0)){
 			a4sqp_c_refresh_stats(solve,iter + 1);
 		}
 		if(p->opt.reduced_gradient_polish == 1 && a4sqp_c_try_reduced_gradient_polish(solve,x,&line_options,&line_ops,&line_ctx)){
@@ -3164,10 +3508,12 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(struct A4SqpCSolve *
 static void a4sqp_c_solve_state_init(
 	struct A4SqpCSolve *solve,
 	struct A4SqpProblemInfo *problem,
-	A4SqpUserDataPtr user_data
+	A4SqpUserDataPtr user_data,
+	const double *scale_start
 ){
 	memset(solve,0,sizeof(*solve));
 	solve->problem = problem;
+	solve->scale_start = scale_start;
 	solve->user_data = user_data;
 	solve->has_objective = problem != NULL && problem->eval_f != NULL;
 	a4sqp_dense_hessian_init(&solve->hess);
@@ -3183,6 +3529,9 @@ static void a4sqp_c_solve_state_destroy(struct A4SqpCSolve *solve){
 	}
 	a4sqp_dense_hessian_destroy(&solve->hess);
 	a4sqp_dense_hessian_destroy(&solve->bfgs_hess);
+	A4SQP_FREE(solve->secant_multiplier);
+	A4SQP_FREE(solve->old_constraint_gradient);
+	A4SQP_FREE(solve->new_constraint_gradient);
 	A4SQP_FREE(solve->lambda);
 	solve->lambda = NULL;
 	a4sqp_core_multiplier_estimate_destroy(&solve->lambda_est);
@@ -3207,7 +3556,24 @@ static int a4sqp_c_should_restart_with_bfgs(
 		|| p->stats.max_constraint_violation > p->opt.acceptable_tol;
 }
 
-static int a4sqp_c_should_restart_with_strict_row_scaling(
+/* Try starting-value nominals on a mixed-scale AUTO retry. Use two decades
+ * of spread as a heuristic and honor explicit variable and row scales. */
+static int a4sqp_c_set_retry_nominals(struct A4SqpCSolve *solve, const double *start){
+	struct A4SqpProblemInfo *p = solve->problem;
+	double smallest = HUGE_VAL, largest = 0.0;
+	if(!a4sqp_c_streq(p->opt.variable_scale_priority,"AUTO") || p->m <= 0 || p->x_scale || p->g_scale) return 0;
+	for(int i = 0; i < p->n; ++i){
+		if(!isfinite(start[i])) return 0;
+		double nominal = fmax(1.0,fabs(start[i]));
+		smallest = fmin(smallest,nominal);
+		largest = fmax(largest,nominal);
+	}
+	if(largest / smallest < 100.0) return 0;
+	solve->scale_start = start;
+	return 1;
+}
+
+static int a4sqp_c_should_retry_auto_scaling(
 	const struct A4SqpProblemInfo *p,
 	const char *original_scaleopt,
 	enum A4SqpApplicationReturnStatus status
@@ -3255,23 +3621,28 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		}
 		memcpy(x_initial,x,(size_t)p->n * sizeof(*x_initial));
 	}
+	const double *scale_start = a4sqp_c_streq(p->opt.variable_scale_priority,"START")
+		&& !a4sqp_c_streq(original_scaleopt,"NONE") ? x_initial : NULL;
 	memset(&p->stats,0,sizeof(p->stats));
 	if(a4sqp_c_streq(original_scaleopt,"AUTO")){
 		strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
 	}
-	a4sqp_c_solve_state_init(&solve,p,user_data);
-	status = a4sqp_c_solve_impl(&solve,x);
+	a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
+	status = a4sqp_c_solve_impl(&solve,x,0);
 	if(
-		a4sqp_c_should_restart_with_strict_row_scaling(p,original_scaleopt,status)
+		a4sqp_c_should_retry_auto_scaling(p,original_scaleopt,status)
 		&& x_initial != NULL
 	){
+		const char *retry_rows = solve.retry_without_row_scaling ? "NONE" : "ROW_2NORM";
 		a4sqp_c_solve_state_destroy(&solve);
 		memcpy(x,x_initial,(size_t)p->n * sizeof(*x));
 		memset(&p->stats,0,sizeof(p->stats));
 		strcpy(p->opt.hessian,original_hessian);
-		strcpy(p->opt.scaleopt,"ROW_2NORM");
-		a4sqp_c_solve_state_init(&solve,p,user_data);
-		status = a4sqp_c_solve_impl(&solve,x);
+		a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
+		int scaled_retry = a4sqp_c_streq(original_hessian,"BFGS_LAGRANGIAN")
+			&& a4sqp_c_set_retry_nominals(&solve,x_initial);
+		strcpy(p->opt.scaleopt,scaled_retry ? "ROW_2NORM_T5" : retry_rows);
+		status = a4sqp_c_solve_impl(&solve,x,1);
 	}
 	if(
 		exact_restart_allowed
@@ -3281,9 +3652,15 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		a4sqp_c_solve_state_destroy(&solve);
 		memcpy(x,x_initial,(size_t)p->n * sizeof(*x));
 		memset(&p->stats,0,sizeof(p->stats));
-		strcpy(p->opt.hessian,"BFGS");
-		a4sqp_c_solve_state_init(&solve,p,user_data);
-		status = a4sqp_c_solve_impl(&solve,x);
+		a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
+		int lag_retry = p->m > 0 && !p->x_scale && !p->g_scale
+			&& a4sqp_c_streq(original_scaleopt,"AUTO")
+			&& a4sqp_c_streq(original_hessian,"EXACT_LAGRANGIAN");
+		strcpy(p->opt.hessian,lag_retry ? "BFGS_LAGRANGIAN" : "BFGS");
+		if(lag_retry && a4sqp_c_set_retry_nominals(&solve,x_initial)){
+			strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
+		}
+		status = a4sqp_c_solve_impl(&solve,x,0);
 		strcpy(p->opt.hessian,original_hessian);
 	}else{
 		strcpy(p->opt.hessian,original_hessian);
@@ -3313,12 +3690,20 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		}
 	}
 	if(solve.view.n_var >= 0){
+		double maxvio = 0.0;
 		p->stats.objective = solve.has_objective ? solve.view.obj_value : 0.0;
+		p->stats.merit_after = solve.last_merit_after;
+		p->stats.model_merit_after = solve.last_model_merit_after;
+		p->stats.predicted_reduction = solve.last_predicted_reduction;
+		p->stats.alpha = solve.last_alpha;
+		p->stats.trust_ratio = solve.last_trust_ratio;
+		p->stats.linearized_violation = solve.last_linearized_violation;
 		p->stats.final_step_norm = solve.last_step_norm;
 		p->stats.final_trust_radius = solve.trust_radius;
 		p->stats.final_elastic_max = solve.last_elastic_max;
 		p->stats.regularization_size = solve.hess.last_reg;
-		(void)a4sqp_c_view_violation(&solve.view,&p->stats.max_constraint_violation);
+		p->stats.max_constraint_violation_sum = a4sqp_c_view_violation(&solve.view,&maxvio);
+		p->stats.max_constraint_violation = maxvio;
 		p->stats.projected_gradient_inf = a4sqp_c_projected_gradient_inf(&solve);
 		a4sqp_c_update_kkt_stats(&solve);
 	}

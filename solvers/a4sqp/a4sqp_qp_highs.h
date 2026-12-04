@@ -80,6 +80,14 @@ struct A4SqpQpSolveOptions {
 
 struct A4SqpView;
 
+/* step holds n_var scaled displacements followed by their infinity norm. */
+int a4sqp_qp_minimum_feasible_step(const struct A4SqpView *view,
+		const struct A4SqpQpSolveOptions *options, real64 *step);
+
+/* solution holds n_rel row multipliers followed by the minimax residual. */
+int a4sqp_qp_fit_stationarity(const struct A4SqpView *view, real64 active_tol,
+		const struct A4SqpQpSolveOptions *options, real64 *solution);
+
 A4SQP_CORE_EXPORT int a4sqp_qp_highs_spike(struct A4SqpQpSpikeResult *result);
 
 A4SQP_CORE_EXPORT void a4sqp_qp_init(struct A4SqpQp *qp);

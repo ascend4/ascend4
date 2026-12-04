@@ -62,3 +62,14 @@ METHOD on_load_test;
 	u := 1.0;
 END on_load_test;
 END cb2;
+
+MODEL cb2_bfgs_lagrangian REFINES cb2;
+METHODS
+METHOD on_load;
+	RUN on_load_test;
+	SOLVER A4SQP;
+	OPTION hessian 'BFGS_LAGRANGIAN';
+	OPTION kkt_convergence TRUE;
+	OPTION acceptable_iter 5;
+END on_load;
+END cb2_bfgs_lagrangian;

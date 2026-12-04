@@ -750,10 +750,9 @@ static int ReturnSweep(Element* trace, int both_sides){
 				combibar = tracer->bar.val;
 				arg1val = tracer->arg1->val.val;
 				arg2val=(int)(tracer->arg2->val.val);
-				deriv1 = arg2val * pow(arg1val, arg2val - 1);
-				deriv2 = pow(arg1val,arg2val) * log(arg1val);
+				deriv1 = arg2val * asc_ipow(arg1val,(int)arg2val - 1);
 				tracer->arg1->bar.val = combibar * deriv1;
-				tracer->arg2->bar.val = combibar * deriv2;
+				tracer->arg2->bar.val = 0.0;
 				break;
 			case e_func:
 				combibar = tracer->bar.val;
@@ -877,12 +876,9 @@ static int ReturnSweepSafe(Element* trace, int both_sides,enum safe_err *serr){
 				combibar = tracer->bar.val;
 				arg1val = tracer->arg1->val.val;
 				arg2val=(int)(tracer->arg2->val.val);
-				deriv1 = safe_mul_D0(arg2val,safe_pow_D0(arg1val,arg2val-1,serr),serr);
-				deriv2 = safe_mul_D0(safe_pow_D0(arg1val,arg2val,serr),safe_ln_D0(arg1val,serr),serr);
-				safe_temp1 = safe_mul_D0(combibar,deriv1,serr);
-				safe_temp2 = safe_mul_D0(combibar,deriv2,serr);
-				tracer->arg1->bar.val = safe_temp1;
-				tracer->arg2->bar.val = safe_temp2;
+				deriv1 = safe_ipow_D1(arg1val,arg2val,0,serr);
+				tracer->arg1->bar.val = safe_mul_D0(combibar,deriv1,serr);
+				tracer->arg2->bar.val = 0.0;
 				break;
 			case e_func:
 				combibar = tracer->bar.val;
@@ -1053,9 +1049,8 @@ int RelationEvaluateSecondDeriv(CONST struct relation *r,
 				temp_tape->val.dot = v * pow(u,(v-1)) * du + FuncEval(LookupFuncById(F_LN),u) * pow(u,v) * dv;	
 				break;
 			case e_ipower:
-				/*  d(u^v) = v * u^(v-1) * du + ln(u) * u^v * dv  */
-				/*  Finally, compute:  [v*u^(v-1)] * [du] + [ln(u)*u^v] * [dv]  */
-				temp_tape->val.dot =  asc_d1ipow(u,((int)v)) * du + FuncEval(LookupFuncById(F_LN),u) * asc_ipow(u,v) * dv; // was multiplying yet another time by v arghh...
+				/* The integer exponent is constant when differentiating. */
+				temp_tape->val.dot = asc_d1ipow(u,(int)v) * du;
 				break;
 			case e_func:
       /*
@@ -1190,9 +1185,8 @@ int RelationEvaluateSecondDerivSafe(CONST struct relation *r,
 				temp_tape->val.dot = safe_add_D0(safe_mul_D0(safe_mul_D0(v,safe_pow_D0(u,v-1,serr),serr),du,serr), safe_mul_D0(safe_mul_D0(safe_ln_D0(u,serr),safe_pow_D0(u,v,serr),serr),dv,serr),serr);	
 				break;
 			case e_ipower:
-				/*  d(u^v) = v * u^(v-1) * du + ln(u) * u^v * dv  */
-				/*  Finally, compute:  [v*u^(v-1)] * [du] + [ln(u)*u^v] * [dv]  */
-				temp_tape->val.dot = safe_add_D0(safe_mul_D0(safe_mul_D0(v,safe_ipow_D0(u,v-1,serr),serr),du,serr), safe_mul_D0(safe_mul_D0(safe_ln_D0(u,serr),safe_ipow_D0(u,v,serr),serr),dv,serr),serr);	// Check for the samething here. are you twice multiplying by v as in the non-safe routine.
+				/* The integer exponent is constant when differentiating. */
+				temp_tape->val.dot = safe_mul_D0(safe_ipow_D1(u,v,0,serr),du,serr);
 				break;
 			case e_func:
       /*
@@ -1311,7 +1305,6 @@ static int ReturnSweep2ndDeriv(Element *trace){
 			case e_ipower:
 				// x^n
 				deriv1 = ia2v * asc_ipow(a1v,a2v-1);
-				deriv2 = asc_ipow(a1v,a2v) * log(a1v);
 				deriv1_2nd = (a2v) * (a2v-1) * asc_ipow(a1v,a2v-2); 
 				a1bd = (yb) * deriv1_2nd * (a1d) + (ybd) * deriv1 ;	//a2 is e_int hence a2d = 0		
 				a2bd = 0; //(ybd) * deriv2
@@ -1417,13 +1410,10 @@ static int ReturnSweep2ndDerivSafe(Element *trace,enum safe_err *serr){
 				a2bd = safe_add_D0(safe_mul_D0(ybd,deriv2,serr),safe_mul_D0(yb,safe_add_D0(safe_mul_D0(deriv1_2_2nd,a1d,serr),safe_mul_D0(deriv2_2nd,a2d,serr),serr),serr),serr);
 				break;
 			case e_ipower:
-				deriv1 = safe_mul_D0(ia2v,safe_ipow_D0(a1v,ia2v-1,serr),serr);
-				deriv2 = safe_mul_D0(safe_ipow_D0(a1v,ia2v,serr),safe_ln_D0(a1v,serr),serr);
-				deriv1_2nd = safe_mul_D0(safe_mul_D0(ia2v,ia2v-1,serr),safe_ipow_D0(a1v,ia2v-2,serr),serr); 
-				deriv2_2nd = safe_mul_D0(safe_ipow_D0(a1v,ia2v,serr),safe_pow_D0(safe_ln_D0(a1v,serr),2,serr),serr);
-				deriv1_2_2nd = safe_add_D0(safe_ipow_D0(a1v,ia2v-1,serr),safe_mul_D0(ia2v,safe_mul_D0(safe_ipow_D0(a1v,ia2v-1,serr),safe_ln_D0(a1v,serr),serr),serr),serr);
+				deriv1 = safe_ipow_D1(a1v,ia2v,0,serr);
+				deriv1_2nd = safe_mul_D0(safe_mul_D0(a2v,a2v-1,serr),safe_ipow_D0(a1v,ia2v-2,serr),serr);
 				a1bd = safe_add_D0(safe_mul_D0(ybd,deriv1,serr),safe_mul_D0(yb,safe_mul_D0(deriv1_2nd,a1d,serr),serr),serr);
-				a2bd = safe_mul_D0(ybd,deriv2,serr) ;
+				a2bd = 0.0;
 				break;
 			case e_func:
 				deriv1 = FuncDerivSafe(fxn,a1v,serr);

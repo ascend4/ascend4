@@ -174,6 +174,7 @@ def profile_summary(rows: list[dict[str, str]], profile_order: list[str]) -> lis
                 first_nonempty(items, "hessian"),
                 first_nonempty(items, "kkt_convergence"),
                 first_nonempty(items, "acceptable_iter"),
+                first_nonempty(items, "lsq_linear_solver"),
                 profile_polish_mode_label(items),
                 total,
                 pass_count,
@@ -313,13 +314,15 @@ def problem_sif_url(problem: str, sif_links: dict[str, str]) -> str:
     return f"{MASTSIF_GITHUB_MIRROR_URL}/{problem}.SIF"
 
 
-def problem_label(problem: str, a4c_models: dict[str, pathlib.Path], sif_links: dict[str, str]) -> str:
+def problem_label(
+    problem: str, a4c_models: dict[str, pathlib.Path], sif_links: dict[str, str], report_dir: pathlib.Path
+) -> str:
     sif_link = markdown_link(problem, problem_sif_url(problem, sif_links))
     a4c_path = a4c_models.get(problem.upper())
     if a4c_path is None:
         return sif_link
-    rel_path = a4c_path.relative_to(repo_root())
-    return f"{sif_link} {markdown_link('(a4c)', str(rel_path))}"
+    model_path = pathlib.Path(os.path.relpath(a4c_path, report_dir)).as_posix()
+    return f"{sif_link} {markdown_link('(a4c)', model_path)}"
 
 
 def problem_category(classification: str) -> str:
@@ -378,6 +381,7 @@ def problem_matrix(
     profile_order: list[str],
     problem_order: list[str],
     problem_metadata: dict[str, dict[str, str]],
+    report_dir: pathlib.Path,
 ) -> list[list[object]]:
     by_problem_profile: dict[tuple[str, str], dict[str, str]] = {}
     problem_meta: OrderedDict[str, dict[str, str]] = OrderedDict()
@@ -398,7 +402,7 @@ def problem_matrix(
         meta = problem_lookup_metadata(problem, problem_metadata, problem_meta)
         category = problem_category(meta.get("classification", ""))
         values: list[object] = [
-            problem_label(problem, a4c_models, sif_links),
+            problem_label(problem, a4c_models, sif_links, report_dir),
             category,
             meta.get("classification", ""),
             meta.get("n", ""),
@@ -440,9 +444,11 @@ def category_summary(
         meta = problem_lookup_metadata(problem, problem_metadata, problem_meta)
         categories.setdefault(problem_category(meta.get("classification", "")), []).append(problem)
 
+    groups = [("Total", "All categories", problem_order)]
+    groups.extend((category, category_description(category), problems) for category, problems in categories.items())
     summary: list[list[object]] = []
-    for category, problems in categories.items():
-        values: list[object] = [category, category_description(category), len(problems)]
+    for category, description, problems in groups:
+        values: list[object] = [category, description, len(problems)]
         for profile in profile_order:
             profile_rows = [
                 by_problem_profile[(problem, profile)]
@@ -504,6 +510,7 @@ def build_report(args: argparse.Namespace, rows: list[dict[str, str]]) -> str:
         "Hessian",
         "KKT",
         "Acceptable iter",
+        "LSQ linear",
         "RG polish",
         "Total",
         "Pass",
@@ -516,6 +523,7 @@ def build_report(args: argparse.Namespace, rows: list[dict[str, str]]) -> str:
     ]
     matrix_profile_headers = [profile_label(rows, profile) for profile in profile_order]
     matrix_headers = ["Problem", "Cat", "Class", "n", "m", *matrix_profile_headers]
+    matrix = problem_matrix(rows, profile_order, problem_order, problem_metadata, pathlib.Path(args.out).parent)
 
     parts = [
         "# CUTEst Solver Progress",
@@ -551,7 +559,7 @@ def build_report(args: argparse.Namespace, rows: list[dict[str, str]]) -> str:
 		"",
         "Matrix profile headers are shortened to solver/Hessian labels; full profile settings are listed in the summary table.",
         "",
-        markdown_table(matrix_headers, problem_matrix(rows, profile_order, problem_order, problem_metadata)),
+        markdown_table(matrix_headers, matrix),
         "",
         "## Outcome Key",
         "",

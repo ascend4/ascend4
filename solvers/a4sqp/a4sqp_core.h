@@ -143,7 +143,6 @@ struct A4SqpCoreStepOptions {
 	real64 trust_tiny_radius_factor;
 	real64 elastic_penalty;
 	real64 feas_tol;
-	real64 merit_tol;
 	struct A4SqpCoreRestorationOptions restoration;
 	struct A4SqpCoreRestorationState *restoration_state;
 };
@@ -329,6 +328,9 @@ A4SQP_CORE_EXPORT int a4sqp_core_nonlinear_restoration_step(
 	real64 trust_radius,
 	struct A4SqpLineSearchResult *result
 );
+/* In-place factorization and solve for a symmetric positive definite matrix. */
+int a4sqp_core_solve_spd_cholesky(real64 *a, real64 *b, int32 n);
+
 A4SQP_CORE_EXPORT enum A4SqpCoreStepStatus a4sqp_core_solve_step(
 	struct A4SqpView *view,
 	struct A4SqpQp *qp,

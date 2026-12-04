@@ -20,6 +20,8 @@ struct A4SqpSystem {
 		struct A4SqpView view;
 		real64 *x;
 	int32 x_n;
+	real64 *start_nominals;
+	int32 start_nominals_n;
 	struct A4SqpCoreBoundStats bound_stats;
 	struct A4SqpCoreRelStats rel_stats;
 	real64 last_merit_before;

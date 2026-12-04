@@ -196,6 +196,129 @@ Potential future switches for controlled experiments:
   best LSQ iterate when the LSQ pre-solve improves the point but does not meet
   its own convergence test.
 
+### AC optimal power flow on 14 and 30 buses
+
+All four SLSQP passes in the 160-problem ledger reproduced using the default SIF
+starts. The polar and rectangular formulations reached dispatch costs within
+0.00004 of each other on the same network. There are two separate reasons for
+the gap to A4SQP. The drivers accept different stopping conditions, and the
+solvers take different steps.
+
+The following endpoints were evaluated with the **same** unscaled CUTEst
+objective, bounds and derivatives. For stationarity, minimise
+`||grad f + J_active^T lambda||_inf` over unrestricted equality multipliers
+and sign-correct multipliers for row and variable bounds within 1e-6 of
+activity. This diagnostic depends on the active-set tolerance. It measures
+first-order accuracy, and gives no global optimality certificate.
+
+| Problem | SLSQP cost | Max violation | Stationarity | Objective evals | A4SQP BFGS cost | Max violation | Stationarity |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ACOPP14 | 8081.526322 | 1.60e-10 | 2.30e-6 | 38 | 8081.497802 | 2.40e-6 | 0.288 |
+| ACOPP30 | 576.892426 | 2.22e-9 | 6.08e-4 | 46 | 576.892699 | 9.35e-7 | 0.109 |
+| ACOPR14 | 8081.526283 | 8.45e-9 | 1.25e-3 | 50 | 8081.518036 | 1.85e-6 | 0.332 |
+| ACOPR30 | 576.892427 | 3.04e-10 | 6.40e-4 | 45 | 576.893231 | 3.19e-13 | 0.0645 |
+
+The BFGS endpoints use the tracking options with a 2000-iteration limit on
+**each HiGHS QP** and enough wall time to finish. All four exhausted the
+200-major-iteration budget on the final attempt. The ledger used an unlimited
+inner QP and a 30-second timeout for the whole driver invocation. The original
+ledger records 11 timeouts across the 12 A4SQP profiles, plus a BFGS
+stationarity failure on ACOPR14. Timing is machine dependent. With prebuilt
+drivers on this host, unlimited BFGS also finished ACOPP30.
+
+**Stopping tests.** All four NLopt runs returned `FTOL_REACHED`. For a
+constrained problem, the SLSQP runner calls this strict success if max
+violation is at most 1e-6. It checks projected objective gradients only on
+bound-only or unconstrained problems. A4SQP tests its KKT residual with
+strict and acceptable thresholds of 1e-7 and 1e-5. Three SLSQP endpoints
+exceed 1e-5 on the independent stationarity diagnostic. All four still have
+smaller stationarity errors than BFGS. The slightly lower BFGS costs on the
+14-bus cases accompany larger power-balance errors. [SLSQP classification](solvers/slsqp/cutest/run_slsqp_cutest.py)
+
+**What happens inside the timeouts.** A4SQP builds a HiGHS subproblem with
+two elastic variables per constraint. For ACOPR30 this gives 416 columns
+from 72 primal variables and 172 rows. Tracing entry and return from
+`Highs_run` put the BFGS timeout inside the third such call on ACOPP14 and
+the 212th on ACOPR30. Once a QP returns, A4SQP can retry with a different
+step. Its AUTO scaling can also restart from the initial point, and an
+exact-Hessian profile can subsequently restart with BFGS. Final iteration
+statistics cover the final attempt. CUTEst callback counts span the solve.
+[QP construction and HiGHS options](solvers/a4sqp/a4sqp_qp_highs.c) ·
+[Retry and restart logic](solvers/a4sqp/a4sqp_c.c)
+
+**ACOPR30 is recoverable.** The existing `qp_iteration_limit` option had
+only set the HiGHS simplex and IPM limits. Forwarding it to the active-set
+QP solver let exact-Lagrangian A4SQP reach acceptable success with limits of
+2000 and 5000. Both runs reported 13 major iterations, 15 QP solves, two QP
+failures, objective 576.892423, unscaled violation 3.67e-8 and independently
+fitted stationarity 1.08e-6. A limit of 500 led to 200 iterations and a poor
+dispatch. A separate 0.25-second per-QP cap recovered the same solution
+before the iteration-limit change. For the other three problems this time cap
+let the exact-Lagrangian profile finish at the BFGS endpoint after restarts.
+The option default is zero. To repeat the ACOPR30 test with a configured
+CUTEst tree, use the following command. The standalone build used CUTEst
+2.7.1, SIFDecode 3.1.1, HiGHS 1.15.1 and Ubuntu NLopt 2.7.1.
+
+```sh
+python3 solvers/a4sqp/cutest/run_a4sqp_cutest.py --solver a4sqp --rebuild \
+  --a4sqp-hessian EXACT_LAGRANGIAN --a4sqp-qp-iteration-limit 2000 \
+  --acceptable-iter 5 --restoration --reduced-gradient-polish-mode FALLBACK \
+  --timeout-sec 120 --out /tmp/acopr30.jsonl --log-dir /tmp/acopr30-logs ACOPR30
+```
+
+**Why BFGS stalls near feasibility.** The objective depends only on real
+generation. All curvature in voltage and angle directions comes from the
+nonlinear constraints. A4SQP's default BFGS mode uses differences of scaled
+*objective* gradients. Kraft's SLSQP takes differences of *Lagrangian*
+gradients at common subproblem multipliers. SLSQP also solves the linearised
+constraints through a dense constrained least-squares subproblem. These are
+material algorithmic differences even when both solvers select BFGS.
+[A4SQP update](solvers/a4sqp/a4sqp_c.c) ·
+[NLopt 2.7.1 SLSQP implementation](https://github.com/stevengj/nlopt/blob/v2.7.1/src/algs/slsqp/slsqp.c#L2071-L2077)
+
+A diagnostic build included the constraint-gradient differences in A4SQP's
+BFGS update, using the same QP row duals on both sides of the update.
+With the 0.25-second QP cap on both builds, independent stationarity changed
+from 0.288 to 0.115 (P14), 0.109 to 0.00758 (P30), 0.332 to 0.0798 (R14)
+and 0.0645 to 0.0384 (R30). All four still reached the major iteration limit.
+This supports constraint curvature as a contributor. The secant experiment
+was confined to the diagnostic build.
+
+There is also a difference in which limits are binding. On P30 the SLSQP
+point has bus 29 at its voltage ceiling, line 10 at its sending limit and
+line 35 at its receiving limit. BFGS misses the last of these at the 1e-6
+activity threshold. On both 14-bus cases the solvers identify the same five
+bounds, yet BFGS still has a substantial residual. ACOPR30 BFGS is feasible
+to 3.2e-13 and still has a stationarity error of 0.0645.
+For P30 and R14, CUTEst counted 20,340 and 27,918 constraint-Jacobian
+evaluations in the capped BFGS runs versus 68 each for SLSQP. Feasibility,
+agreement on active limits, and recomputing multipliers each leave part of
+the observed gap unexplained.
+
+**Native models.** ACOPP14 and ACOPP30 now share one polar model. The bus,
+generator and line-endpoint tables specify the topology, starts, limits,
+admittance terms and costs. The common model assembles nodal balances and
+applies the thermal equation at each end of every branch. It preserves the
+SIF's separately rounded coefficients, free phase reference and original
+variable and constraint counts. ACOPP14 keeps its dimensional variables and
+scalar variable aliases. Its former scalar relation names such as `RP1` and
+`FN1` correspond to `RP[1]` and `thermal[1]['from']`. ACOPP30 uses per-unit
+variables. [Common model](models/test/a4sqp/acop_polar.a4l) ·
+[14-bus data](models/test/a4sqp/acopp14.a4c) · [30-bus data](models/test/a4sqp/acopp30.a4c)
+
+The old ACOPP14 translation used the diagonal entries in the SIF
+`QUADRATIC` section as polynomial coefficients. SIFDecode evaluates a
+diagonal term as half that entry times the variable squared. The corrected
+14-bus start cost is 8172.002165968. This discrepancy affected earlier
+*native* experiments. The direct CUTEst runs always used the decoded cost.
+
+Both ports matched all CUTEst starts and finite bounds. The native objective
+and every constraint residual agreed within 2e-12 at the start, the SLSQP
+endpoint and a perturbed point for each case. Native ACOPP30 solves and passes
+its self-test with SLSQP using ordinary expression evaluation. The default
+`safeeval` path in the ASCEND adapter stopped with a violation of about 0.035
+in this build. The direct CUTEst driver uses CUTEst's own evaluations throughout.
+
 ## Current Direction
 
 A4SQP is now structured as one portable SQP solver library with thin adapters.
@@ -374,8 +497,15 @@ subject to  r_L - e_L <= r(x_k) + J_r(x_k) p <= r_U + e_U
             e_L, e_U >= 0
 ```
 
-The default Hessian model is damped BFGS on scaled primal variables.
-Experimental exact-Hessian modes are available:
+The default Hessian model is damped objective-gradient BFGS on scaled primal
+variables. Select `OPTION hessian 'BFGS_LAGRANGIAN';` to include nonlinear
+constraint curvature using first derivatives. This mode holds the signed QP
+multipliers fixed in physical row units across each accepted regular step.
+When the objective gradient is identical at both endpoints of the first
+update, it keeps the identity scale and applies the Lagrangian BFGS update.
+[160-case comparison](solvers/a4sqp/CUTEST_BFGS_INITIAL_SCALE.md)
+
+The following modes can use an exact Hessian callback.
 
 - `EXACT_OBJ` for objective curvature;
 - `EXACT_LAGRANGIAN` for Lagrangian curvature;
@@ -388,14 +518,46 @@ Restoration, acceptable convergence, KKT convergence, multiplier recovery, and
 bound-stationarity diagnostics are core policy. The adapters only pass options
 and relay the resulting status/progress data.
 
-An ASCEND-only experimental parameter, `try_lsq`, can be set to `OFF`, `GAUSS`,
-or `LM`. The default is `LM`. When set to `GAUSS` or `LM`, the ASCEND adapter
-asks the system layer to recognise an unconstrained sum-of-squares objective and
-build a residual-expression view. If that succeeds, `liba4sqp.so` runs the
-core least-squares loop using adapter-supplied residual/Jacobian callbacks. If
-recognition is not applicable, the ordinary SQP path is used. The least-squares
-step policy remains core-owned; the adapter only performs expression analysis,
-value updates for callback evaluation, and status/progress translation.
+A4SQP tries LM by default on recognised unconstrained least-squares
+objectives. The ASCEND parameter `try_lsq` also accepts `OFF`, `GAUSS`,
+`PROJECTED_NEWTON` and, in LAPACK builds, `CONTINUATION`. To request reduced Newton on a native model, use
+
+```ascend
+OPTION try_lsq 'PROJECTED_NEWTON';
+OPTION lsq_variable_projection 'ON';
+```
+
+At each trial the core refits a structurally identified jointly affine
+block by weighted pivoted QR. At accepted points it requests the exact
+objective Hessian in original variables, forms the Schur complement using
+the same QR factors and computes the Newton step in the remaining
+variables. It shifts indefinite curvature and backtracks on the refitted
+objective. The convergence test uses the largest absolute component of the
+full, unscaled objective gradient. The LSQ mode requires an unbounded
+problem and a full-column-rank affine block. The usual SQP handoff applies
+when projection is unavailable or the LSQ solve fails. The dense objective
+Hessian costs quadratic storage in the variable count. Trial evaluations
+during backtracking require neither a new objective Hessian nor a full
+residual Jacobian from the core. A frontend may evaluate derivatives to
+construct the affine block itself.
+
+With `try_lsq 'CONTINUATION'` and projection enabled, the core follows a
+sequence of objectives `F(x) + mu * sum(x_i^2)`, where `F` is the original
+weighted least-squares objective. The affine fit uses augmented pivoted QR.
+The Schur complement uses singular values of the augmented affine matrix,
+with a relative cutoff of `1e-13`. Each free coordinate uses
+`x_j = u_j sinh(v_j)`, with `u_j = max(abs(x_j at start), 1e-8)`.
+A trust region limits the scaled step. The schedule and coordinate map
+depend on the numerical units of the original variables and objective.
+
+The total trial budget is `lsq_max_iter`. Each stage takes at most 25
+trials. The solver can finish at any stage when the original full gradient
+meets the configured strict or enabled acceptable tolerance. Rejected
+trials reuse the current eigensystem. If the budget expires, the core
+returns the accepted point with the lowest original objective, including
+the starting point among the candidates. This option requires LAPACK
+at build time (`sudo apt-get install liblapack-dev` on Ubuntu).
+[Native DIAMON2DLS and CUTEst results](solvers/a4sqp/CUTEST_DIAMON.md#continuation-in-the-shared-core)
 
 ## Public C API
 
