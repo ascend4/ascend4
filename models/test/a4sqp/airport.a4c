@@ -1,0 +1,107 @@
+REQUIRE "atoms.a4l";
+IMPORT "a4sqp";
+
+(* One site inside the disk assigned to its city. Coordinates use the
+   numerical map units of AIRPORT.SIF. R in the SIF is a squared radius. *)
+MODEL airport_site;
+	x, y IS_A factor;
+	cx, cy, radius_squared IS_A factor_constant;
+	disk: (x - cx)^2 + (y - cy)^2 <= radius_squared;
+END airport_site;
+
+MODEL airport;
+	cities IS_A set OF integer_constant;
+	n_city IS_A integer_constant;
+	n_city :== 42;
+	cities :== [1..n_city];
+	fields IS_A set OF symbol_constant;
+	fields :== ['cx','cy','r2'];
+	data[cities][fields] IS_A factor_constant;
+	site[cities] IS_A airport_site;
+
+	(* Brazilian airport location data from the UNICAMP contribution
+	   to CUTEst, encoded by R. de Barros Nabholz and M. A. D. Ehrhardt
+	   and adapted by Ph. Toint, November 1994. *)
+	TABLE data[cities][fields];
+		cx, cy, r2;
+		1, -6.3, 8.0, 0.09;
+		2, -7.8, 5.1, 0.3;
+		3, -9.0, 2.0, 0.09;
+		4, -7.2, 2.6, 0.45;
+		5, -5.7, 5.5, 0.5;
+		6, -1.9, 7.1, 0.04;
+		7, -3.5, 5.9, 0.1;
+		8, -0.5, 6.6, 0.02;
+		9, 1.4, 6.1, 0.02;
+		10, 4.0, 5.6, 0.07;
+		11, 2.1, 4.9, 0.4;
+		12, 5.5, 4.7, 0.045;
+		13, 5.7, 4.3, 0.05;
+		14, 5.7, 3.6, 0.056;
+		15, 3.8, 4.1, 0.36;
+		16, 5.3, 3.0, 0.08;
+		17, 4.7, 2.4, 0.07;
+		18, 3.3, 3.0, 0.36;
+		19, 0.0, 4.7, 0.67;
+		20, -1.0, 3.4, 0.38;
+		21, -0.4, 2.3, 0.37;
+		22, 4.2, 1.5, 0.05;
+		23, 3.2, 0.5, 0.4;
+		24, 1.7, -1.7, 0.66;
+		25, 3.3, -2.0, 0.05;
+		26, 2.0, -3.1, 0.07;
+		27, 0.7, -3.5, 0.08;
+		28, 0.1, -2.4, 0.3;
+		29, -0.1, -1.3, 0.31;
+		30, -3.5, 0.0, 0.49;
+		31, -4.0, -1.7, 0.09;
+		32, -2.7, -2.1, 0.46;
+		33, -0.5, -0.4, 0.12;
+		34, -2.9, -2.9, 0.07;
+		35, -1.2, -3.4, 0.07;
+		36, -0.4, -4.3, 0.09;
+		37, -0.1, -5.2, 0.05;
+		38, -1.0, -6.5, 0.13;
+		39, -1.7, -7.5, 0.16;
+		40, -2.1, -6.4, 0.46;
+		41, -1.8, -5.1, 0.25;
+		42, 0.0, 0.0, 0.1;
+	END TABLE;
+	FOR i IN cities CREATE
+		site[i].cx :== data[i]['cx'];
+		site[i].cy :== data[i]['cy'];
+		site[i].radius_squared :== data[i]['r2'];
+	END FOR;
+
+	(* Sum of squared distances over unordered pairs, using
+	   sum_(i<j) ||p_i-p_j||^2 = N sum_i ||p_i||^2 - ||sum_i p_i||^2. *)
+	obj: MINIMIZE n_city*SUM[site[i].x^2 + site[i].y^2 | i IN cities]
+		- SUM[site[i].x | i IN cities]^2 - SUM[site[i].y | i IN cities]^2;
+
+METHODS
+METHOD on_load;
+	FOR i IN cities DO
+		site[i].x.lower_bound := -10;
+		site[i].y.lower_bound := -10;
+		site[i].x.upper_bound := 10;
+		site[i].y.upper_bound := 10;
+		site[i].x := 0;
+		site[i].y := 0;
+	END FOR;
+	SOLVER A4SQP;
+	OPTION hessian 'EXACT_LAGRANGIAN';
+	OPTION kkt_convergence TRUE;
+	OPTION restoration TRUE;
+	OPTION max_iter 200;
+	OPTION qp_iteration_limit 2000;
+END on_load;
+
+METHOD self_test;
+	FOR i IN cities DO
+		ASSERT SATISFIED(site[i].disk,1e-7);
+	END FOR;
+	(* Check the original pairwise sum against the disk-projection reference. *)
+	ASSERT abs(SUM[SUM[(site[i].x - site[j].x)^2 + (site[i].y - site[j].y)^2
+		| j IN [i+1..n_city]] | i IN [1..n_city-1]] - 47952.7016798316) < 1e-5;
+END self_test;
+END airport;

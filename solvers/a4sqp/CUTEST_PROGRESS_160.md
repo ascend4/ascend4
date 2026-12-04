@@ -1,6 +1,6 @@
 # CUTEst progress on 160 problems
 
-A4SQP verifies **126/160 with Lagrangian BFGS**, **128/160 with the exact objective Hessian** and **143/160 with the exact Lagrangian Hessian**. The last profile covers all 126 BFGS passes. The exact objective Hessian also solves CSFI1 and DIXCHLNG, bringing verified coverage across profiles to **145/160**. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
+A4SQP verifies **127/160 with Lagrangian BFGS**, **129/160 with the exact objective Hessian** and **143/160 with the exact Lagrangian Hessian**. The last profile covers all 127 BFGS passes. The exact objective Hessian also solves CSFI1 and DIXCHLNG, bringing verified coverage across profiles to **145/160**. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
 
 ## What derivative information does the solver use?
 
@@ -8,17 +8,17 @@ All three A4SQP columns use analytical first derivatives and the same automatic 
 
 | Hessian information used | A4SQP classified / verified | IPOPT classified |
 | --- | ---: | ---: |
-| First derivatives only, quasi-Newton curvature | 128 / **126** | **130** (limited-memory) |
+| First derivatives only, quasi-Newton curvature | 129 / **127** | **130** (limited-memory) |
 | Objective and constraint Hessians available | 144 / **143** | **138** (exact) |
-| Objective Hessian only | 130 / **128** | — |
+| Objective Hessian only | 131 / **129** | — |
 
 SLSQP classified 96 passes and CONOPT 99. *Classified* means the benchmark accepted the solver’s outcome. *Verified* also requires original-unit violation and a sign-constrained stationarity residual both at most 1e-5, with activity tolerance 1e-6. The comparator runs have their own stopping rules and used a 30-second limit including setup. Current A4SQP runs allow 30 seconds per prebuilt problem, 200 major iterations per attempt and 2,000 iterations per QP. [Benchmark contract](CUTEST_PROFILE_MATRIX_160.md#benchmark-contract) · [Audit method](CUTEST_QO.md#regression-and-cost-checks)
 
 ## Do the same problems pass?
 
-- **A4SQP, approximate versus exact.** Exact Lagrangian curvature adds 17 verified cases over Lagrangian BFGS, including SPANHYD and six CUTEst diffraction cases. [Network results](CUTEST_NETWORK_CONSTRAINTS.md#spanhyd-terminal-newton-step)
+- **A4SQP, approximate versus exact.** Exact Lagrangian curvature adds 16 verified cases over Lagrangian BFGS, including SPANHYD and six CUTEst diffraction cases. [Network results](CUTEST_NETWORK_CONSTRAINTS.md#spanhyd-terminal-newton-step)
 - **A4SQP, choice of approximation.** In the matched row-retry runs, objective BFGS verified 108, with 107 in common with Lagrangian BFGS. Switching to Lagrangian BFGS gained fourteen and lost BT12. All 84 verified passes with KKT convergence disabled also pass with it enabled in objective BFGS. [BFGS study](CUTEST_BFGS_SECANT_EXPERIMENT.md)
-- **A4SQP, partial Hessian.** The two exact profiles share 126 verified passes. Two pass only with the objective Hessian and 17 only with the Lagrangian Hessian. ELATTAR reports strict success with exact objective curvature, but its returned point violates the original MF51 constraint by 198.87.
+- **A4SQP, partial Hessian.** The two exact profiles share 127 verified passes. Two pass only with the objective Hessian and 16 only with the Lagrangian Hessian. ELATTAR reports strict success with exact objective curvature, but its returned point violates the original MF51 constraint by 198.87.
 - **IPOPT.** The two modes share 124 classified passes. Exact adds fourteen. Only limited-memory passes CERI651BLS, CRESC4, DISCS, DJTL, ELATTAR and EQC. Together the modes cover 144 distinct problems. [Per-problem outcomes](CUTEST_PROFILE_MATRIX_160.md#problem-outcomes)
 
 Every problem with a classified pass in an earlier A4SQP profile also has a classified pass in at least one current profile. The historical columns remain useful for tracing when a particular solver configuration gained or lost a case. [Profile history](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
@@ -33,9 +33,11 @@ All three A4SQP profiles now pass WATER. Both exact profiles solve all five ON n
 
 All three A4SQP profiles verify BROWNDEN and DJTL. Both exact profiles also gain CHWIRUT1LS and GAUSS2LS. BFGS gains ALLINIT and DEVGLA2B with the bounded gradient fallback. [BROWNDEN line-search study](CUTEST_ZERO_STEP.md#brownden-at-objective-roundoff)
 
+AIRPORT now verifies in all three profiles. Its infeasible start has zero objective gradient. An initial feasibility step lets BFGS reach the optimum and halves the iterations required with exact Lagrangian curvature. [AIRPORT study and native model](CUTEST_AIRPORT.md)
+
 | Cat | Meaning | Problems | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Total | All categories | 160 | 128/160 | 130/160 | 144/160 | 130/160 | 138/160 | 96/160 | 99/160 |
+| Total | All categories | 160 | 129/160 | 131/160 | 144/160 | 130/160 | 138/160 | 96/160 | 99/160 |
 | SU | sum-of-squares objective; unconstrained | 51 | 38/51 | 47/51 | 47/51 | 34/51 | 39/51 | 21/51 | 37/51 |
 | OU | other objective; unconstrained | 6 | 6/6 | 6/6 | 6/6 | 6/6 | 5/6 | 2/6 | 5/6 |
 | SX | sum-of-squares objective; fixed variables only | 5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 |
@@ -47,7 +49,7 @@ All three A4SQP profiles verify BROWNDEN and DJTL. Both exact profiles also gain
 | OL | other objective; linear constraints | 4 | 3/4 | 3/4 | 3/4 | 3/4 | 2/4 | 2/4 | 1/4 |
 | QL | quadratic objective; linear constraints | 12 | 12/12 | 12/12 | 12/12 | 11/12 | 12/12 | 6/12 | 7/12 |
 | LL | linear objective; linear constraints | 4 | 4/4 | 4/4 | 4/4 | 4/4 | 4/4 | 4/4 | 2/4 |
-| SQ | sum-of-squares objective; quadratic constraints | 2 | 0/2 | 1/2 | 2/2 | 1/2 | 2/2 | 1/2 | 0/2 |
+| SQ | sum-of-squares objective; quadratic constraints | 2 | 1/2 | 2/2 | 2/2 | 1/2 | 2/2 | 1/2 | 0/2 |
 | OQ | other objective; quadratic constraints | 1 | 1/1 | 0/1 | 1/1 | 1/1 | 1/1 | 1/1 | 0/1 |
 | QQ | quadratic objective; quadratic constraints | 6 | 5/6 | 3/6 | 6/6 | 6/6 | 6/6 | 5/6 | 5/6 |
 | LQ | linear objective; quadratic constraints | 7 | 6/7 | 4/7 | 6/7 | 7/7 | 6/7 | 4/7 | 5/7 |
@@ -167,7 +169,7 @@ All three A4SQP profiles verify BROWNDEN and DJTL. Both exact profiles also gain
 | [DEGENLPB](https://bitbucket.org/optrove/sif/src/HEAD/DEGENLPB.SIF) [(a4c)](../../models/test/a4sqp/degenlpb.a4c) | LL | LLR2-AN-20-15 | 20 | 15 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [EXTRASIM](https://bitbucket.org/optrove/sif/src/HEAD/EXTRASIM.SIF) | LL | LLR2-AN-2-1 | 2 | 1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [GOFFIN](https://bitbucket.org/optrove/sif/src/HEAD/GOFFIN.SIF) | LL | LLR2-AN-51-50 | 51 | 50 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [AIRPORT](https://bitbucket.org/optrove/sif/src/HEAD/AIRPORT.SIF) | SQ | SQR2-MN-84-42 | 84 | 42 | 🔴7P | 🔴8 | 🟢1 | 🟢1 | 🟢1 | 🔴16 | 🔴11 |
+| [AIRPORT](https://bitbucket.org/optrove/sif/src/HEAD/AIRPORT.SIF) [(a4c)](../../models/test/a4sqp/airport.a4c) | SQ | SQR2-MN-84-42 | 84 | 42 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴16 | 🔴11 |
 | [DECONVC](https://bitbucket.org/optrove/sif/src/HEAD/DECONVC.SIF) | SQ | SQR2-MN-61-1 | 63 | 1 | 🔴7 | 🟢2 | 🟢2 | 🟠3 | 🟢1 | 🟢1 | 🔴11 |
 | [BT7](https://bitbucket.org/optrove/sif/src/HEAD/BT7.SIF) | OQ | OQR2-AN-5-3 | 5 | 3 | 🟢1 | 🔴8 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [BT1](https://bitbucket.org/optrove/sif/src/HEAD/BT1.SIF) | QQ | QQR2-AN-2-1 | 2 | 1 | 🟢1 | 🔴7P | 🟢1 | 🟢1 | 🟢1 | 🔴16 | 🟢1 |

@@ -619,6 +619,33 @@ static void test_a4sqp_feasible_restart(void){
 		CU_ASSERT_EQUAL(data.visits_to_lp_point > 0,kind != INFEASIBLE_BOX && kind != RESTORATION_OFF);
 		release(p);
 	}
+	/* At x=1 the objective (x-1)^2 has zero gradient. Reaching the
+	 * nonlinear balance x+x^2=12 takes more than one unit QP step. */
+	a4sqp_get_stats_fn get_stats = (a4sqp_get_stats_fn)Asc_DynamicFunction(lib,"GetA4SqpSolveStatistics");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(get_stats);
+	for(int restoration = 0; restoration <= 1; ++restoration){
+		struct balance_test_data data = {CURVED_BALANCE,0};
+		struct A4SqpSolveStats stats;
+		double x = 1, lo = 0, hi = 10, target = 12, g = 0;
+		A4SqpProblem p = create(1,&lo,&hi,1,&target,&target,1,0,0,
+			a4sqp_c_smoke_eval_f,balance_value,a4sqp_c_smoke_eval_grad_f,balance_jacobian,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"scaleopt","NONE"));
+		CU_ASSERT(set_int(p,"restoration",restoration));
+		CU_ASSERT(set_int(p,"max_iter",1));
+		(void)solve(p,&x,&g,NULL,NULL,NULL,NULL,&data);
+		CU_ASSERT(get_stats(p,&stats));
+		CU_ASSERT_EQUAL(stats.iterations,1);
+		CU_ASSERT_EQUAL(stats.restoration_iterations,restoration);
+		if(restoration){
+			CU_ASSERT_EQUAL(stats.qp_solves,0);
+			CU_ASSERT_DOUBLE_EQUAL(x,3.0,1e-7);
+			CU_ASSERT_DOUBLE_EQUAL(g,target,1e-7);
+		}else{
+			CU_ASSERT(x <= 2.0 + 1e-7);
+		}
+		release(p);
+	}
 	(void)Asc_DynamicUnLoad(lib);
 }
 
@@ -2094,6 +2121,10 @@ static void test_a4sqp_dgospec_solve(void){
 	);
 }
 
+static void test_a4sqp_airport_solve(void){
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/airport.a4c","airport","sim_airport"),0);
+}
+
 static void test_a4sqp_brownden_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/brownden.a4c","brownden","sim_brownden"),
@@ -2174,6 +2205,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_avgasa_solve) \
 	T(a4sqp_avgasb_solve) \
 	T(a4sqp_dgospec_solve) \
+	T(a4sqp_airport_solve) \
 	T(a4sqp_brownden_solve) \
 	T(a4sqp_objective_shift_solve) \
 	T(a4sqp_lsnnodoc_solve) \

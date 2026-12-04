@@ -243,7 +243,7 @@ static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 		"Apply the scaled trust-region radius and trust retries to unconstrained objective-only problems.",
 		0,A4SQP_TRUE),
 	A4SQP_OPT_BOOL("restoration","Restoration phase",2,
-		"Enable feasibility restoration after stalled progress. On an AUTO scaling retry, a bounded feasibility LP may initialize an equality-constrained solve.",
+		"Restore feasibility at an infeasible objective-stationary start or after stalled progress. An AUTO retry may use a bounded feasibility LP for equalities.",
 		0,A4SQP_TRUE),
 	A4SQP_OPT_BOOL("active_bound_restoration","Active-bound restoration probe",3,
 		"Enable the experimental core probe that moves a stationarity-blocking variable to a bound before a short restoration attempt.",
@@ -327,6 +327,7 @@ struct A4SqpCSolve {
 	int elastic_penalty_saturated;
 	int accepted_step_count;
 	int retry_without_row_scaling;
+	int restored_stationary_start;
 	int acceptable_count;
 	double exact_hess_norm_inf;
 	double exact_hess_reg_ratio;
@@ -3257,6 +3258,22 @@ cleanup:
 	return error;
 }
 
+/* At an infeasible stationary point the objective supplies no first-order
+ * direction. Let the existing nonlinear restoration step try feasibility. */
+static double a4sqp_c_stationary_start_violation(const struct A4SqpCSolve *solve){
+	const struct A4SqpView *v = &solve->view;
+	const struct A4SqpCOptions *opt = &solve->problem->opt;
+	if(!opt->restoration || !solve->has_objective || v->jac_nnz == 0){
+		return 0;
+	}
+	for(int i = 0; i < v->n_var; ++i){
+		if(fabs(v->scaled_obj_gradient[i]) > opt->feas_tol) return 0;
+	}
+	double violation = 0.0;
+	a4sqp_c_view_violation(v,&violation);
+	return violation > 10.0 * opt->feas_tol ? violation : 0.0;
+}
+
 static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 	struct A4SqpCSolve *solve, double *x, int auto_retry
 ){
@@ -3355,20 +3372,42 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 		step_ops.prepare_hessian = a4sqp_c_core_prepare_hessian;
 		step_ops.solve_qp = a4sqp_c_core_solve_qp;
 		step_ops.after_qp_solve = a4sqp_c_core_after_qp_solve;
-		step_status = a4sqp_core_solve_step(
-			&solve->view,
-			&solve->qp,
-			&solve->trust_radius,
-			&step_options,
-			&step_ops,
-			&step_ctx,
-			&line_options,
-			&line_ops,
-			x,
-			solve->has_objective,
-			&line_result,
-			&step_stats
-		);
+		double start_violation = iter == 0 ? a4sqp_c_stationary_start_violation(solve) : 0.0;
+		if(start_violation > 0.0){
+			line_options.restoration_margin = p->opt.restoration_margin;
+			int restoration_status = a4sqp_core_nonlinear_restoration_step(
+				&solve->view,&line_options,&line_ops,&line_ctx,x,solve->trust_radius,&line_result);
+			solve->restored_stationary_start = restoration_status == 0;
+			if(restoration_status < 0){
+				/* The callback failed to rebuild the original view. */
+				if(a4sqp_c_build_view(solve,x,A4SQP_TRUE)) return A4SqpInsufficientMemory;
+				if(solve->callback_error) return A4SqpInvalidNumberDetected;
+			}
+		}
+		if(iter == 0 && solve->restored_stationary_start){
+			memset(&step_stats,0,sizeof(step_stats));
+			step_stats.phase = A4SQP_CORE_PHASE_RESTORATION;
+			step_stats.restoration_iterations = 1;
+			step_stats.restoration_entries = 1;
+			step_stats.phase_changed = 1;
+			step_status = A4SQP_CORE_STEP_ACCEPTED;
+			a4sqp_core_restoration_force_entry(&solve->restoration_state,start_violation);
+		}else{
+			step_status = a4sqp_core_solve_step(
+				&solve->view,
+				&solve->qp,
+				&solve->trust_radius,
+				&step_options,
+				&step_ops,
+				&step_ctx,
+				&line_options,
+				&line_ops,
+				x,
+				solve->has_objective,
+				&line_result,
+				&step_stats
+			);
+		}
 		if(line_result.accepted || step_status == A4SQP_CORE_STEP_LINE_SEARCH_ERROR){
 			a4sqp_c_record_line_search_result(solve,&line_result);
 		}
@@ -3649,6 +3688,10 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		&& a4sqp_c_should_restart_with_bfgs(p,status)
 		&& x_initial != NULL
 	){
+		/* When restoration supplied the initial direction and objective
+		 * curvature alone stalled, include constraint-gradient secants. */
+		int use_constraint_secants = solve.restored_stationary_start
+			&& a4sqp_c_streq(original_hessian,"EXACT_OBJ");
 		a4sqp_c_solve_state_destroy(&solve);
 		memcpy(x,x_initial,(size_t)p->n * sizeof(*x));
 		memset(&p->stats,0,sizeof(p->stats));
@@ -3656,7 +3699,7 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		int lag_retry = p->m > 0 && !p->x_scale && !p->g_scale
 			&& a4sqp_c_streq(original_scaleopt,"AUTO")
 			&& a4sqp_c_streq(original_hessian,"EXACT_LAGRANGIAN");
-		strcpy(p->opt.hessian,lag_retry ? "BFGS_LAGRANGIAN" : "BFGS");
+		strcpy(p->opt.hessian,(lag_retry || use_constraint_secants) ? "BFGS_LAGRANGIAN" : "BFGS");
 		if(lag_retry && a4sqp_c_set_retry_nominals(&solve,x_initial)){
 			strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
 		}

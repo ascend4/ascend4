@@ -1242,7 +1242,7 @@ static int a4sqp_core_view_has_finite_var_bound(const struct A4SqpCoreView *view
 	return 0;
 }
 
-static void a4sqp_core_restoration_force_entry(
+void a4sqp_core_restoration_force_entry(
 	struct A4SqpCoreRestorationState *state,
 	real64 max_violation
 ){
@@ -2523,6 +2523,7 @@ int a4sqp_core_nonlinear_restoration_step(
 	real64 net_scaled_step_inf = 0.0;
 	int total_trials = 0;
 	int accepted = 0;
+	int restore_failed = 0;
 	int32 i;
 	const int max_inner = 5;
 
@@ -2648,18 +2649,21 @@ int a4sqp_core_nonlinear_restoration_step(
 			for(j = 0; j < core.n_var; ++j){
 				x[j] = base_x[j];
 			}
-			(void)line_ops->evaluate(ctx,x,view);
+			if(line_ops->evaluate(ctx,x,view)){
+				accepted = 0;
+			}
 			break;
 		}
 	}
 
 cleanup:
-	if(!accepted && start_x != NULL){
+	if(!accepted && total_trials > 0){
 		for(i = 0; i < core.n_var; ++i){
 			x[i] = start_x[i];
 		}
-		(void)line_ops->evaluate(ctx,x,view);
+		restore_failed = line_ops->evaluate(ctx,x,view);
 	}else if(accepted){
+		a4sqp_view_get_core(view,&core);
 		for(i = 0; i < core.n_var; ++i){
 			real64 step = x[i] - start_x[i];
 			real64 scaled_step_value = core.var_scale != NULL && core.var_scale[i] != 0.0 ? step / core.var_scale[i] : step;
@@ -2692,6 +2696,7 @@ cleanup:
 	A4SQP_FREE(start_scaled_grad);
 	A4SQP_FREE(scaled_step);
 	A4SQP_FREE(physical_step);
+	if(restore_failed) return -1;
 	return accepted ? 0 : 1;
 }
 
