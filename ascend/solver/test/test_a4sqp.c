@@ -551,7 +551,7 @@ cleanup:
 	Asc_CompilerDestroy();
 }
 
-enum balance_case { LINEAR_BALANCE, CURVED_BALANCE, INVALID_BALANCE, INFEASIBLE_BOX, RESTORATION_OFF };
+enum balance_case { LINEAR_BALANCE, CURVED_BALANCE, INVALID_BALANCE, INFEASIBLE_BOX, RESTORATION_OFF, FEASIBILITY_ONLY };
 
 struct balance_test_data {
 	enum balance_case kind;
@@ -561,7 +561,9 @@ struct balance_test_data {
 static A4SqpBool balance_value(A4SqpIndex n, double *x, A4SqpBool new_x,
 		A4SqpIndex m, double *g, void *data){
 	struct balance_test_data *test = data;
-	(void)n; (void)m; (void)new_x;
+	(void)n; (void)m;
+	/* Without an objective, the constraints see the new trial point first. */
+	CU_TEST((new_x != 0) == (test->kind == FEASIBILITY_ONLY));
 	if(x[0] > 999.0){
 		++test->visits_to_lp_point;
 		if(test->kind == INVALID_BALANCE) return A4SQP_FALSE;
@@ -573,7 +575,8 @@ static A4SqpBool balance_value(A4SqpIndex n, double *x, A4SqpBool new_x,
 static A4SqpBool balance_jacobian(A4SqpIndex n, double *x, A4SqpBool new_x, A4SqpIndex m,
 		A4SqpIndex nnz, A4SqpIndex *row, A4SqpIndex *col, double *values, void *data){
 	struct balance_test_data *test = data;
-	(void)n; (void)m; (void)nnz; (void)new_x;
+	(void)n; (void)m; (void)nnz;
+	CU_TEST(!new_x);
 	if(values) values[0] = test->kind == CURVED_BALANCE ? 1.0 + 2.0*x[0] : 1.0;
 	else row[0] = col[0] = 0;
 	return A4SQP_TRUE;
@@ -593,19 +596,20 @@ static void test_a4sqp_feasible_restart(void){
 	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
 	CU_ASSERT_FATAL(create && release && set_int && set_str && solve);
 
-	for(int kind = LINEAR_BALANCE; kind <= RESTORATION_OFF; ++kind){
+	for(int kind = LINEAR_BALANCE; kind <= FEASIBILITY_ONLY; ++kind){
 		struct balance_test_data data = {kind,0};
 		double x = 0, lo = 0, hi = kind == INFEASIBLE_BOX ? 20 : 2000;
 		double target = 1000, g = 0;
 		A4SqpProblem p = create(1,&lo,&hi,1,&target,&target,1,0,0,
-			a4sqp_c_smoke_eval_f,balance_value,a4sqp_c_smoke_eval_grad_f,balance_jacobian,NULL);
+			kind == FEASIBILITY_ONLY ? NULL : a4sqp_c_smoke_eval_f,balance_value,
+			kind == FEASIBILITY_ONLY ? NULL : a4sqp_c_smoke_eval_grad_f,balance_jacobian,NULL);
 		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
 		CU_ASSERT(set_str(p,"scaleopt","AUTO"));
 		CU_ASSERT(set_int(p,"restoration",kind != RESTORATION_OFF));
 		CU_ASSERT(set_int(p,"kkt_convergence",1));
 		CU_ASSERT(set_int(p,"max_iter",1));
 		enum A4SqpApplicationReturnStatus status = solve(p,&x,&g,NULL,NULL,NULL,NULL,&data);
-		if(kind == LINEAR_BALANCE){
+		if(kind == LINEAR_BALANCE || kind == FEASIBILITY_ONLY){
 			CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
 			CU_ASSERT_DOUBLE_EQUAL(x,target,1e-7);
 			CU_ASSERT_DOUBLE_EQUAL(g,target,1e-7);

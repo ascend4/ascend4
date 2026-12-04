@@ -1129,6 +1129,9 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 			solve->callback_error = 1;
 			return 0;
 		}
+		/* Callbacks share the trial point. ASCEND builds the relation and
+		 * derivative view on the first request at x. */
+		new_x = A4SQP_FALSE;
 		if(p->n > 0){
 			if(!p->eval_grad_f(p->n,(double *)x,A4SQP_FALSE,view->obj_gradient,solve->user_data)){
 				++view->obj_derivative_errors;
@@ -1196,7 +1199,7 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 			A4SQP_FREE(jac);
 			return 1;
 		}
-		if(!p->eval_jac_g(p->n,(double *)x,new_x,p->m,p->nele_jac,irow,jcol,NULL,solve->user_data)
+		if(!p->eval_jac_g(p->n,(double *)x,A4SQP_FALSE,p->m,p->nele_jac,irow,jcol,NULL,solve->user_data)
 			|| !p->eval_jac_g(p->n,(double *)x,A4SQP_FALSE,p->m,p->nele_jac,irow,jcol,jac,solve->user_data)
 		){
 			++view->derivative_errors;
