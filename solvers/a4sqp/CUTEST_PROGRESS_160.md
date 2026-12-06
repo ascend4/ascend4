@@ -2,6 +2,8 @@
 
 A4SQP verifies **127/160 with Lagrangian BFGS**, **129/160 with the exact objective Hessian** and **143/160 with the exact Lagrangian Hessian**. The last profile covers all 127 BFGS passes. The exact objective Hessian also solves CSFI1 and DIXCHLNG, bringing verified coverage across profiles to **145/160**. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
 
+The standard profiles reproduce the numerical outcomes and verification flags from `88482d97`. The terminal QP status identifies BATCH with Lagrangian BFGS as a QP iteration-limit failure (🔴10). [Per-case audit results](cutest/results/current_160.tsv) · [Termination diagnostics](TERMINATION_DIAGNOSTICS.md)
+
 ## What derivative information does the solver use?
 
 All three A4SQP columns use analytical first derivatives and the same automatic least-squares policy (`--try-lsq AUTO`) on every problem. The columns differ in access to second derivatives. Both exact profiles can discover affine variables in eligible least-squares fits. The first-derivative profile can use the residual Jacobian and runs Levenberg–Marquardt without a Hessian probe. [CUTEst driver](cutest/a4sqp_main.c) · [Automatic discovery](CUTEST_DIAMON.md#blind-cutest-fallback-and-memory-limits)
@@ -195,7 +197,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | [ALLINITA](https://bitbucket.org/optrove/sif/src/HEAD/ALLINITA.SIF) | OO | OOR2-AY-4-4 | 4 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [ALLINITC](https://bitbucket.org/optrove/sif/src/HEAD/ALLINITC.SIF) | OO | OOR2-AY-4-1 | 4 | 1 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [ALSOTAME](https://bitbucket.org/optrove/sif/src/HEAD/ALSOTAME.SIF) [(a4c)](../../models/test/a4sqp/alsotame.a4c) | OO | OOR2-AN-2-1 | 2 | 1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [BATCH](https://bitbucket.org/optrove/sif/src/HEAD/BATCH.SIF) | OO | OOR2-AN-46-73 | 48 | 73 | 🔴9 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴18 | 🔴8 |
+| [BATCH](https://bitbucket.org/optrove/sif/src/HEAD/BATCH.SIF) | OO | OOR2-AN-46-73 | 48 | 73 | 🔴10 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴18 | 🔴8 |
 | [BT11](https://bitbucket.org/optrove/sif/src/HEAD/BT11.SIF) | OO | OOR2-AY-5-3 | 5 | 3 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
 | [BT6](https://bitbucket.org/optrove/sif/src/HEAD/BT6.SIF) | OO | OOR2-AY-5-2 | 5 | 2 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [CRESC100](https://bitbucket.org/optrove/sif/src/HEAD/CRESC100.SIF) | OO | OOR2-MY-6-200 | 6 | 200 | 🔴7P | 🔴7P | 🔴7P | 🔴8 | 🟠3 | 🔴16 | 🔴11 |
@@ -240,6 +242,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | 🔴7 | iteration limit; stationarity residual too high |
 | 🔴8 | iteration limit; infeasible or stalled |
 | 🔴9 | line-search failure |
+| 🔴10 | QP failure |
 | 🔴11 | step computation failure |
 | 🔴12 | driver timeout |
 | 🔴15 | other solver failure |

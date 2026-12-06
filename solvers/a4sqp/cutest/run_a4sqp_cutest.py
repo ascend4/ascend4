@@ -86,6 +86,12 @@ def classify_result(result: dict[str, object], args: argparse.Namespace) -> str:
             return "max_iter_stationarity"
         return "max_iter_infeasible_or_stalled"
     if status == -3:
+        reason = result.get("termination_reason")
+        if reason is not None:
+            return {"line_search": "line_search_error", "qp_solve": "qp_failure"}.get(
+                reason, "step_computation_error"
+            )
+        # Historical JSON predates explicit terminal reasons.
         if int(result.get("line_search_failures") or 0) > 0:
             return "line_search_error"
         if int(result.get("qp_failures") or 0) > 0:

@@ -51,6 +51,8 @@ struct A4SqpSystem {
 	int restoration_entries;
 	int restoration_exits;
 	int restoration_handoffs;
+	struct rel_relation *first_value_error;
+	struct rel_relation *first_derivative_error;
 };
 
 #endif

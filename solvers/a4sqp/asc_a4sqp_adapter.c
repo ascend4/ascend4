@@ -16,7 +16,7 @@ int asc_a4sqp_build_view(struct A4SqpSystem *sys, slv_system_t server){
 		return 1;
 	}
 	struct A4SqpView *view = &sys->view;
-	if(a4sqp_view_capture(view,server,SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_SAFE_CALC))){
+	if(a4sqp_view_capture(sys,server,SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_SAFE_CALC))){
 		return 1;
 	}
 	const char *scaleopt = SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_SCALEOPT);

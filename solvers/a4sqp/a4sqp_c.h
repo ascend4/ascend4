@@ -153,6 +153,32 @@ enum A4SqpAlgorithmMode {
 	A4SqpRestorationPhaseMode = 1
 };
 
+/* Snapshot of one SQP attempt. Strings pointed to by the record are static.
+ * Residuals describe the returned iterate only when metrics_valid is true. */
+struct A4SqpTermination {
+	enum A4SqpApplicationReturnStatus status;
+	const char *reason;
+	const char *criterion;
+	const char *qp_limit_option;
+	int attempt;
+	int iterations;
+	int highs_model_status; /* 0 when unavailable */
+	int step_evaluation_errors; /* Failed model evaluations during the unsuccessful core step. */
+	char hessian[32];
+	char row_scaling[32];
+	A4SqpBool metrics_valid;
+	A4SqpNumber violation, feasibility_tolerance;
+	A4SqpNumber stationarity, complementarity, projected_gradient, step_norm;
+	A4SqpNumber optimality_tolerance, step_tolerance, acceptable_tolerance;
+};
+
+/* Request attempt 0 for the final attempt, or a one-based attempt index.
+ * Returns false before solving, for an invalid index, or for setup failure
+ * before the first attempt. Each call to A4SqpSolve starts a new history. */
+A4SQP_EXPORT(A4SqpBool) GetA4SqpTermination(
+	A4SqpProblem problem, A4SqpInt attempt, struct A4SqpTermination *record
+);
+
 struct A4SqpSolveStats {
 	A4SqpInt iterations;
 	A4SqpInt qp_solves;

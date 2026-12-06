@@ -50,7 +50,7 @@ This report intentionally excludes iteration counts, timings, objectives, and lo
 | A4SQP_EXACT_OBJ_ROW_RETRY | a4sqp | Exact obj (row retry) | 1 | 5 | DENSE_QR | FALLBACK | 160 | 118 | 118/160 | 0 | 1 | 32 | 9 | acceptable_success:7; driver_timeout:9; line_search_error:5; max_iter_infeasible_or_stalled:11; max_iter_stationarity:15; other_solver_failure:1; strict_success:111; strict_success_high_kkt:1 |
 | A4SQP_EXACT_LAGRANGIAN_ROW_RETRY | a4sqp | Exact Lagr (row retry) | 1 | 5 | DENSE_QR | FALLBACK | 160 | 132 | 132/160 | 0 | 1 | 19 | 8 | acceptable_success:11; driver_timeout:8; line_search_error:8; max_iter_infeasible_or_stalled:3; max_iter_stationarity:8; strict_success:121; strict_success_high_kkt:1 |
 | A4SQP_EXACT_LAGRANGIAN_LSQ_AUTO | a4sqp | Exact Lagr (LSQ AUTO) | 1 | 5 | DENSE_QR | FALLBACK | 160 | 138 | 138/160 | 0 | 1 | 20 | 1 | acceptable_success:17; driver_timeout:1; line_search_error:8; max_iter_infeasible_or_stalled:3; max_iter_stationarity:9; strict_success:121; strict_success_high_kkt:1 |
-| A4SQP_CURRENT_BFGS_LAGRANGIAN | a4sqp | Lag BFGS | 1 | 5 | DENSE_QR | FALLBACK | 160 | 129 | 129/160 | 0 | 1 | 30 | 0 | acceptable_success:26; line_search_error:9; max_iter_infeasible_or_stalled:3; max_iter_stationarity:18; strict_success:103; strict_success_high_kkt:1 |
+| A4SQP_CURRENT_BFGS_LAGRANGIAN | a4sqp | Lag BFGS | 1 | 5 | DENSE_QR | FALLBACK | 160 | 129 | 129/160 | 0 | 1 | 30 | 0 | acceptable_success:26; line_search_error:8; max_iter_infeasible_or_stalled:3; max_iter_stationarity:18; qp_failure:1; strict_success:103; strict_success_high_kkt:1 |
 | A4SQP_CURRENT_EXACT_OBJ | a4sqp | Exact obj | 1 | 5 | DENSE_QR | FALLBACK | 160 | 131 | 131/160 | 0 | 1 | 27 | 1 | acceptable_success:14; driver_timeout:1; line_search_error:2; max_iter_infeasible_or_stalled:10; max_iter_stationarity:15; strict_success:117; strict_success_high_kkt:1 |
 | A4SQP_CURRENT_EXACT_LAGRANGIAN | a4sqp | Exact Lagr | 1 | 5 | DENSE_QR | FALLBACK | 160 | 144 | 144/160 | 0 | 1 | 14 | 1 | acceptable_success:18; driver_timeout:1; line_search_error:5; max_iter_infeasible_or_stalled:1; max_iter_stationarity:8; strict_success:126; strict_success_high_kkt:1 |
 
@@ -224,7 +224,7 @@ Matrix profile headers are shortened to solver/Hessian labels; full profile sett
 | [ALLINITA](https://bitbucket.org/optrove/sif/src/HEAD/ALLINITA.SIF) | OO | OOR2-AY-4-4 | 4 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟠5 | 🟢1 | 🟢1 | 🟢1 | 🟠5 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [ALLINITC](https://bitbucket.org/optrove/sif/src/HEAD/ALLINITC.SIF) | OO | OOR2-AY-4-1 | 4 | 1 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢2 | 🟢1 | 🟢2 | 🟢2 | 🟢2 | 🟢2 | 🟢2 | 🟢2 | 🔴7 | 🟢2 | 🟢2 | 🟢2 | 🟠4 | 🟢2 | 🟢2 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢1 | 🟢1 | 🟢2 |
 | [ALSOTAME](https://bitbucket.org/optrove/sif/src/HEAD/ALSOTAME.SIF) [(a4c)](../../models/test/a4sqp/alsotame.a4c) | OO | OOR2-AN-2-1 | 2 | 1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟠4 | 🟢1 | 🟢1 | 🟢1 | 🟠4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [BATCH](https://bitbucket.org/optrove/sif/src/HEAD/BATCH.SIF) | OO | OOR2-AN-46-73 | 48 | 73 | 🟢1 | 🟢1 | 🔴18 | 🔴12 | 🔴12 | 🔴12 | 🔴8 | 🔴9 | 🔴8 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🟢1 | 🔴9 | 🟢1 | 🔴9 | 🔴9 | 🟢1 | 🟢1 | 🔴9 | 🔴9 | 🟢1 | 🟢1 | 🟢1 | 🔴9 | 🟢1 | 🟢1 |
+| [BATCH](https://bitbucket.org/optrove/sif/src/HEAD/BATCH.SIF) | OO | OOR2-AN-46-73 | 48 | 73 | 🟢1 | 🟢1 | 🔴18 | 🔴12 | 🔴12 | 🔴12 | 🔴8 | 🔴9 | 🔴8 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🟢1 | 🔴9 | 🟢1 | 🔴9 | 🔴9 | 🟢1 | 🟢1 | 🔴9 | 🔴9 | 🟢1 | 🟢1 | 🟢1 | 🔴10 | 🟢1 | 🟢1 |
 | [BT11](https://bitbucket.org/optrove/sif/src/HEAD/BT11.SIF) | OO | OOR2-AY-5-3 | 5 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢1 | 🔴8 | 🟢2 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢2 | 🟢1 | 🟢2 | 🟢1 | 🟢2 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🟢1 |
 | [BT6](https://bitbucket.org/optrove/sif/src/HEAD/BT6.SIF) | OO | OOR2-AY-5-2 | 5 | 2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 | 🟢1 | 🟢2 | 🟢2 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 |
 | [CRESC100](https://bitbucket.org/optrove/sif/src/HEAD/CRESC100.SIF) | OO | OOR2-MY-6-200 | 6 | 200 | 🔴8 | 🟠3 | 🔴16 | 🔴9 | 🔴9 | 🔴9 | 🔴11 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴9 | 🔴7P | 🔴7P | 🔴7P | 🔴7P | 🔴7P | 🔴7P | 🔴7P | 🔴7P |
@@ -269,6 +269,7 @@ Matrix profile headers are shortened to solver/Hessian labels; full profile sett
 | 🔴7 | fail | max_iter_stationarity | iteration limit; stationarity residual too high |
 | 🔴8 | fail | max_iter_infeasible_or_stalled | iteration limit; infeasible or stalled |
 | 🔴9 | fail | line_search_error | line-search failure |
+| 🔴10 | fail | qp_failure | QP failure |
 | 🔴11 | fail | step_computation_error | step computation failure |
 | 🔴12 | error | driver_timeout | driver timeout |
 | 🔴15 | fail | other_solver_failure | other solver failure |

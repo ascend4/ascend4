@@ -361,6 +361,9 @@ typedef enum A4SqpApplicationReturnStatus (*a4sqp_solve_fn)(
 	A4SqpNumber *,
 	A4SqpUserDataPtr
 );
+typedef A4SqpBool (*a4sqp_set_callback_fn)(A4SqpProblem,A4SqpIntermediateCB);
+typedef A4SqpBool (*a4sqp_set_string_fn)(A4SqpProblem,char *,char *);
+typedef A4SqpBool (*a4sqp_termination_fn)(A4SqpProblem,int,struct A4SqpTermination *);
 typedef A4SqpBool (*a4sqp_get_stats_fn)(A4SqpProblem, struct A4SqpSolveStats *);
 
 static a4sqp_qp_highs_spike_fn a4sqp_load_qp_spike(void){
@@ -437,6 +440,21 @@ static A4SqpBool a4sqp_shifted_quadratic_grad(
 	return A4SQP_TRUE;
 }
 
+static A4SqpBool a4sqp_invalid_start(A4SqpIndex n, double *x, A4SqpBool new_x,
+		double *obj, void *data){
+	int *calls = data;
+	++*calls;
+	*obj = NAN;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool a4sqp_stop_once(A4SqpIndex mode, A4SqpIndex iter,
+	double obj, double primal, double dual, double mu, double norm, double reg,
+	double alpha_du, double alpha_pr, A4SqpIndex trials, void *data){
+	int *calls = data;
+	return ++*calls > 1;
+}
+
 static void test_a4sqp_c_api_objective_only(void){
 	const char *lib = A4SQP_CORE_LIBRARY;
 	a4sqp_create_problem_fn create_problem;
@@ -509,6 +527,44 @@ static void test_a4sqp_c_api_objective_only(void){
 	CU_ASSERT(stats.projected_gradient_inf <= 1e-6);
 	CU_ASSERT(stats.kkt_error <= 1e-6);
 	CU_ASSERT(stats.dual_infeasibility_inf <= 1e-6);
+
+	/* Cancellation is terminal even with AUTO scaling. A second solve on the
+	 * same handle starts a fresh history. */
+	a4sqp_set_callback_fn set_callback = (a4sqp_set_callback_fn)Asc_DynamicFunction(lib,"SetA4SqpIntermediateCallback");
+	a4sqp_set_string_fn set_string = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_termination_fn termination = (a4sqp_termination_fn)Asc_DynamicFunction(lib,"GetA4SqpTermination");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(set_callback);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(set_string);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(termination);
+	struct A4SqpTermination stop;
+	CU_ASSERT_FATAL(termination(problem,0,&stop));
+	CU_ASSERT_STRING_EQUAL(stop.criterion,"projected_gradient");
+	int callbacks = 0;
+	x[0] = 3;
+	CU_ASSERT(set_string(problem,"scaleopt","AUTO"));
+	CU_ASSERT(set_callback(problem,a4sqp_stop_once));
+	status = solve(problem,x,NULL,&obj,NULL,NULL,NULL,&callbacks);
+	CU_ASSERT_EQUAL(status,A4SqpUserRequestedStop);
+	CU_ASSERT_EQUAL(callbacks,1);
+	CU_ASSERT_FATAL(termination(problem,0,&stop));
+	CU_ASSERT_STRING_EQUAL(stop.reason,"user_stop");
+	CU_ASSERT_EQUAL(stop.attempt,1);
+	CU_ASSERT(stop.metrics_valid);
+	CU_ASSERT(!termination(problem,2,&stop));
+	CU_ASSERT_EQUAL(solve(problem,NULL,NULL,NULL,NULL,NULL,NULL,NULL),A4SqpInvalidProblemDefinition);
+	CU_ASSERT(!termination(problem,0,&stop));
+
+	free_problem(problem);
+	problem = create_problem(1,x_l,x_u,0,NULL,NULL,0,0,0,
+		a4sqp_invalid_start,NULL,a4sqp_c_smoke_eval_grad_f,NULL,NULL);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(problem);
+	CU_ASSERT(set_string(problem,"scaleopt","AUTO"));
+	int value_calls = 0;
+	CU_ASSERT_EQUAL(solve(problem,x,NULL,NULL,NULL,NULL,NULL,&value_calls),A4SqpInvalidNumberDetected);
+	CU_ASSERT_EQUAL(value_calls,1);
+	CU_ASSERT_FATAL(termination(problem,0,&stop));
+	CU_ASSERT_STRING_EQUAL(stop.reason,"objective_value");
+	CU_ASSERT(!stop.metrics_valid && stop.attempt == 1);
 
 	/* The full step changes the gradient while both objective values round
 	 * to the same double. Require strict stationarity from the public API. */
@@ -1142,6 +1198,68 @@ cleanup:
 	}
 	solver_destroy_engines();
 	Asc_CompilerDestroy();
+}
+
+static void a4sqp_check_evaluation_domain(const char *model, int probe){
+	int status;
+	struct Instance *sim = NULL;
+	slv_system_t sys = NULL;
+	Asc_CompilerInit(1);
+	CU_TEST(0 == Asc_PutEnv(ASC_ENV_LIBRARY "=models"));
+	CU_TEST(0 == Asc_PutEnv(ASC_ENV_SOLVERS "=solvers/a4sqp"));
+	solver_destroy_engines();
+	if(package_load("a4sqp",NULL)) goto cleanup;
+	Asc_OpenModule("test/a4sqp/evaluation_domain.a4c",&status);
+	CU_ASSERT_FATAL(status == 0 && zz_parse() == 0);
+	sim = SimsCreateInstance(AddSymbol(model),AddSymbol("domain"),e_normal,NULL);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(sim);
+	sys = system_build(GetSimulationRoot(sim));
+	CU_ASSERT_PTR_NOT_NULL_FATAL(sys);
+	CU_ASSERT_FATAL(slv_select_solver(sys,slv_lookup_client("A4SQP")) != -1);
+	slv_parameters_t params;
+	slv_get_parameters(sys,&params);
+	SLV_PARAM_BOOL(&params,find_param_index(&params,"safeeval")) = TRUE;
+	SLV_PARAM_BOOL(&params,find_param_index(&params,"kkt_convergence")) = TRUE;
+	slv_set_char_parameter(&SLV_PARAM_CHAR(&params,find_param_index(&params,"try_lsq")),"OFF");
+	slv_set_char_parameter(&SLV_PARAM_CHAR(&params,find_param_index(&params,"hessian")),probe ? "EXACT_OBJ" : "BFGS");
+	slv_set_parameters(sys,&params);
+	struct var_variable *x = slv_get_solvers_var_list(sys)[0];
+	struct A4SqpSystem *a4sys = slv_get_client_token(sys);
+	if(probe){
+		var_set_value(x,0);
+		CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+		CU_ASSERT(slv_solve(sys) != 0);
+		CU_ASSERT(!a4sys->status.converged);
+		CU_ASSERT_EQUAL(var_value(x),0);
+		CU_ASSERT_EQUAL(a4sys->view.obj_calc_errors,0);
+		CU_ASSERT_EQUAL(a4sys->view.obj_derivative_errors,0);
+		goto cleanup;
+	}
+	for(int start=-1; start<=0; ++start){
+		var_set_value(x,start);
+		CU_ASSERT(slv_presolve(sys) != 0);
+		CU_ASSERT(!a4sys->status.converged && !a4sys->status.calc_ok);
+		CU_ASSERT_EQUAL(a4sys->view.obj_calc_errors,start == -1);
+		CU_ASSERT_EQUAL(a4sys->view.obj_derivative_errors,start == 0);
+	}
+	var_set_value(x,4);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT_EQUAL(slv_solve(sys),0);
+	CU_ASSERT(a4sys->status.converged);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(x),1,1e-6);
+cleanup:
+	if(sys){
+		system_destroy(sys);
+		system_free_reused_mem();
+	}
+	if(sim) sim_destroy(sim);
+	solver_destroy_engines();
+	Asc_CompilerDestroy();
+}
+
+static void test_a4sqp_evaluation_domain(void){
+	a4sqp_check_evaluation_domain("evaluation_domain",0);
+	a4sqp_check_evaluation_domain("hessian_probe_domain",1);
 }
 
 static void test_a4sqp_objective_only_iterate_contract(void){
@@ -2267,6 +2385,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_qp_highs_spike) \
 	T(a4sqp_feasible_restart) \
 	T(a4sqp_second_order_correction) \
+	T(a4sqp_evaluation_domain) \
 	T(a4sqp_c_api_objective_only) \
 	T(a4sqp_basic_view_presolve) \
 	T(a4sqp_basic_solve) \

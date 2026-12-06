@@ -46,6 +46,12 @@ status, objective, violation, and CUTEst callback counts. A4SQP records its SQP
 and QP diagnostics; IPOPT fields that are not currently collected are emitted
 as `null`.
 
+For A4SQP, `termination_reason` identifies the final stop and `sqp_attempts`
+lists each attempt in execution order, including its Hessian, row scaling,
+stopping residuals and tolerances when available. An empty list occurs when
+the least-squares solver returns directly. A backend-confirmed QP limit can
+supply a `qp_limit_option`. [Reading termination reports](../TERMINATION_DIAGNOSTICS.md)
+
 ## Run A Small Comparison
 
 ```sh

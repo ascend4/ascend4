@@ -113,6 +113,46 @@ static void a4sqp_cutest_json_number(double value){
 	}
 }
 
+/* Histories are chronological. A direct least-squares return has no SQP attempts. */
+static void a4sqp_cutest_print_termination(A4SqpProblem p, int used_lsq,
+		enum A4SqpApplicationReturnStatus status){
+	struct A4SqpTermination t;
+	const char *reason = NULL;
+	if(GetA4SqpTermination(p,0,&t)){
+		reason = t.reason;
+	}else if(used_lsq){
+		reason = status == A4SqpMaximumIterationsExceeded ? "lsq_iteration_limit" : "lsq_convergence";
+	}
+	printf("\"termination_reason\":");
+	if(reason) a4sqp_cutest_json_string(reason);
+	else printf("null");
+	printf(",\"sqp_attempts\":[");
+	for(int i=1; GetA4SqpTermination(p,i,&t); ++i){
+		if(i > 1) putchar(',');
+		printf("{\"status\":%d,\"reason\":\"%s\",\"hessian\":\"%s\",\"row_scaling\":\"%s\",\"iterations\":%d",
+			(int)t.status,t.reason,t.hessian,t.row_scaling,t.iterations);
+		if(t.highs_model_status) printf(",\"highs_model_status\":%d",t.highs_model_status);
+		if(t.qp_limit_option) printf(",\"qp_limit_option\":\"%s\"",t.qp_limit_option);
+		if(t.step_evaluation_errors) printf(",\"step_evaluation_errors\":%d",t.step_evaluation_errors);
+		if(t.metrics_valid){
+			printf(",\"criterion\":\"%s\",\"feas_tol\":%.17g,\"opt_tol\":%.17g,\"step_tol\":%.17g,\"acceptable_tol\":%.17g",
+				t.criterion,t.feasibility_tolerance,t.optimality_tolerance,t.step_tolerance,t.acceptable_tolerance);
+			printf(",\"violation\":");
+			a4sqp_cutest_json_number(t.violation);
+			printf(",\"stationarity\":");
+			a4sqp_cutest_json_number(t.stationarity);
+			printf(",\"complementarity\":");
+			a4sqp_cutest_json_number(t.complementarity);
+			printf(",\"projected_gradient\":");
+			a4sqp_cutest_json_number(t.projected_gradient);
+			printf(",\"step_norm\":");
+			a4sqp_cutest_json_number(t.step_norm);
+		}
+		putchar('}');
+	}
+	printf("],");
+}
+
 static double a4sqp_cutest_inf_norm(integer n, const rp_ *v){
 	double result = 0.0;
 	integer i;
@@ -1513,6 +1553,7 @@ report:
 	);
 	printf("\"finite_var_lower\":%d,\"finite_var_upper\":%d,",finite_lower,finite_upper);
 	printf("\"jac_nnz\":%d,\"hess_nnz\":%d,",(int)ctx.nele_jac,(int)ctx.nele_hess);
+	a4sqp_cutest_print_termination(problem,used_lsq,solve_status);
 	printf("\"used_lsq\":%d,\"lsq_residuals\":%d,\"lsq_probe_status\":%d,",
 		used_lsq,
 		ctx.lsq_nres,

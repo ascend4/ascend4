@@ -11,6 +11,6 @@ struct A4SqpSystem;
 struct A4SqpView;
 
 int asc_a4sqp_build_view(struct A4SqpSystem *sys, slv_system_t server);
-int a4sqp_view_capture(struct A4SqpView *view, slv_system_t server, int safe);
+int a4sqp_view_capture(struct A4SqpSystem *sys, slv_system_t server, int safe);
 
 #endif

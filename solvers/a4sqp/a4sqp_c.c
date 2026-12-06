@@ -100,6 +100,9 @@ struct A4SqpProblemInfo {
 	A4SqpIntermediateCB intermediate_cb;
 	struct A4SqpCOptions opt;
 	struct A4SqpSolveStats stats;
+	/* Initial solve, optional AUTO scaling retry, optional BFGS restart. */
+	struct A4SqpTermination attempts[3];
+	int attempt_count;
 };
 
 #define A4SQP_OPT_INT(NAME,LABEL,PAGE,DESC,DEFAULT,LOW,HIGH,PROBLEM) \
@@ -312,6 +315,11 @@ struct A4SqpCSolve {
 	double trust_radius;
 	int has_objective;
 	int callback_error;
+	int view_valid;
+	int fd_probe_failed;
+	enum A4SqpCoreStepStatus terminal_step;
+	int terminal_highs_model_status;
+	int step_evaluation_errors;
 	int last_ls_trials;
 	double last_merit_before;
 	double last_merit_after;
@@ -1085,6 +1093,7 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 	A4SqpIndex *jcol = NULL;
 	double *jac = NULL;
 
+	solve->view_valid = 0;
 	a4sqp_view_destroy(view);
 	view->n_var = p->n;
 	view->n_rel = p->m;
@@ -1270,6 +1279,7 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 	){
 		return 1;
 	}
+	solve->view_valid = 1;
 	return 0;
 }
 
@@ -1736,12 +1746,14 @@ static int a4sqp_c_hess_fill_objective_fd(
 			!p->eval_grad_f(p->n,xp,A4SQP_TRUE,gp,solve->user_data)
 			|| !p->eval_grad_f(p->n,xm,A4SQP_TRUE,gm,solve->user_data)
 		){
+			solve->fd_probe_failed = 1;
 			solve->callback_error = 1;
 			goto cleanup;
 		}
 		for(i = 0; i < p->n; ++i){
 			double value = p->obj_scaling * (gp[i] - gm[i]) / (2.0 * h);
 			if(!isfinite(value)){
+				solve->fd_probe_failed = 1;
 				solve->callback_error = 1;
 				goto cleanup;
 			}
@@ -1877,7 +1889,7 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x)
 			A4SQP_FREE(jcol);
 			A4SQP_FREE(values);
 			A4SQP_FREE(lambda);
-			return 0;
+			return 1;
 		}
 	}
 	for(k = 0; k < p->nele_hess; ++k){
@@ -1995,6 +2007,7 @@ static int a4sqp_c_ls_evaluate(void *ctx, const real64 *x, struct A4SqpView *vie
 		return 1;
 	}
 	if(ls->solve->callback_error){
+		++ls->solve->step_evaluation_errors;
 		ls->solve->callback_error = 0;
 		return 1;
 	}
@@ -3055,6 +3068,7 @@ static int a4sqp_c_core_prepare_hessian(void *vctx, struct A4SqpStepHessian *ste
 	p = solve->problem;
 	memset(step_hess,0,sizeof(*step_hess));
 	solve->using_bfgs_fallback = 0;
+	solve->fd_probe_failed = 0;
 	if(a4sqp_c_hess_update_exact(solve,ctx->x)){
 		if(!solve->callback_error){
 			ctx->hessian_memory_error = 1;
@@ -3341,6 +3355,7 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 		memset(&line_ops,0,sizeof(line_ops));
 		memset(&line_options,0,sizeof(line_options));
 		memset(&line_result,0,sizeof(line_result));
+		solve->step_evaluation_errors = 0;
 		step_ctx.solve = solve;
 		step_ctx.x = x;
 		line_ctx.solve = solve;
@@ -3417,7 +3432,7 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 		a4sqp_c_accumulate_core_step_stats(p,&step_stats);
 		if(step_status != A4SQP_CORE_STEP_ACCEPTED){
 			if(
-				step_status == A4SQP_CORE_STEP_LINE_SEARCH_ERROR
+				step_status == A4SQP_CORE_STEP_LINE_SEARCH_ERROR && solve->view_valid
 				&& a4sqp_c_uses_exact_hessian(p)
 				&& solve->bfgs_hess.dense != NULL
 				&& solve->bfgs_hess.n == p->n
@@ -3425,6 +3440,7 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 				(void)a4sqp_dense_hessian_reset_identity(&solve->bfgs_hess,p->n,1.0);
 				memset(&step_stats,0,sizeof(step_stats));
 				memset(&line_result,0,sizeof(line_result));
+				solve->step_evaluation_errors = 0;
 				step_ctx.force_bfgs_fallback = 1;
 				step_ctx.hessian_memory_error = 0;
 				step_status = a4sqp_core_solve_step(
@@ -3447,7 +3463,22 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 				a4sqp_c_accumulate_core_step_stats(p,&step_stats);
 			}
 		}
+		if(!solve->view_valid){
+			return solve->view.obj_calc_errors || solve->view.calc_errors
+				|| solve->view.obj_derivative_errors || solve->view.derivative_errors
+				? A4SqpInvalidNumberDetected : A4SqpInsufficientMemory;
+		}
 		if(step_status != A4SQP_CORE_STEP_ACCEPTED){
+			solve->terminal_step = step_status;
+			if(step_status == A4SQP_CORE_STEP_QP_ERROR){
+				solve->terminal_highs_model_status = solve->qp.highs_model_status;
+			}
+			if(step_status == A4SQP_CORE_STEP_HESSIAN_ERROR && solve->callback_error){
+				return A4SqpInvalidNumberDetected;
+			}
+			if(step_status == A4SQP_CORE_STEP_HESSIAN_ERROR && step_ctx.hessian_memory_error){
+				return A4SqpInsufficientMemory;
+			}
 			a4sqp_c_refresh_stats(solve,iter + 1);
 			if(a4sqp_c_has_converged(solve)){
 				return A4SqpSolveSucceeded;
@@ -3463,12 +3494,6 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 				if(a4sqp_c_acceptability_satisfied(solve)){
 					return A4SqpSolvedToAcceptableLevel;
 				}
-			}
-			if(step_status == A4SQP_CORE_STEP_HESSIAN_ERROR && solve->callback_error){
-				return A4SqpInvalidNumberDetected;
-			}
-			if(step_status == A4SQP_CORE_STEP_HESSIAN_ERROR && step_ctx.hessian_memory_error){
-				return A4SqpInsufficientMemory;
 			}
 			/* Changing Jacobian row weights can mask a worsening residual.
 			 * Check for progress in the original units before the AUTO retry. */
@@ -3616,18 +3641,111 @@ static int a4sqp_c_set_retry_nominals(struct A4SqpCSolve *solve, const double *s
 }
 
 static int a4sqp_c_should_retry_auto_scaling(
-	const struct A4SqpProblemInfo *p,
+	const struct A4SqpCSolve *solve,
 	const char *original_scaleopt,
 	enum A4SqpApplicationReturnStatus status
 ){
-	if(p == NULL || original_scaleopt == NULL || !a4sqp_c_streq(original_scaleopt,"AUTO")){
+	const struct A4SqpProblemInfo *p = solve->problem;
+	if(!a4sqp_c_streq(original_scaleopt,"AUTO")){
 		return 0;
 	}
 	if(p->x_scale != NULL || p->g_scale != NULL){
 		return 0;
 	}
-	return status != A4SqpSolveSucceeded
-		&& status != A4SqpSolvedToAcceptableLevel;
+	/* An auxiliary finite-difference probe can leave the domain even though
+	 * the incumbent is valid. Retry only if feasibility restoration has a
+	 * different starting point to try. */
+	if(status == A4SqpInvalidNumberDetected && solve->terminal_step == A4SQP_CORE_STEP_HESSIAN_ERROR
+		&& solve->fd_probe_failed && solve->view_valid){
+		return p->opt.restoration && a4sqp_c_balance_outside_trust_box(&solve->view,&p->opt);
+	}
+	return status == A4SqpMaximumIterationsExceeded || status == A4SqpErrorInStepComputation;
+}
+
+static const char *a4sqp_c_termination_reason(const struct A4SqpCSolve *solve,
+		enum A4SqpApplicationReturnStatus status){
+	switch(status){
+	case A4SqpSolveSucceeded: return "converged";
+	case A4SqpSolvedToAcceptableLevel: return "acceptable";
+	case A4SqpUserRequestedStop: return "user_stop";
+	case A4SqpMaximumIterationsExceeded: return "iteration_limit";
+	case A4SqpInsufficientMemory: return "insufficient_memory";
+	case A4SqpInvalidNumberDetected:
+		if(solve->view.obj_calc_errors) return "objective_value";
+		if(solve->view.obj_derivative_errors) return "objective_gradient";
+		if(solve->view.calc_errors) return "constraint_values";
+		if(solve->view.derivative_errors) return "constraint_jacobian";
+		if(solve->fd_probe_failed) return "hessian_gradient_probe";
+		if(solve->terminal_step == A4SQP_CORE_STEP_HESSIAN_ERROR) return "hessian_evaluation";
+		return "evaluation";
+	case A4SqpErrorInStepComputation:
+		switch(solve->terminal_step){
+		case A4SQP_CORE_STEP_HESSIAN_ERROR: return "hessian_preparation";
+		case A4SQP_CORE_STEP_QP_BUILD_ERROR: return "qp_construction";
+		case A4SQP_CORE_STEP_QP_ERROR: return "qp_solve";
+		case A4SQP_CORE_STEP_LINE_SEARCH_ERROR: return "line_search";
+		default: return "step_computation";
+		}
+	default: return "unknown";
+	}
+}
+
+static enum A4SqpApplicationReturnStatus a4sqp_c_run_attempt(
+		struct A4SqpCSolve *solve, double *x, int auto_retry){
+	struct A4SqpProblemInfo *p = solve->problem;
+	enum A4SqpApplicationReturnStatus status = a4sqp_c_solve_impl(solve,x,auto_retry);
+	struct A4SqpTermination *t = &p->attempts[p->attempt_count++];
+	memset(t,0,sizeof(*t));
+	t->status = status;
+	t->attempt = p->attempt_count;
+	t->iterations = p->stats.iterations;
+	t->reason = a4sqp_c_termination_reason(solve,status);
+	strcpy(t->hessian,p->opt.hessian);
+	strcpy(t->row_scaling,p->g_scale ? "SUPPLIED" : p->opt.scaleopt);
+	if(status == A4SqpErrorInStepComputation){
+		t->step_evaluation_errors = solve->step_evaluation_errors;
+		t->highs_model_status = solve->terminal_highs_model_status;
+		t->qp_limit_option = a4sqp_qp_limit_option(t->highs_model_status);
+		if((a4sqp_c_streq(t->qp_limit_option,"qp_iteration_limit") && p->opt.qp_iteration_limit == 0)
+			|| (a4sqp_c_streq(t->qp_limit_option,"qp_time_limit") && p->opt.qp_time_limit == 0)){
+			t->qp_limit_option = NULL;
+		}
+	}
+	t->feasibility_tolerance = p->opt.feas_tol;
+	t->step_tolerance = p->opt.step_tol;
+	t->optimality_tolerance = (p->opt.kkt_convergence || p->m)
+		? fmax(p->opt.step_tol,p->opt.feas_tol) : p->opt.feas_tol;
+	t->acceptable_tolerance = p->opt.acceptable_iter > 0 ? p->opt.acceptable_tol : 0;
+	t->metrics_valid = solve->view_valid && status != A4SqpInvalidNumberDetected
+		&& status != A4SqpInsufficientMemory;
+	if(t->metrics_valid){
+		t->violation = p->stats.max_constraint_violation;
+		t->projected_gradient = p->stats.projected_gradient_inf;
+		t->stationarity = p->stats.dual_infeasibility_inf;
+		t->complementarity = p->stats.complementarity_inf;
+		t->step_norm = solve->last_step_norm;
+		if(!solve->has_objective){
+			t->criterion = "feasibility_and_step";
+		}else if(p->opt.kkt_convergence){
+			t->criterion = "kkt";
+		}else if(p->m == 0){
+			t->criterion = "projected_gradient";
+		}else if(status == A4SqpSolveSucceeded || status == A4SqpSolvedToAcceptableLevel){
+			double tol = status == A4SqpSolvedToAcceptableLevel ? t->acceptable_tolerance : t->optimality_tolerance;
+			t->criterion = t->projected_gradient <= tol ? "projected_gradient" : "small_step";
+		}else{
+			t->criterion = "projected_gradient_or_small_step";
+		}
+	}
+	return status;
+}
+
+A4SqpBool GetA4SqpTermination(A4SqpProblem p, A4SqpInt attempt, struct A4SqpTermination *record){
+	if(!p || !record || !p->attempt_count || attempt < 0 || attempt > p->attempt_count){
+		return A4SQP_FALSE;
+	}
+	*record = p->attempts[(attempt ? attempt : p->attempt_count) - 1];
+	return A4SQP_TRUE;
 }
 
 enum A4SqpApplicationReturnStatus A4SqpSolve(
@@ -3648,6 +3766,7 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 	char original_scaleopt[32];
 	int exact_restart_allowed;
 	int i;
+	if(p) p->attempt_count = 0;
 	if(p == NULL || (p->n > 0 && x == NULL)){
 		return A4SqpInvalidProblemDefinition;
 	}
@@ -3670,9 +3789,9 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
 	}
 	a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
-	status = a4sqp_c_solve_impl(&solve,x,0);
+	status = a4sqp_c_run_attempt(&solve,x,0);
 	if(
-		a4sqp_c_should_retry_auto_scaling(p,original_scaleopt,status)
+		a4sqp_c_should_retry_auto_scaling(&solve,original_scaleopt,status)
 		&& x_initial != NULL
 	){
 		const char *retry_rows = solve.retry_without_row_scaling ? "NONE" : "ROW_2NORM";
@@ -3684,7 +3803,7 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		int scaled_retry = a4sqp_c_streq(original_hessian,"BFGS_LAGRANGIAN")
 			&& a4sqp_c_set_retry_nominals(&solve,x_initial);
 		strcpy(p->opt.scaleopt,scaled_retry ? "ROW_2NORM_T5" : retry_rows);
-		status = a4sqp_c_solve_impl(&solve,x,1);
+		status = a4sqp_c_run_attempt(&solve,x,1);
 	}
 	if(
 		exact_restart_allowed
@@ -3706,13 +3825,13 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		if(lag_retry && a4sqp_c_set_retry_nominals(&solve,x_initial)){
 			strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
 		}
-		status = a4sqp_c_solve_impl(&solve,x,0);
+		status = a4sqp_c_run_attempt(&solve,x,0);
 		strcpy(p->opt.hessian,original_hessian);
 	}else{
 		strcpy(p->opt.hessian,original_hessian);
 	}
 	strcpy(p->opt.scaleopt,original_scaleopt);
-	if(g != NULL && p->m > 0 && solve.view.rel_residual != NULL){
+	if(g != NULL && solve.view_valid && p->m > 0){
 		for(i = 0; i < p->m; ++i){
 			g[i] = solve.view.rel_residual[i];
 		}
@@ -3735,7 +3854,7 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 			mult_x_U[i] = 0.0;
 		}
 	}
-	if(solve.view.n_var >= 0){
+	if(solve.view_valid){
 		double maxvio = 0.0;
 		p->stats.objective = solve.has_objective ? solve.view.obj_value : 0.0;
 		p->stats.merit_after = solve.last_merit_after;

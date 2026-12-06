@@ -137,6 +137,12 @@ cleanup:
 	return fitted;
 }
 
+const char *a4sqp_qp_limit_option(int model_status){
+	if(model_status == kHighsModelStatusTimeLimit) return "qp_time_limit";
+	if(model_status == kHighsModelStatusIterationLimit) return "qp_iteration_limit";
+	return NULL;
+}
+
 void a4sqp_qp_init(struct A4SqpQp *qp){
 	if(qp == NULL){
 		return;

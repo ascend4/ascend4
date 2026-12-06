@@ -54,6 +54,8 @@ struct A4SqpQp {
 	real64 objective_value;
 };
 
+const char *a4sqp_qp_limit_option(int highs_model_status);
+
 struct A4SqpQpSpikeResult {
 	int highs_status;
 	int highs_model_status;

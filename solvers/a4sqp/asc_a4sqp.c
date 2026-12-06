@@ -128,9 +128,10 @@ static int a4sqp_x_push_to_ascend(struct A4SqpSystem *sys, const real64 *x){
 	if(sys == NULL || x == NULL || sys->view.vars == NULL || sys->view.n_var != sys->x_n){
 		return 1;
 	}
+	/* A probe can pass a temporary vector. The SQP core owns sys->x during
+	 * the solve and decides which trial becomes the next iterate. */
 	for(i = 0; i < sys->view.n_var; ++i){
 		var_set_value((struct var_variable *)sys->view.vars[i],x[i]);
-		sys->x[i] = x[i];
 	}
 	return 0;
 }
@@ -355,7 +356,7 @@ static A4SqpBool asc_a4sqp_eval_f(
 	if(ctx == NULL || ctx->sys == NULL || obj_value == NULL){
 		return A4SQP_FALSE;
 	}
-	if(asc_a4sqp_refresh_view(ctx,n,x,new_x)){
+	if(asc_a4sqp_refresh_view(ctx,n,x,new_x) || ctx->sys->view.obj_calc_errors){
 		return A4SQP_FALSE;
 	}
 	*obj_value = ctx->sys->view.obj != NULL ? ctx->sys->view.obj_value : 0.0;
@@ -374,7 +375,8 @@ static A4SqpBool asc_a4sqp_eval_grad_f(
 	if(ctx == NULL || ctx->sys == NULL || grad_f == NULL){
 		return A4SQP_FALSE;
 	}
-	if(asc_a4sqp_refresh_view(ctx,n,x,new_x)){
+	if(asc_a4sqp_refresh_view(ctx,n,x,new_x) || ctx->sys->view.obj_calc_errors
+		|| ctx->sys->view.obj_derivative_errors){
 		return A4SQP_FALSE;
 	}
 	for(i = 0; i < ctx->sys->view.n_var; ++i){
@@ -396,7 +398,7 @@ static A4SqpBool asc_a4sqp_eval_g(
 	if(ctx == NULL || ctx->sys == NULL || g == NULL){
 		return A4SQP_FALSE;
 	}
-	if(asc_a4sqp_refresh_view(ctx,n,x,new_x) || m != ctx->sys->view.n_rel){
+	if(asc_a4sqp_refresh_view(ctx,n,x,new_x) || m != ctx->sys->view.n_rel || ctx->sys->view.calc_errors){
 		return A4SQP_FALSE;
 	}
 	for(i = 0; i < ctx->sys->view.n_rel; ++i){
@@ -427,7 +429,7 @@ static A4SqpBool asc_a4sqp_eval_jac_g(
 	if(values != NULL && asc_a4sqp_refresh_view(ctx,n,x,new_x)){
 		return A4SQP_FALSE;
 	}
-	if(m != sys->view.n_rel || nele_jac != sys->view.jac_nnz){
+	if(sys->view.derivative_errors || m != sys->view.n_rel || nele_jac != sys->view.jac_nnz){
 		return A4SQP_FALSE;
 	}
 	for(row = 0; row < sys->view.n_rel; ++row){
@@ -667,6 +669,7 @@ static int asc_a4sqp_set_core_options(A4SqpProblem problem, struct A4SqpSystem *
 			return 1;
 		}
 		if(!ok){
+			ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP rejected solver option %s.",info.keyword);
 			return 1;
 		}
 	}
@@ -1032,6 +1035,8 @@ static int asc_a4sqp_lsq_progress(void *userdata, const struct A4SqpLsqIteration
 	return 0;
 }
 
+static int asc_a4sqp_check_evaluations(struct A4SqpSystem *sys, const char *where);
+
 static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys){
 	const char *mode_name;
 	const char *projection_name;
@@ -1095,6 +1100,7 @@ static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys)
 	}
 	weights = ASC_NEW_ARRAY_OR_NULL(real64,lsq->nresiduals);
 	if(weights == NULL){
+		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP could not allocate weights for %lu least-squares residuals.",lsq->nresiduals);
 		return 1;
 	}
 	for(i = 0; i < lsq->nresiduals; ++i){
@@ -1114,6 +1120,7 @@ static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys)
 		projection_cols = ASC_NEW_ARRAY_OR_NULL(int32,lsq->nprojected);
 		projection_sindex = ASC_NEW_ARRAY_OR_NULL(int,lsq->nprojected);
 		if(projection_cols == NULL || projection_sindex == NULL){
+			ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP could not allocate indices for %lu projected variables.",lsq->nprojected);
 			ASC_FREE(weights);
 			ASC_FREE(projection_cols);
 			ASC_FREE(projection_sindex);
@@ -1122,6 +1129,7 @@ static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys)
 		for(i = 0; i < lsq->nprojected; ++i){
 			int col = asc_a4sqp_lsq_col_from_sindex(&sys->view,lsq->projected_sindex[i]);
 			if(col < 0){
+				ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP could not map projected variable %d to a solver column.",lsq->projected_sindex[i]);
 				ASC_FREE(weights);
 				ASC_FREE(projection_cols);
 				ASC_FREE(projection_sindex);
@@ -1233,6 +1241,7 @@ static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys)
 	sys->last_step_norm = stats.step_norm;
 	sys->last_regularization_size = stats.lambda;
 	if(status == A4SQP_LSQ_SOLVED){
+		if(asc_a4sqp_check_evaluations(sys,"returned point")) return 1;
 		sys->status.converged = TRUE;
 		sys->status.diverged = FALSE;
 		sys->status.iteration_limit_exceeded = FALSE;
@@ -1240,19 +1249,44 @@ static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys)
 		asc_a4sqp_report_view(sys);
 		return 0;
 	}
-	if(status == A4SQP_LSQ_MAX_ITER || status == A4SQP_LSQ_LINEAR_ERROR){
-		ERROR_REPORTER_HERE(ASC_PROG_NOTE,
-			"A4SQP least-squares attempt using %s did not converge; falling back to SQP.",
-			mode_name
-		);
-		return -1;
+	const char *reason;
+	switch(status){
+	case A4SQP_LSQ_MAX_ITER:
+		reason = stats.iterations >= options.max_iter ? "iteration limit reached" : "progress stalled";
+		break;
+	case A4SQP_LSQ_LINEAR_ERROR: reason = "linear step failed"; break;
+	case A4SQP_LSQ_EVAL_ERROR: reason = "model evaluation failed"; break;
+	default: reason = "invalid least-squares setup or unavailable workspace"; break;
 	}
-	ERROR_REPORTER_HERE(ASC_PROG_WARNING,
-		"A4SQP least-squares attempt using %s failed with status %d; falling back to SQP.",
-		mode_name,
-		(int)status
-	);
+	ERROR_REPORTER_NOLINE(ASC_USER_NOTE,"A4SQP least squares (%s) stopped after %d iterations (%s). Continuing with SQP from the returned point.",
+		mode_name,stats.iterations,reason);
 	return -1;
+}
+
+/* Safe evaluation can supply a finite placeholder. The view's error flags
+ * still invalidate the value or derivative at the returned point. */
+static int asc_a4sqp_check_evaluations(struct A4SqpSystem *sys, const char *where){
+	const struct A4SqpView *v = &sys->view;
+	const char *quantity;
+	struct rel_relation *rel;
+	if(v->obj_calc_errors || v->obj_derivative_errors){
+		quantity = v->obj_calc_errors ? "objective value" : "objective gradient";
+		rel = v->obj;
+	}else if(v->calc_errors || v->derivative_errors){
+		quantity = v->calc_errors ? "constraint value" : "constraint derivative";
+		rel = v->calc_errors ? sys->first_value_error : sys->first_derivative_error;
+	}else{
+		return 0;
+	}
+	char *name = rel_make_name(sys->server,rel);
+	ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP could not evaluate the %s of '%s' at the %s. Check the expression's domain and variable values.",
+		quantity,name ? name : "?",where);
+	ASC_FREE(name);
+	sys->status.ok = FALSE;
+	sys->status.calc_ok = FALSE;
+	sys->status.converged = FALSE;
+	sys->status.ready_to_solve = FALSE;
+	return 1;
 }
 
 static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
@@ -1304,26 +1338,7 @@ static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 		return 1;
 	}
 
-	if(sys->view.calc_errors > 0){
-		sys->status.ok = FALSE;
-		sys->status.calc_ok = FALSE;
-		sys->status.ready_to_solve = FALSE;
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,
-			"A4SQP encountered residual evaluation errors in %ld relation(s).",
-			(long)sys->view.calc_errors
-		);
-		asc_a4sqp_report_view(sys);
-		return 1;
-	}
-
-	if(sys->view.derivative_errors > 0){
-		sys->status.ok = FALSE;
-		sys->status.calc_ok = FALSE;
-		sys->status.ready_to_solve = FALSE;
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,
-			"A4SQP encountered derivative evaluation errors in %ld relation(s).",
-			(long)sys->view.derivative_errors
-		);
+	if(asc_a4sqp_check_evaluations(sys,"starting point")){
 		asc_a4sqp_report_view(sys);
 		return 1;
 	}
@@ -1339,6 +1354,7 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 	struct A4SqpSystem *sys = (struct A4SqpSystem *)asys;
 	struct A4SqpAscendProblemCtx ctx;
 	struct A4SqpSolveStats stats;
+	struct A4SqpTermination termination;
 	A4SqpProblem problem = NULL;
 	enum A4SqpApplicationReturnStatus solve_status;
 	real64 obj_value = 0.0;
@@ -1402,7 +1418,14 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 		return 1;
 	}
 	ctx.problem = problem;
-	asc_a4sqp_set_core_options(problem,sys);
+	if(asc_a4sqp_set_core_options(problem,sys)){
+		sys->status.ok = FALSE;
+		sys->status.ready_to_solve = FALSE;
+		FreeA4SqpProblem(problem);
+		ASC_FREE(g);
+		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP could not apply the solver options.");
+		return 1;
+	}
 	if(!SetA4SqpProblemScaling(problem,1.0,sys->view.var_scale,sys->view.rel_scale)){
 		sys->status.ok = FALSE;
 		sys->status.calc_ok = FALSE;
@@ -1414,6 +1437,7 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 	SetA4SqpIntermediateCallback(problem,asc_a4sqp_intermediate_cb);
 	solve_status = A4SqpSolve(problem,sys->x,g,&obj_value,NULL,NULL,NULL,&ctx);
 	GetA4SqpSolveStatistics(problem,&stats);
+	int have_termination = GetA4SqpTermination(problem,0,&termination);
 	asc_a4sqp_apply_solve_stats(sys,&stats);
 	FreeA4SqpProblem(problem);
 	if(a4sqp_x_push_to_ascend(sys,sys->x) || asc_a4sqp_build_view(sys,server)){
@@ -1427,15 +1451,22 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 	asc_a4sqp_report_view(sys);
 	ASC_FREE(g);
 
+	if((solve_status == A4SqpSolveSucceeded || solve_status == A4SqpSolvedToAcceptableLevel
+		|| solve_status == A4SqpInvalidNumberDetected) && asc_a4sqp_check_evaluations(sys,"returned point")){
+		return 1;
+	}
+	if(have_termination){
+		asc_a4sqp_report_termination(sys,&termination);
+	}else{
+		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP could not start the solve (%s).",
+			solve_status == A4SqpInsufficientMemory ? "insufficient memory" : "invalid problem");
+	}
 	if(solve_status == A4SqpSolveSucceeded || solve_status == A4SqpSolvedToAcceptableLevel){
 		sys->status.converged = TRUE;
 		sys->status.diverged = FALSE;
 		sys->status.iteration_limit_exceeded = FALSE;
 		sys->status.ready_to_solve = FALSE;
 		sys->solved_acceptable = solve_status == A4SqpSolvedToAcceptableLevel;
-		if(sys->solved_acceptable){
-			ERROR_REPORTER_HERE(ASC_PROG_NOTE,"A4SQP stopped at acceptable level.");
-		}
 		return 0;
 	}
 	if(solve_status == A4SqpMaximumIterationsExceeded){
@@ -1443,25 +1474,20 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 		sys->status.diverged = FALSE;
 		sys->status.iteration_limit_exceeded = TRUE;
 		sys->status.ready_to_solve = FALSE;
-		ERROR_REPORTER_HERE(ASC_PROG_WARNING,
-			"A4SQP reached the maximum iteration count before satisfying convergence tests."
-		);
 		return 0;
 	}
 	if(solve_status == A4SqpInvalidNumberDetected){
 		sys->status.ok = FALSE;
 		sys->status.calc_ok = FALSE;
 		sys->status.ready_to_solve = FALSE;
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP callback evaluation failed or returned an invalid number.");
 		return 1;
 	}
-	{
-		sys->status.converged = FALSE;
-		sys->status.diverged = TRUE;
-		sys->status.ready_to_solve = FALSE;
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP core solve failed with status %d.",(int)solve_status);
-		return 1;
-	}
+	sys->status.ok = FALSE;
+	sys->status.converged = FALSE;
+	sys->status.panic = solve_status == A4SqpUserRequestedStop;
+	sys->status.diverged = solve_status == A4SqpDivergingIterates;
+	sys->status.ready_to_solve = FALSE;
+	return 1;
 }
 
 static int a4sqp_iterate(slv_system_t server, SlvClientToken asys){

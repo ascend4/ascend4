@@ -7,6 +7,9 @@
 #include "a4sqp_view.h"
 
 #include "asc_a4sqp_adapter.h"
+#include "asc_a4sqp_internal.h"
+
+#include <math.h>
 
 #include <ascend/system/relman.h>
 #include <ascend/system/rel.h>
@@ -163,7 +166,7 @@ static void a4sqp_view_capture_vars(struct A4SqpView *view){
 	}
 }
 
-static void a4sqp_view_capture_rels(struct A4SqpView *view, int safe){
+static void a4sqp_view_capture_rels(struct A4SqpView *view, int safe, struct rel_relation **first_error){
 	int32 i;
 	for(i = 0; i < view->n_rel; ++i){
 		int32 calc_ok = 0;
@@ -178,13 +181,14 @@ static void a4sqp_view_capture_rels(struct A4SqpView *view, int safe){
 		}
 		view->rel_nominal[i] = rel_nominal(rel);
 		view->rel_residual[i] = relman_eval(rel,&calc_ok,safe);
-		if(!calc_ok){
+		if(!calc_ok || !isfinite(view->rel_residual[i])){
+			if(view->calc_errors == 0) *first_error = rel;
 			++view->calc_errors;
 		}
 	}
 }
 
-static int a4sqp_view_capture_jacobian(struct A4SqpView *view, int safe){
+static int a4sqp_view_capture_jacobian(struct A4SqpView *view, int safe, struct rel_relation **first_error){
 	int32 i;
 	int32 nnz = 0;
 	real64 *row_derivs = NULL;
@@ -216,6 +220,7 @@ static int a4sqp_view_capture_jacobian(struct A4SqpView *view, int safe){
 		struct rel_relation *rel = (struct rel_relation *)view->rels[i];
 		int err = relman_diff2_rev(rel,&vfilter,row_derivs,row_vars,&count,safe);
 		if(err){
+			if(view->derivative_errors == 0) *first_error = rel;
 			++view->derivative_errors;
 			count = 0;
 		}
@@ -232,7 +237,7 @@ static int a4sqp_view_capture_jacobian(struct A4SqpView *view, int safe){
 	}
 
 	view->jac_nnz = nnz;
-	if(nnz > 0){
+	if(nnz > 0 && view->derivative_errors == 0){
 		view->jac_col_index = A4SQP_NEW_ARRAY_OR_NULL(int32,nnz);
 		view->jac_col_sindex = A4SQP_NEW_ARRAY_OR_NULL(int32,nnz);
 		view->jac_value = A4SQP_NEW_ARRAY_OR_NULL(real64,nnz);
@@ -251,20 +256,28 @@ static int a4sqp_view_capture_jacobian(struct A4SqpView *view, int safe){
 			int32 count = 0;
 			struct rel_relation *rel = (struct rel_relation *)view->rels[i];
 			int err = relman_diff2_rev(rel,&vfilter,row_derivs,row_vars,&count,safe);
-				if(err){
-					count = 0;
+			for(j = 0; !err && j < count; ++j){
+				int32 col = a4sqp_view_find_var_index(view,row_vars[j]);
+				if(col < 0) continue;
+				if(nnz >= view->jac_row_start[i+1] || !isfinite(row_derivs[j])){
+					err = 1;
+					break;
 				}
-				for(j = 0; j < count; ++j){
-					int32 col = a4sqp_view_find_var_index(view,row_vars[j]);
-					if(col < 0){
-						continue;
-					}
-					view->jac_col_sindex[nnz] = row_vars[j];
-					view->jac_col_index[nnz] = col;
-					view->jac_value[nnz] = row_derivs[j];
-					++nnz;
-				}
+				view->jac_col_sindex[nnz] = row_vars[j];
+				view->jac_col_index[nnz] = col;
+				view->jac_value[nnz++] = row_derivs[j];
+			}
+			if(err || nnz != view->jac_row_start[i+1]){
+				*first_error = rel;
+				++view->derivative_errors;
+				break;
+			}
 		}
+	}
+	if(view->derivative_errors){
+		/* Scaling also reads these ranges. Hide any partially filled rows. */
+		view->jac_nnz = view->jac_max_row_nnz = 0;
+		for(i = 0; i <= view->n_rel; ++i) view->jac_row_start[i] = 0;
 	}
 
 	A4SQP_FREE(row_derivs);
@@ -298,7 +311,7 @@ static int a4sqp_view_capture_objective(struct A4SqpView *view, int safe){
 		obj_sign = -1.0;
 	}
 	view->obj_value = obj_sign * relman_eval((struct rel_relation *)view->obj,&calc_ok,safe);
-	if(!calc_ok){
+	if(!calc_ok || !isfinite(view->obj_value)){
 		++view->obj_calc_errors;
 		return 0;
 	}
@@ -326,6 +339,10 @@ static int a4sqp_view_capture_objective(struct A4SqpView *view, int safe){
 	for(i = 0; i < count; ++i){
 		int32 col = a4sqp_view_find_var_index(view,vars[i]);
 		if(col >= 0){
+			if(!isfinite(derivs[i])){
+				++view->obj_derivative_errors;
+				break;
+			}
 			view->obj_gradient[col] = obj_sign * derivs[i];
 		}
 	}
@@ -335,12 +352,14 @@ static int a4sqp_view_capture_objective(struct A4SqpView *view, int safe){
 	return 0;
 }
 
-int a4sqp_view_capture(struct A4SqpView *view, slv_system_t server, int safe){
+int a4sqp_view_capture(struct A4SqpSystem *sys, slv_system_t server, int safe){
 	struct var_variable **vars;
-	if(view == NULL || server == NULL){
+	if(sys == NULL || server == NULL){
 		return 1;
 	}
 
+	struct A4SqpView *view = &sys->view;
+	sys->first_value_error = sys->first_derivative_error = NULL;
 	a4sqp_view_destroy(view);
 	vars = slv_get_solvers_var_list(server);
 	view->rels = (void **)slv_get_solvers_rel_list(server);
@@ -361,8 +380,8 @@ int a4sqp_view_capture(struct A4SqpView *view, slv_system_t server, int safe){
 	}
 
 	a4sqp_view_capture_vars(view);
-	a4sqp_view_capture_rels(view,safe);
-	if(a4sqp_view_capture_jacobian(view,safe)){
+	a4sqp_view_capture_rels(view,safe,&sys->first_value_error);
+	if(a4sqp_view_capture_jacobian(view,safe,&sys->first_derivative_error)){
 		a4sqp_view_destroy(view);
 		return 1;
 	}
