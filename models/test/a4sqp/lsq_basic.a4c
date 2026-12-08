@@ -44,6 +44,24 @@ METHOD on_load;
 END on_load;
 END lsq_basic_dense_qr;
 
+MODEL lsq_small_residual;
+	x IS_A solver_var;
+	obj: MINIMIZE (1000*x - 1e-8)^2;
+METHODS
+METHOD on_load;
+	x := 0;
+	SOLVER A4SQP;
+	OPTION try_lsq 'GAUSS';
+	OPTION lsq_scaled_stationarity FALSE;
+	OPTION feas_tol 1e-7;
+END on_load;
+
+METHOD self_test;
+	(* The initial objective is only 1e-16, but its gradient is -2e-5. *)
+	ASSERT abs(2000*(1000*x - 1e-8)) <= 1e-7;
+END self_test;
+END lsq_small_residual;
+
 MODEL lsq_projected_rational;
 	a, b, c, d IS_A solver_var;
 	t[1..8], y[1..8] IS_A real_constant;

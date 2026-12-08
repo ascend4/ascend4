@@ -2238,6 +2238,11 @@ static void test_a4sqp_lsq_dense_qr_solve(void){
 	);
 }
 
+static void test_a4sqp_lsq_small_residual(void){
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_small_residual","sim_lsq_small_residual"),0);
+}
+
 static void test_a4sqp_lsq_projected_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c","lsq_projected_rational","sim_lsq_projected"),
@@ -2399,6 +2404,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_bqp1var_solve) \
 	T(a4sqp_lsq_basic_solve) \
 	T(a4sqp_lsq_dense_qr_solve) \
+	T(a4sqp_lsq_small_residual) \
 	T(a4sqp_projected_newton_step) \
 	T(a4sqp_projected_newton_native) \
 	T(a4sqp_lsq_continuation) \
