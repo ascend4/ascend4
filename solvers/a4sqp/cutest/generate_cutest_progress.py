@@ -7,7 +7,6 @@ import argparse
 import csv
 import os
 import pathlib
-import re
 import sys
 from collections import Counter, OrderedDict, defaultdict
 
@@ -41,9 +40,7 @@ OUTCOME_CODES: dict[str, tuple[str, str, str]] = {
     "other_solver_status": ("21", "🔴", "other NLopt/SLSQP status"),
 }
 UNKNOWN_OUTCOME = ("?", "🔴", "unclassified outcome")
-MASTSIF_GITHUB_MIRROR_URL = "https://github.com/optimizers/mastsif-mirror/blob/master"
-MASTSIF_BITBUCKET_URL = "https://bitbucket.org/optrove/sif/src/HEAD"
-MASTSIF_DIR = pathlib.Path(os.environ.get("MASTSIF", "/home/john/MASTSIF"))
+SIF_SOURCE_URL = "https://github.com/ralna/SIF/blob/master"
 
 OBJECTIVE_CLASS_LABELS = {
     "C": "constant objective",
@@ -136,13 +133,6 @@ def markdown_cell(value: object) -> str:
 
 def markdown_link(label: str, target: str) -> str:
     return f"[{markdown_cell(label)}]({target})"
-
-
-def source_view_url(url: str) -> str:
-    """Prefer browser-friendly source URLs over direct raw download URLs."""
-    if "bitbucket.org/optrove/sif/raw/HEAD/" in url:
-        return url.replace("/raw/HEAD/", "/src/HEAD/")
-    return url
 
 
 def markdown_table(headers: list[str], rows: list[list[object]]) -> str:
@@ -281,43 +271,10 @@ def local_a4c_map() -> dict[str, pathlib.Path]:
     return models
 
 
-def mastsif_source_links() -> dict[str, str]:
-    """Read the local MASTSIF index and map problem names to source URLs.
-
-    The local MASTSIF checkout is the file source used by SIFDecode/CUTEst.
-    Some locally available problems are newer than the GitHub mastsif-mirror
-    snapshot, so blindly linking to that mirror creates dead links.  The
-    MASTSIF index records the upstream `optrove/sif` URL for each SIF file;
-    use that when available and fall back to the GitHub mirror only when the
-    local index is absent.
-    """
-    index = MASTSIF_DIR / "mastsif.html"
-    links: dict[str, str] = {}
-    if not index.exists():
-        return links
-    pattern = re.compile(
-        r"<b>\s*([^<\s]+)\s*</b>.*?href=\"([^\"]+\.SIF)\"",
-        re.IGNORECASE | re.DOTALL,
-    )
-    text = index.read_text(encoding="utf-8", errors="replace")
-    for problem, url in pattern.findall(text):
-        links[problem.upper()] = source_view_url(url)
-    return links
-
-
-def problem_sif_url(problem: str, sif_links: dict[str, str]) -> str:
-    problem_key = problem.upper()
-    if problem_key in sif_links:
-        return sif_links[problem_key]
-    if (MASTSIF_DIR / f"{problem}.SIF").exists():
-        return f"{MASTSIF_BITBUCKET_URL}/{problem}.SIF"
-    return f"{MASTSIF_GITHUB_MIRROR_URL}/{problem}.SIF"
-
-
 def problem_label(
-    problem: str, a4c_models: dict[str, pathlib.Path], sif_links: dict[str, str], report_dir: pathlib.Path
+    problem: str, a4c_models: dict[str, pathlib.Path], report_dir: pathlib.Path
 ) -> str:
-    sif_link = markdown_link(problem, problem_sif_url(problem, sif_links))
+    sif_link = markdown_link(problem, f"{SIF_SOURCE_URL}/{problem.upper()}.SIF")
     a4c_path = a4c_models.get(problem.upper())
     if a4c_path is None:
         return sif_link
@@ -395,14 +352,13 @@ def problem_matrix(
                 meta[key] = row[key]
 
     a4c_models = local_a4c_map()
-    sif_links = mastsif_source_links()
 
     matrix: list[list[object]] = []
     for problem in problem_order:
         meta = problem_lookup_metadata(problem, problem_metadata, problem_meta)
         category = problem_category(meta.get("classification", ""))
         values: list[object] = [
-            problem_label(problem, a4c_models, sif_links, report_dir),
+            problem_label(problem, a4c_models, report_dir),
             category,
             meta.get("classification", ""),
             meta.get("n", ""),

@@ -4,7 +4,7 @@ Before the retry changes below, from the published starts the exact-Lagrangian A
 
 ## DEMBO7 and engineering nominals
 
-The native ASCEND model has five membrane sections with a shared performance equation, two composition fractions and a molar flow per section. The parent connects the sections through six one-sided balances. The SIF describes a seven-stage process and encodes five repeated performance relations. The port adopts mol/s as the rate basis because the SIF supplies numerical flows without a physical rate unit. The original bounds make all denominators strictly positive, so clearing them preserves the feasible set. A bounded score and its defining equation represent the SIF's ranged objective row, adding one dependent scalar to the original 16 decisions. [ASCEND model](../../models/test/a4sqp/dembo7.a4c) · [DEMBO7.SIF](https://bitbucket.org/optrove/sif/src/HEAD/DEMBO7.SIF)
+The native ASCEND model has five membrane sections with a shared performance equation, two composition fractions and a molar flow per section. The parent connects the sections through six one-sided balances. The SIF describes a seven-stage process and encodes five repeated performance relations. The port adopts mol/s as the rate basis because the SIF supplies numerical flows without a physical rate unit. The original bounds make all denominators strictly positive, so clearing them preserves the feasible set. A bounded score and its defining equation represent the SIF's ranged objective row, adding one dependent scalar to the original 16 decisions. [ASCEND model](../../models/test/a4sqp/dembo7.a4c) · [DEMBO7.SIF](https://github.com/ralna/SIF/blob/master/DEMBO7.SIF)
 
 Run `./a4 run models/test/a4sqp/dembo7.a4c` to solve the model and execute its self-test. The following native controls use the same published start, variable bounds, score nominal of 200 and Lagrangian BFGS. Only the six rate nominals and the algebraic form of the inequalities vary. The objective and residuals in the table come from the original CUTEst callbacks.
 
@@ -44,7 +44,7 @@ On the supplied model the fractions have nominal one and the six flow nominals a
 
 ## CRESC4, CRESC50 and CRESC100
 
-These problems minimize the area of a crescent containing four, fifty or one hundred points. Each starts the first circle centre at (−40, 5). The standard exact profile returns that starting vector on all three, each with eleven QP solves and eleven line-search failures in the final attempt. Original maximum constraint violations are 1715.29, 1711.82 and 1707.30 respectively. Enabling second-order correction gives the same endpoints. [CRESC4.SIF](https://bitbucket.org/optrove/sif/src/HEAD/CRESC4.SIF)
+These problems minimize the area of a crescent containing four, fifty or one hundred points. Each starts the first circle centre at (−40, 5). The standard exact profile returns that starting vector on all three, each with eleven QP solves and eleven line-search failures in the final attempt. Original maximum constraint violations are 1715.29, 1711.82 and 1707.30 respectively. Enabling second-order correction gives the same endpoints. [CRESC4.SIF](https://github.com/ralna/SIF/blob/master/CRESC4.SIF)
 
 The first full CRESC4 trial reduces maximum original violation from 1715.29 to 1612.94. Its starting elastic merit is 18240.66. With the base point's Jacobian row weights, the trial merit falls to 17128.61. Recomputing the weights at the trial point gives 29808.15, so the line search rejects it. At one eighth of the step the corresponding merits are 17899.13 and 20987.56. The QP predicts a decrease using one set of weights and the line search measures it using another. [Row scaling](a4sqp_scale.c) · [Merit line search](a4sqp_core.c)
 
@@ -73,7 +73,7 @@ Across all 20 QO and OO cases, raising the initial penalty from 100 to 10000 red
 | FLETCHER | At the all-ones start a violated equality has zero gradient. Moving the first starting coordinate to 0.9 gives a verified exact solve. Test constraint curvature and both signs of an escape direction when first-order restoration stalls. |
 | DNIEPER | Lagrangian BFGS reaches violation 1.16e-6 but stationarity 5.63 after 200 iterations. Exact Lagrangian curvature converges in six iterations, and the exact-objective profile passes too. This case can test improvements to the BFGS approximation of objective curvature. |
 
-The earlier QO study records the analytical degeneracy, reference-angle control and multiplier fits. [QO experiments](CUTEST_QO.md#four-remaining-qo-cases) · [BURKEHAN.SIF](https://bitbucket.org/optrove/sif/src/HEAD/BURKEHAN.SIF)
+The earlier QO study records the analytical degeneracy, reference-angle control and multiplier fits. [QO experiments](CUTEST_QO.md#four-remaining-qo-cases) · [BURKEHAN.SIF](https://github.com/ralna/SIF/blob/master/BURKEHAN.SIF)
 
 ## Solver retries on the original QO problems
 

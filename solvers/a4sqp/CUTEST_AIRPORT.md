@@ -1,6 +1,6 @@
 # AIRPORT and feasibility at an objective-stationary start
 
-AIRPORT places 42 sites inside disks around Brazilian cities. Its SIF squares the horizontal and vertical separations for each unordered city pair. For city centre $c_i$, site $p_i$ and tabulated value $R_i$, the constraint is $\|p_i-c_i\|^2\le R_i$. All 84 coordinates have bounds $[-10,10]$ and start at zero. The native model uses one reusable site model per city and a table of the original data. [SIF](https://bitbucket.org/optrove/sif/src/HEAD/AIRPORT.SIF) · [ASCEND model](../../models/test/a4sqp/airport.a4c)
+AIRPORT places 42 sites inside disks around Brazilian cities. Its SIF squares the horizontal and vertical separations for each unordered city pair. For city centre $c_i$, site $p_i$ and tabulated value $R_i$, the constraint is $\|p_i-c_i\|^2\le R_i$. All 84 coordinates have bounds $[-10,10]$ and start at zero. The native model uses one reusable site model per city and a table of the original data. [SIF](https://github.com/ralna/SIF/blob/master/AIRPORT.SIF) · [ASCEND model](../../models/test/a4sqp/airport.a4c)
 
 ## Independent reference
 
