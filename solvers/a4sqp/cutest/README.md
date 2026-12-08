@@ -112,14 +112,14 @@ Useful environment/option overrides:
   The separate `scaleopt` option controls row scaling.
 - `--try-lsq OFF|GAUSS|LM|AUTO|PROJECTED_NEWTON|CONTINUATION` or `A4SQP_TRY_LSQ=...` controls the experimental
   CUTEst objective-group least-squares path. The runner default is `LM`, but
-  only compatible unconstrained sum-of-squares problems use it; other problems
-  fall back to the ordinary NLP/SQP path.
+  the LM pre-solve applies only to compatible unconstrained sum-of-squares
+  problems. Constrained problems start with ordinary SQP.
   Both projected Newton modes require an explicit affine block
   (`--lsq-affine-vars`) and request the exact objective Hessian through
   `CUTEST_udh`. `CONTINUATION` adds a decreasing all-variable penalty,
   a sinh coordinate map and a trust region. It requires an A4SQP build
   with LAPACK. [Matched results](../CUTEST_DIAMON.md#continuation-in-the-shared-core)
-- `--try-lsq AUTO` is a CUTEst driver experiment. It starts with ordinary LM.
+- On eligible unconstrained fits, `--try-lsq AUTO` starts with ordinary LM.
   Discovery is eligible on unbounded exact-Hessian LSQ runs with LAPACK, dense QR,
   no declared affine variables and at least 1,000 residuals or 200,000 dense
   Jacobian entries. Only a stalled or iteration-limited LM run with iterations
@@ -127,6 +127,14 @@ Useful environment/option overrides:
   tests the signed residuals at two anchors. A validated block permits
   continuation from the published start with the remaining iteration budget.
   For a successful solve the driver prints the direct continuation options.
+- On constrained fits, `--try-lsq AUTO` can retry an iteration-limit or step
+  failure when all constraints are linear and both scaling policies are AUTO.
+  The driver checks for weighted square groups and a zero-start variable whose
+  nominal can be inferred from a two-variable balance. An eligible retry uses
+  at most 64 additional major iterations and 64 residual-Jacobian evaluations.
+  The JSON records `constrained_lsq_screened`, `constrained_lsq_jacobians` and
+  `constrained_lsq_accepted`. An accepted retry also retains the original SQP
+  attempt history in `ordinary_sqp`. [ANTWERP study](../CUTEST_ANTWERP.md)
 - `--lsq-discovery-mib N` (`A4SQP_LSQ_DISCOVERY_MIB`) sets the budget
   for estimated discovery workspace. The default is 512 MiB per solve. Zero
   disables discovery. The in-process probe checks the estimate before allocating
@@ -189,9 +197,9 @@ shim reaches into CUTEst's internal `CUTEST_data_global` and
 `CUTEST_work_global(1)` structures after setup, verifies that objective groups
 are square/L2 groups with positive scale, and exposes the pre-square group
 arguments as residuals to A4SQP's existing LSQ core. If the probe fails, the
-driver falls back to the ordinary NLP C API path. The driver fail-fast checks
-`try_lsq`, unconstrained/no-objective status, and the CUTEst classification
-letter before calling the internal group shim.
+driver falls back to the ordinary NLP C API path. The unconstrained pre-solve checks
+`try_lsq`, objective availability and the CUTEst classification letter before
+calling the internal group shim.
 
 Acceptable convergence is disabled by default. Use `--acceptable-iter 5` for an
 IPOPT-like relaxed profile that reports `A4SqpSolvedToAcceptableLevel` on
