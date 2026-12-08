@@ -560,7 +560,7 @@ double safe_sinh_D1(double x,enum safe_err *safe)
 double safe_cos_D1(double x,enum safe_err *safe)
 {
   (void)safe;
-   return( sin(x) );
+   return( -sin(x) );
 }
 
 double safe_cosh_D1(double x,enum safe_err *safe)
