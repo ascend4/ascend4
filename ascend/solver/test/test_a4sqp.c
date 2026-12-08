@@ -809,6 +809,128 @@ static void test_a4sqp_supplied_scale_continuation(void){
 	(void)Asc_DynamicUnLoad(lib);
 }
 
+/* BT1's objective has curvature 200 I but the Lagrangian at (1,0) has
+ * curvature I. The circle Jacobian is affine, so one probe can be reused. */
+struct circle_probe_data {
+	int calls;
+	int fail_perturbation;
+	int fail_restore;
+	int restored;
+	double anchor[2];
+};
+
+static A4SqpBool circle_objective(A4SqpIndex n, double *x, A4SqpBool new_x, double *f, void *data){
+	*f = 100*(x[0]*x[0]+x[1]*x[1]-1)-x[0];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool circle_gradient(A4SqpIndex n, double *x, A4SqpBool new_x, double *grad, void *data){
+	grad[0] = 200*x[0]-1;
+	grad[1] = 200*x[1];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool circle_constraint(A4SqpIndex n, double *x, A4SqpBool new_x, A4SqpIndex m,
+		double *g, void *data){
+	g[0] = x[0]*x[0]+x[1]*x[1]-1;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool circle_jacobian(A4SqpIndex n, double *x, A4SqpBool new_x, A4SqpIndex m,
+		A4SqpIndex nnz, A4SqpIndex *row, A4SqpIndex *col, double *values, void *userdata){
+	struct circle_probe_data *data = userdata;
+	if(!values){
+		row[0] = row[1] = col[0] = 1;
+		col[1] = 2;
+	}
+	if(new_x){
+		/* Ordinary derivatives share the preceding objective callback's point. */
+		++data->calls;
+		if(!values) memcpy(data->anchor,x,sizeof(data->anchor));
+		else if(x[0] == data->anchor[0] && x[1] == data->anchor[1]){
+			++data->restored;
+			if(data->fail_restore) return A4SQP_FALSE;
+		}
+		else if(data->fail_perturbation) return A4SQP_FALSE;
+	}
+	if(values){
+		values[0] = 2*x[0];
+		values[1] = 2*x[1];
+	}
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool circle_hessian(A4SqpIndex n, double *x, A4SqpBool new_x, double factor,
+		A4SqpIndex m, double *lambda, A4SqpBool new_lambda, A4SqpIndex nnz,
+		A4SqpIndex *row, A4SqpIndex *col, double *values, void *data){
+	if(lambda[0] != 0) return A4SQP_FALSE; /* Only objective derivatives are available. */
+	if(values) values[0] = values[1] = 200*factor;
+	else{
+		row[0] = col[0] = 1;
+		row[1] = col[1] = 2;
+	}
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_constraint_curvature(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_add_num_option_fn set_num = (a4sqp_add_num_option_fn)Asc_DynamicFunction(lib,"AddA4SqpNumOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	a4sqp_termination_fn termination = (a4sqp_termination_fn)Asc_DynamicFunction(lib,"GetA4SqpTermination");
+	CU_ASSERT_FATAL(create && release && set_int && set_str && set_num && solve && termination);
+	double lower[] = {-1e20,-1e20}, upper[] = {1e20,1e20}, zero = 0;
+	A4SqpProblem p = create(2,lower,upper,1,&zero,&zero,2,2,1,circle_objective,
+		circle_constraint,circle_gradient,circle_jacobian,circle_hessian);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+	CU_ASSERT(set_str(p,"hessian","EXACT_OBJ"));
+	CU_ASSERT(set_str(p,"scaleopt","AUTO"));
+	CU_ASSERT(set_int(p,"kkt_convergence",1));
+	CU_ASSERT(set_int(p,"max_iter",200));
+	CU_ASSERT(set_int(p,"acceptable_iter",5));
+	CU_ASSERT(set_num(p,"tol",1e-7));
+	CU_ASSERT(set_num(p,"acceptable_tol",1e-5));
+	CU_ASSERT(!set_int(p,"constraint_probe_limit",-1));
+	/* With insufficient budget no probe may start. Re-solving the same
+	 * handle must reset its budget and discard a previous anchor. */
+	const int limits[] = {0,5,6,6,6};
+	for(int trial = 0; trial < 5; ++trial){
+		struct circle_probe_data data = {.fail_perturbation = trial == 3, .fail_restore = trial == 4};
+		struct A4SqpTermination last;
+		double x[] = {0.08,0.06};
+		CU_ASSERT(set_int(p,"constraint_probe_limit",limits[trial]));
+		enum A4SqpApplicationReturnStatus status = solve(p,x,NULL,NULL,NULL,NULL,NULL,&data);
+		if(data.fail_restore){
+			CU_ASSERT_EQUAL(status,A4SqpInvalidNumberDetected);
+			CU_ASSERT_EQUAL(data.calls,6);
+			CU_ASSERT_EQUAL(data.restored,1);
+			continue;
+		}
+		CU_ASSERT(status == A4SqpSolveSucceeded || status == A4SqpSolvedToAcceptableLevel);
+		CU_ASSERT_DOUBLE_EQUAL(x[0],1.0,1e-5);
+		CU_ASSERT_DOUBLE_EQUAL(x[1],0.0,1e-5);
+		CU_ASSERT_FATAL(termination(p,0,&last));
+		if(trial == 2){
+			CU_ASSERT_EQUAL(data.calls,6);
+			CU_ASSERT_EQUAL(data.restored,1);
+			CU_ASSERT_STRING_EQUAL(last.hessian,"EXACT_OBJ");
+		}else{
+			CU_ASSERT_EQUAL(data.calls,trial == 3 ? 3 : 0);
+			CU_ASSERT_EQUAL(data.restored,trial == 3 ? 1 : 0);
+			CU_ASSERT_STRING_EQUAL(last.hessian,"BFGS_LAGRANGIAN");
+		}
+	}
+	release(p);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 struct correction_test_data {
 	int accepted_point_visits;
 	int fail_on_revisit;
@@ -2489,6 +2611,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_register) \
 	T(a4sqp_qp_highs_spike) \
 	T(a4sqp_feasible_restart) \
+	T(a4sqp_constraint_curvature) \
 	T(a4sqp_supplied_scale_continuation) \
 	T(a4sqp_second_order_correction) \
 	T(a4sqp_evaluation_domain) \

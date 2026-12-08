@@ -104,6 +104,13 @@ Useful environment/option overrides:
   (default `2.0`)
 - `--elastic-penalty VALUE` or `A4SQP_ELASTIC_PENALTY=VALUE`
 - `--a4sqp-hessian BFGS|BFGS_LAGRANGIAN|EXACT_OBJ|EXACT_LAGRANGIAN|AUTO` or `A4SQP_HESSIAN=...`
+- `A4SQP_CONSTRAINT_PROBE_LIMIT=N` caps the extra constraint Jacobian calls
+  used to estimate curvature during an exact-objective AUTO retry. The default
+  is 128 per solve. Zero disables probing and leaves the Lagrangian BFGS
+  retries available. The core only probes on the second exact attempt, with
+  at most nine variables and no caller-supplied scale vectors. With KKT
+  convergence enabled, `stalled_exact_model` in the attempt history means the
+  solver switched after 24 accepted iterations without sufficient progress.
 - `A4SQP_VARIABLE_SCALE_PRIORITY=AUTO|MODEL|START` selects variable nominals.
   The default `AUTO` uses supplied scales and can infer nominals on an eligible
   constrained retry when neither variable nor row scales were supplied.
@@ -225,6 +232,22 @@ taxonomy flags successful solver statuses with high KKT residual as
 `strict_success_high_kkt` or `acceptable_success_high_kkt`; with default
 KKT-residual convergence these should normally be reported as stationarity
 failures instead of successes.
+
+## Constrained exact-objective recovery
+
+With `EXACT_OBJ`, the Hessian callback receives zero constraint multipliers. The SQP step can still need the curvature of a nonlinear constraint. When AUTO scaling manages both scale vectors and Hessian fallback is enabled, the core can use the following information from the ordinary model callbacks.
+
+- On the second exact attempt, a small model can supply curvature through differences of its constraint Jacobian within the variable bounds. The core stores the separate row estimates and reweights them with the current multipliers while they predict the observed Jacobian to tolerance. Each construction reserves at most `2*n+2` callbacks, including restoration of the caller's evaluation point. A failed perturbation leaves the objective model available. Failure to restore the point is an evaluation error.
+- A subsequent Lagrangian BFGS retry learns curvature from already accepted steps. If needed, a final retry uses thresholded row scaling when it gives a distinct model. With KKT stopping, the exact attempts can hand off early when neither feasibility nor the KKT residual makes 10% progress in 24 accepted iterations. The ordinary convergence tests run first. Native ASCEND supplies both scale vectors and uses its separate 16-step continuation.
+
+One common configuration verified 147/160 on the broad suite, up from 131. The separate 16-problem sample verified 12, up from 11 with the addition of MARATOS. On the broad suite, setting `constraint_probe_limit=0` lost BT12 and GIGOMEZ2 compared with the default. All five ACOP gains used Lagrangian BFGS without probes. [Traffic-light matrix](../CUTEST_PROGRESS_160.md#problem-outcomes) · [Per-case audit](results/current_160.tsv)
+
+| CUTEst calls across the 80 constrained problems | Previous exact-objective profile | With recovery |
+| --- | ---: | ---: |
+| Objective | 495,020 | 311,531 |
+| Constraint Jacobian (rounded) | 332,438 | 237,915 |
+
+These totals include unsuccessful attempts. Individual models can cost more. CRESC4 still failed and its Jacobian calls rose from 3,004 to 14,192. The probe cap bounds only the extra curvature estimates. Ordinary SQP and line searches also evaluate the model. The separate sample used a 20,000 decoded-element/group evaluation limit per problem.
 
 ## Track Progress
 
