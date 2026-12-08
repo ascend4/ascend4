@@ -66,10 +66,6 @@
 
 ASC_DLLSPEC SolverRegisterFn highs_register;
 
-/* HiGHS 1.13.1 header declares this static symbol without defining it. */
-static const char* Highs_compilationDate(void){ return ""; }
-static void highs_link_capi_stubs(void){ (void)Highs_compilationDate(); }
-
 struct highs_system_structure {
 
    /**
@@ -157,7 +153,6 @@ static int highs_get_default_parameters(slv_system_t server, SlvClientToken asys
 
 	(void)server;
 	(void)asys;
-	highs_link_capi_stubs();
 
 	if(parameters->parms == NULL) {
 		new_parms = ASC_NEW_ARRAY_OR_NULL(struct slv_parameter,HIGHS_PARAMS);
