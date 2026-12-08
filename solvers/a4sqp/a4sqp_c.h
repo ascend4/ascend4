@@ -172,7 +172,8 @@ struct A4SqpTermination {
 	A4SqpNumber optimality_tolerance, step_tolerance, acceptable_tolerance;
 };
 
-/* Request attempt 0 for the final attempt, or a one-based attempt index.
+/* Request attempt 0 for the returned point, or a one-based chronological index.
+ * A rejected continuation remains available by its index.
  * Returns false before solving, for an invalid index, or for setup failure
  * before the first attempt. Each call to A4SqpSolve starts a new history. */
 A4SQP_EXPORT(A4SqpBool) GetA4SqpTermination(
