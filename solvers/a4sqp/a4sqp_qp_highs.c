@@ -698,6 +698,24 @@ fail:
 	return 1;
 }
 
+static int a4sqp_qp_bound_scale_drops_hessian_entry(
+	const void *highs, const struct A4SqpQp *qp, int bound_scale
+){
+	double cutoff;
+	if(Highs_getDoubleOptionValue(highs,"small_matrix_value",&cutoff) != kHighsStatusOk){
+		return 0;
+	}
+	/* HiGHS divides Hessian coefficients by 2^user_bound_scale. */
+	double scaled_cutoff = ldexp(cutoff,bound_scale);
+	for(int32 i = 0; i < qp->q_num_nz; ++i){
+		double magnitude = fabs(qp->q_value[i]);
+		if(magnitude > cutoff && magnitude <= scaled_cutoff){
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int a4sqp_qp_solve_highs_options(
 	struct A4SqpQp *qp,
 	const struct A4SqpQpSolveOptions *options
@@ -786,32 +804,51 @@ int a4sqp_qp_solve_highs_options(
 		(void)Highs_setIntOptionValue(highs,"simplex_iteration_limit",options->iteration_limit);
 		(void)Highs_setIntOptionValue(highs,"ipm_iteration_limit",options->iteration_limit);
 	}
-	(void)Highs_setIntOptionValue(highs,"user_bound_scale",8);
-	status = Highs_passModel(
-		highs,
-		(HighsInt)qp->num_col,
-		(HighsInt)qp->num_row,
-		(HighsInt)qp->num_nz,
-		(HighsInt)qp->q_num_nz,
-		kHighsMatrixFormatColwise,
-		kHighsHessianFormatTriangular,
-		kHighsObjSenseMinimize,
-		0.0,
-		qp->col_cost,
-		col_lower,
-		col_upper,
-		row_lower,
-		row_upper,
-		a_start,
-		a_index,
-		qp->a_value,
-		q_start,
-		q_index,
-		qp->q_value,
-		NULL
-	);
-	if(status != kHighsStatusError){
+	int bound_scale = 8;
+	if(Highs_setIntOptionValue(highs,"user_bound_scale",bound_scale) != kHighsStatusOk){
+		bound_scale = 0;
+	}
+	for(;;){
+		status = Highs_passModel(
+			highs,
+			(HighsInt)qp->num_col,
+			(HighsInt)qp->num_row,
+			(HighsInt)qp->num_nz,
+			(HighsInt)qp->q_num_nz,
+			kHighsMatrixFormatColwise,
+			kHighsHessianFormatTriangular,
+			kHighsObjSenseMinimize,
+			0.0,
+			qp->col_cost,
+			col_lower,
+			col_upper,
+			row_lower,
+			row_upper,
+			a_start,
+			a_index,
+			qp->a_value,
+			q_start,
+			q_index,
+			qp->q_value,
+			NULL
+		);
+		if(status == kHighsStatusError)break;
 		status = Highs_run(highs);
+		if(status != kHighsStatusError || bound_scale == 0
+			|| Highs_getModelStatus(highs) != kHighsModelStatusNotset
+			|| !a4sqp_qp_bound_scale_drops_hessian_entry(highs,qp,bound_scale)){
+			break;
+		}
+		/* HiGHS 1.16.1 can discard small entries during model assessment.
+		   Reload the original Hessian for one attempt without bound scaling. */
+		bound_scale = 0;
+		if(Highs_clearModel(highs) != kHighsStatusOk
+			|| Highs_setIntOptionValue(highs,"user_bound_scale",bound_scale) != kHighsStatusOk){
+			break;
+		}
+		if(output_flag){
+			fprintf(stderr,"A4SQP: retrying QP without HiGHS bound scaling to preserve small Hessian entries.\n");
+		}
 	}
 
 	MSG("Getting QP status...");
