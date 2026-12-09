@@ -18,14 +18,11 @@ MODEL cb3;
 			R. Womersley and R. Fletcher, "An algorithm for composite
 			nonsmooth optimization problems", Journal of Optimization Theory
 			and Applications 48, 1986. SIF input by Ph. L. Toint, April 1992.
+			https://github.com/ralna/SIF/blob/master/CB3.SIF
 		}
 		'problem_origin' SELF {
-			This is a synthetic smooth epigraph reformulation of a nonsmooth
-			minimax benchmark.
-			A4SQP solved the corresponding CUTEst problem as a strict
-			success in the broader NLP smoke run, so this model is intended
-			as a compact regression for active nonlinear inequality
-			selection in an epigraph formulation.
+			The three nonlinear inequalities bound the epigraph variable u
+			from below. All three are active at (1, 1, 2).
 		}
 	END NOTES;
 

@@ -70,6 +70,7 @@ MODEL lubrifc;
 			4:377-397, 1984.
 			Corrected CUTEr/SIF variant by Sven Leyffer, September 2000.
 			SIF input by Ph. Toint, June 1990.
+			https://github.com/ralna/SIF/blob/master/LUBRIFC.SIF
 		}
 		'problem_origin' SELF {
 			This is a physical lubrication-contact problem. The unknown

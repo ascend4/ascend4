@@ -32,6 +32,7 @@ MODEL diamon2dls;
 			Diamond powder diffraction data fitting problem DIAMON2DLS;
 			SIF input by Nick Gould and Tyrone Rees, Feb 2016;
 			least-squares version by Nick Gould, Jan 2020; corrected May 2024.
+			https://github.com/ralna/SIF/blob/master/DIAMON2DLS.SIF
 		}
 	END NOTES;
 

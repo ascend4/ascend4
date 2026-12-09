@@ -8,7 +8,7 @@ MODEL avgasb;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst AVGASB.
-			Known CUTEst/IPOPTC local solution from the current tracking run:
+			CUTEst/IPOPTC reference local solution:
 			    x = [0.15679390, 0.84320606, 0.53140049, 0.46859943,
 			         0.54392289, 0.12486883, 0.74640189, 0.0]
 			    f = -4.48321936480296
@@ -17,6 +17,7 @@ MODEL avgasb;
 			S. Leyffer, SIF input for the AVGas mixed-integer test case,
 			May 1998. The CUTEst NLP benchmark treats integer variables
 			as continuous variables with bounds.
+			https://github.com/ralna/SIF/blob/master/AVGASB.SIF
 		}
 		'problem_origin' SELF {
 			This convex quadratic problem with linear active constraints was

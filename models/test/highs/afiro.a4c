@@ -3,6 +3,7 @@ REQUIRE "atoms.a4l";
 (* Netlib AFIRO LP benchmark transcribed from AFIRO.SIF / MPS form.
    Row/column naming mirrors the published instance for traceability.
    Expected optimum objective: approximately -464.75314286.
+   https://github.com/ralna/netlib-lp/blob/master/AFIRO.SIF
 *)
 MODEL afiro;
 	x01, x02, x03, x04, x06, x07, x08, x09,

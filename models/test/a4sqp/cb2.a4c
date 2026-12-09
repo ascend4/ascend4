@@ -8,7 +8,7 @@ MODEL cb2;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst CB2.
-			Known CUTEst/IPOPTC local solution from the current tracking run:
+			CUTEst/IPOPTC reference local solution:
 			    x1 = 1.13903766
 			    x2 = 0.89955993
 			    u  = 1.95222449386158
@@ -19,6 +19,7 @@ MODEL cb2;
 			nonsmooth optimization problems", Journal of Optimization Theory
 			and Applications 48, 1986. SIF input by Ph. L. Toint,
 			April 1992.
+			https://github.com/ralna/SIF/blob/master/CB2.SIF
 		}
 		'problem_origin' SELF {
 			This is a synthetic smooth epigraph reformulation of a nonsmooth

@@ -8,7 +8,7 @@ MODEL akiva;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst AKIVA.
-			Known CUTEst/IPOPTC local solution from the current tracking run:
+			CUTEst/IPOPTC reference local solution:
 			    b1 = -0.05310983
 			    b2 = -0.23757544
 			    f  = 6.16604221241775
@@ -18,6 +18,7 @@ MODEL akiva;
 			Technical report 94/23, Transportation Research Group,
 			Department of Mathematics, FUNDP, University of Namur, 1994.
 			SIF input automatically produced by HieLoW.
+			https://github.com/ralna/SIF/blob/master/AKIVA.SIF
 		}
 		'problem_origin' SELF {
 			This compact unconstrained likelihood benchmark was added to

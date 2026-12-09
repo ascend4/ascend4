@@ -20,6 +20,7 @@ MODEL rosenbr;
 			"Testing unconstrained optimization software",
 			ACM Transactions on Mathematical Software, 7(1), 17-41, 1981.
 			SIF input by Ph. Toint, December 1989, corrected July 1993.
+			https://github.com/ralna/SIF/blob/master/ROSENBR.SIF
 		}
 		'problem_origin' SELF {
 			This is a synthetic unconstrained optimization test function,

@@ -20,6 +20,7 @@ MODEL brownden;
 			"Testing Unconstrained Optimization Software", ACM Transactions
 			on Mathematical Software 7(1), 1981. SIF input by Ph. L. Toint,
 			December 1989.
+			https://github.com/ralna/SIF/blob/master/BROWNDEN.SIF
 		}
 	END NOTES;
 

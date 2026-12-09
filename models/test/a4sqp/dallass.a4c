@@ -4,7 +4,8 @@ IMPORT "a4sqp";
 
 (* Small Dallas water distribution network (W30). R. Dembo, 1986.
    Data from DALLASS.SIF, transcribed by Ph. Toint, June 1990.
-   All flows and costs use the numerical units of the SIF. *)
+   All flows and costs use the numerical units of the SIF.
+   https://github.com/ralna/SIF/blob/master/DALLASS.SIF *)
 MODEL dallass REFINES dallas_water_network;
 	nodes :== [1..31];
 	arcs :== [1..46];

@@ -7,7 +7,10 @@ IMPORT "a4sqp";
 MODEL acopp14 REFINES acop_polar;
 	NOTES
 		'description' SELF {IEEE 14-bus polar AC optimal power flow, a CUTEst target for A4SQP.}
-		'source' SELF {ACOPP14.SIF, Anya Castillo and Nick Gould, August 2011.}
+		'source' SELF {
+			ACOPP14.SIF, Anya Castillo and Nick Gould, August 2011.
+			https://github.com/ralna/SIF/blob/master/ACOPP14.SIF
+		}
 		'units' SELF {One kV, one MW and one MVAr represent unit voltage and power in the SIF. Angles are in radians.}
 	END NOTES;
 	buses :== [1..14];

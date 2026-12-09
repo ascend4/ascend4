@@ -5,7 +5,8 @@ IMPORT "a4sqp";
    DEMBO7.SIF by A. R. Conn. The SIF calls this a seven-stage separation
    process and supplies five repeated membrane performance relations.
    Use mol/s as the basis for the six rate variables. The source gives
-   their numerical values without specifying a physical rate unit. *)
+   their numerical values without specifying a physical rate unit.
+   https://github.com/ralna/SIF/blob/master/DEMBO7.SIF *)
 MODEL dembo_membrane_section;
 	rich, lean IS_A fraction;
 	flow IS_A molar_rate;

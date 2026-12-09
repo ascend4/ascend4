@@ -3,7 +3,8 @@ IMPORT "slsqp";
 
 (* IEEE 30-bus case from CUTEst ACOPP30.SIF, polar formulation by
    Anya Castillo, SIF by Nick Gould (August 2011). Signs and rounding
-   follow the SIF groups. Bus p_rhs and q_rhs are negative demands. *)
+   follow the SIF groups. Bus p_rhs and q_rhs are negative demands.
+   https://github.com/ralna/SIF/blob/master/ACOPP30.SIF *)
 MODEL acopp30 REFINES acop_polar;
 	buses :== [1..30];
 	lines :== [1..41];

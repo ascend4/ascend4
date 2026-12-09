@@ -20,6 +20,7 @@ MODEL cantilvr;
 			Minimum weight cantilever example from a talk by W.K. Zhang
 			and C. Fleury, LLN, 1994. SIF input by Ph. Toint, November
 			1994; correction by S. Gratton and Ph. Toint, May 2024.
+			https://github.com/ralna/SIF/blob/master/CANTILVR.SIF
 		}
 		'problem_origin' SELF {
 			The exact Lagrangian Hessian supplies the curvature of the

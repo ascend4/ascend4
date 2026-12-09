@@ -39,14 +39,15 @@ MODEL disc2;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst DISC2.
-			This model is included as a focused case where IPOPT and SLSQP
-			solve the CUTEst instance and A4SQP needs globalization probes
-			such as SOC plus reduced-gradient fallback polish.
+			The default method uses the exact Lagrangian Hessian. The
+			a4sqp_soc method uses BFGS with second-order correction
+			and reduced-gradient polishing.
 		}
 		'source' SELF {
 			Minimum disc-radius polygon benchmark from W. Pulleyblank,
 			private communication, 1991. SIF input by A.R. Conn,
 			November 1991.
+			https://github.com/ralna/SIF/blob/master/DISC2.SIF
 		}
 		'problem_origin' SELF {
 			Linear objective with quadratic equality/inequality constraints.

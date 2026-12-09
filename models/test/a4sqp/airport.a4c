@@ -21,7 +21,8 @@ MODEL airport;
 
 	(* Brazilian airport location data from the UNICAMP contribution
 	   to CUTEst, encoded by R. de Barros Nabholz and M. A. D. Ehrhardt
-	   and adapted by Ph. Toint, November 1994. *)
+	   and adapted by Ph. Toint, November 1994.
+	   https://github.com/ralna/SIF/blob/master/AIRPORT.SIF *)
 	TABLE data[cities][fields];
 		cx, cy, r2;
 		1, -6.3, 8.0, 0.09;

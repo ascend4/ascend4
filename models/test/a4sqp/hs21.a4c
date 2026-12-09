@@ -22,6 +22,7 @@ MODEL hs21;
 			programming codes", Lecture Notes in Economics and
 			Mathematical Systems 187, Springer-Verlag, Heidelberg, 1981.
 			SIF input by A.R. Conn, April 1990.
+			https://github.com/ralna/SIF/blob/master/HS21.SIF
 		}
 		'problem_origin' SELF {
 			This is a synthetic linearly constrained quadratic benchmark,

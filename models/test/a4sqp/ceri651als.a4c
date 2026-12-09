@@ -15,13 +15,14 @@ MODEL ceri651als;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst CERI651ALS.
-			This is currently an exploratory A4SQP target, not a locked
-			regression; IPOPT also fails this case in the current CUTEst run.
+			Seven parameters fit a peak and a linear background to 61 data
+			points. Each residual is divided by its measurement uncertainty.
 		}
 		'source' SELF {
 			ISIS CERI651A data fitting problem from Mantid data, SIF input
 			by Nick Gould and Tyrone Rees, Mar 2016; least-squares SIF by
 			Nick Gould, Jan 2020.
+			https://github.com/ralna/SIF/blob/master/CERI651ALS.SIF
 		}
 		'problem_origin' SELF {
 			The problem stresses unconstrained nonlinear least-squares

@@ -43,6 +43,7 @@ MODEL jannson3;
 			C. Jannson, "Convex-concave extensions", BIT 40(2), 291-313, 2000.
 			SIF input by Nick Gould, September 2000.
 			Original source note: example 3 in the Jansson paper.
+			https://github.com/ralna/SIF/blob/master/JANNSON3.SIF
 		}
 		'problem_origin' SELF {
 			This is a synthetic large-scale nonlinear optimization benchmark
