@@ -970,8 +970,9 @@ static int asc_a4sqp_lsq_eval_affine_model(
 	}
 	memset(linear_jac_rowmajor,0,
 		sizeof(real64) * (size_t)ctx->lsq->nresiduals * (size_t)n_linear);
-	sindex_columns = ASC_NEW_ARRAY_OR_NULL(int,ctx->sys->view.n_var);
-	values = ASC_NEW_ARRAY_OR_NULL(real64,ctx->sys->view.n_var);
+	const int32 capacity = ctx->sys->view.n_var;
+	sindex_columns = ASC_NEW_ARRAY_OR_NULL(int,capacity);
+	values = ASC_NEW_ARRAY_OR_NULL(real64,capacity);
 	if(sindex_columns == NULL || values == NULL){
 		ASC_FREE(sindex_columns);
 		ASC_FREE(values);
@@ -985,9 +986,9 @@ static int asc_a4sqp_lsq_eval_affine_model(
 			row,
 			sindex_columns,
 			values,
-			(unsigned long)ctx->sys->view.n_var,
+			(unsigned long)capacity,
 			&nnz
-		)){
+		) || nnz > (unsigned long)capacity){
 			ASC_FREE(sindex_columns);
 			ASC_FREE(values);
 			return 1;

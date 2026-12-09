@@ -8,6 +8,7 @@
 
 #include "a4sqp_core.h"
 
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 
@@ -60,7 +61,7 @@ static real64 a4sqp_lsq_stationarity_inf(
 		return a4sqp_lsq_inf_norm(n,gradient);
 	}
 	for(i = 0; i < n; ++i){
-		real64 diag = normal != NULL ? fabs(normal[i * n + i]) : 0.0;
+		real64 diag = normal != NULL ? fabs(normal[(size_t)i * n + i]) : 0.0;
 		real64 denom = sqrt(diag > 1.0 ? diag : 1.0);
 		real64 a = fabs(gradient[i]) / denom;
 		if(a > v){
@@ -131,7 +132,7 @@ static real64 a4sqp_lsq_quadratic_reduction(
 	for(i = 0; i < n; ++i){
 		linear += gradient[i] * step[i];
 		for(j = 0; j < n; ++j){
-			quadratic += step[i] * normal[i * n + j] * step[j];
+			quadratic += step[i] * normal[(size_t)i * n + j] * step[j];
 		}
 	}
 	return -linear - 0.5 * quadratic;
@@ -173,7 +174,7 @@ static int a4sqp_lsq_build_normal_equations(
 				if(col_j < 0 || col_j >= n){
 					return 1;
 				}
-				normal[col_i * n + col_j] += weight * values[i] * values[j];
+				normal[(size_t)col_i * n + col_j] += weight * values[i] * values[j];
 			}
 		}
 	}
@@ -205,9 +206,9 @@ static int a4sqp_lsq_solve_dense(
 
 	for(k = 0; k < n; ++k){
 		int32 pivot = k;
-		real64 pivot_abs = fabs(a[k * n + k]);
+		real64 pivot_abs = fabs(a[(size_t)k * n + k]);
 		for(i = k + 1; i < n; ++i){
-			real64 candidate = fabs(a[i * n + k]);
+			real64 candidate = fabs(a[(size_t)i * n + k]);
 			if(candidate > pivot_abs){
 				pivot_abs = candidate;
 				pivot = i;
@@ -220,9 +221,9 @@ static int a4sqp_lsq_solve_dense(
 		}
 		if(pivot != k){
 			for(j = k; j < n; ++j){
-				real64 tmp = a[k * n + j];
-				a[k * n + j] = a[pivot * n + j];
-				a[pivot * n + j] = tmp;
+				real64 tmp = a[(size_t)k * n + j];
+				a[(size_t)k * n + j] = a[(size_t)pivot * n + j];
+				a[(size_t)pivot * n + j] = tmp;
 			}
 			{
 				real64 tmp = b[k];
@@ -231,10 +232,10 @@ static int a4sqp_lsq_solve_dense(
 			}
 		}
 		for(i = k + 1; i < n; ++i){
-			real64 factor = a[i * n + k] / a[k * n + k];
-			a[i * n + k] = 0.0;
+			real64 factor = a[(size_t)i * n + k] / a[(size_t)k * n + k];
+			a[(size_t)i * n + k] = 0.0;
 			for(j = k + 1; j < n; ++j){
-				a[i * n + j] -= factor * a[k * n + j];
+				a[(size_t)i * n + j] -= factor * a[(size_t)k * n + j];
 			}
 			b[i] -= factor * b[k];
 		}
@@ -243,9 +244,9 @@ static int a4sqp_lsq_solve_dense(
 	for(i = n - 1; i >= 0; --i){
 		real64 sum = b[i];
 		for(j = i + 1; j < n; ++j){
-			sum -= a[i * n + j] * solution[j];
+			sum -= a[(size_t)i * n + j] * solution[j];
 		}
-		solution[i] = sum / a[i * n + i];
+		solution[i] = sum / a[(size_t)i * n + i];
 	}
 	A4SQP_FREE(a);
 	A4SQP_FREE(b);
@@ -460,10 +461,10 @@ static int a4sqp_lsq_solve_scaled_lm_step(
 	for(i = 0; i < n; ++i){
 		int32 j;
 		for(j = 0; j < n; ++j){
-			damped[i * n + j] = normal[i * n + j] / (scale[i] * scale[j]);
+			damped[(size_t)i * n + j] = normal[(size_t)i * n + j] / (scale[i] * scale[j]);
 		}
 		if(lambda > 0.0){
-			damped[i * n + i] += lambda;
+			damped[(size_t)i * n + i] += lambda;
 		}
 	}
 	return a4sqp_lsq_solve_dense(n,damped,rhs,step);
@@ -1052,8 +1053,17 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 		return A4SQP_LSQ_SOLVED;
 	}
 
-	r = A4SQP_NEW_ARRAY(real64,problem->n_res);
-	r_trial = A4SQP_NEW_ARRAY(real64,problem->n_res);
+	const int32 m = problem->n_res;
+	if((size_t)n > SIZE_MAX / sizeof(real64) / (size_t)n
+		|| (size_t)m > SIZE_MAX / sizeof(real64)){
+		return A4SQP_LSQ_INVALID_PROBLEM;
+	}
+	if(opt.linear_solver == A4SQP_LSQ_LINEAR_DENSE_QR
+		&& (m > INT_MAX - n || (size_t)(m + n) > SIZE_MAX / sizeof(real64) / (size_t)n)){
+		return A4SQP_LSQ_INVALID_PROBLEM;
+	}
+	r = A4SQP_NEW_ARRAY(real64,m);
+	r_trial = A4SQP_NEW_ARRAY(real64,m);
 	normal = A4SQP_NEW_ARRAY(real64,(size_t)n * (size_t)n);
 	damped = A4SQP_NEW_ARRAY(real64,(size_t)n * (size_t)n);
 	gradient = A4SQP_NEW_ARRAY(real64,n);
@@ -1061,8 +1071,8 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 	step = A4SQP_NEW_ARRAY(real64,n);
 	scale = A4SQP_NEW_ARRAY(real64,n);
 	if(opt.linear_solver == A4SQP_LSQ_LINEAR_DENSE_QR){
-		qr_matrix = A4SQP_NEW_ARRAY(real64,(size_t)(problem->n_res + n) * (size_t)n);
-		qr_rhs = A4SQP_NEW_ARRAY(real64,problem->n_res + n);
+		qr_matrix = A4SQP_NEW_ARRAY(real64,(size_t)(m + n) * (size_t)n);
+		qr_rhs = A4SQP_NEW_ARRAY(real64,m + n);
 	}
 	x_trial = A4SQP_NEW_ARRAY(real64,n);
 	columns = A4SQP_NEW_ARRAY(int32,n);
@@ -1112,7 +1122,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 			goto solved;
 		}
 		for(i = 0; i < n; ++i){
-			real64 diag = fabs(normal[i * n + i]);
+			real64 diag = fabs(normal[(size_t)i * n + i]);
 			scale[i] = sqrt(diag > 1.0 ? diag : 1.0);
 			rhs[i] = -gradient[i] / scale[i];
 		}
@@ -1456,12 +1466,12 @@ static int a4sqp_lsq_projected_gradient(struct A4SqpLsqProjectionCtx *ctx,
 /* With B = sqrt(W) J_a and B D^-1 P = Q R from the conditional fit,
  * solve R' Y = P' D^-1 H_az. Then H_reduced = H_zz - Y' Y.
  * No inverse or normal-equations factorization of B is needed. */
-static int a4sqp_lsq_reduced_hessian(struct A4SqpLsqProjectionCtx *ctx,
+static int a4sqp_lsq_reduced_hessian(struct A4SqpLsqProjectionCtx *ctx, int q,
 	real64 *h, const real64 *scale, real64 *reduced
 ){
 	const struct A4SqpLsqProblem *full = ctx->full;
 	const int32 *linear = full->projection->linear_cols;
-	int n = full->n_var, k = ctx->n_linear, q = ctx->n_free;
+	int n = full->n_var, k = ctx->n_linear;
 	if(full->eval_objective_hessian(full->userdata,ctx->full_x,h))return 1;
 	for(int j = 0; j < q; ++j){
 		real64 *y = ctx->projection_coeff + (size_t)j*k;
@@ -1516,6 +1526,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_projected_newton(struct A4SqpLsqProjectionC
 	const struct A4SqpLsqOptions *options, real64 *z, struct A4SqpLsqStats *stats
 ){
 	const int n = ctx->full->n_var, q = ctx->n_free;
+	const int m = ctx->full->n_res;
 	struct A4SqpLsqOptions opt;
 	a4sqp_lsq_defaults(&opt,options);
 	real64 *h = A4SQP_NEW_ARRAY(real64,(size_t)n*n);
@@ -1524,7 +1535,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_projected_newton(struct A4SqpLsqProjectionC
 	real64 *scale = A4SQP_NEW_ARRAY(real64,q);
 	real64 *step = A4SQP_NEW_ARRAY(real64,q);
 	real64 *trial = A4SQP_NEW_ARRAY(real64,q);
-	real64 *base_residuals = A4SQP_NEW_ARRAY(real64,ctx->full->n_res);
+	real64 *base_residuals = A4SQP_NEW_ARRAY(real64,m);
 	real64 obj = INFINITY, grad_inf = INFINITY, step_norm = 0, shift = 0, alpha = 1;
 	int iter = 0, accepted = 0;
 	enum A4SqpLsqStatus status = A4SQP_LSQ_EVAL_ERROR;
@@ -1545,7 +1556,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_projected_newton(struct A4SqpLsqProjectionC
 			status = A4SQP_LSQ_MAX_ITER;
 			break;
 		}
-		if(a4sqp_lsq_reduced_hessian(ctx,h,scale,model))break;
+		if(a4sqp_lsq_reduced_hessian(ctx,q,h,scale,model))break;
 		real64 slope;
 		if(a4sqp_lsq_newton_direction(ctx,model,gradient,scale,&opt,h,step,&shift,&slope)){
 			status = A4SQP_LSQ_LINEAR_ERROR;
@@ -1553,7 +1564,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_projected_newton(struct A4SqpLsqProjectionC
 		}
 		alpha = 1;
 		int took_step = 0, valid_trial = 0;
-		memcpy(base_residuals,ctx->residuals,(size_t)ctx->full->n_res*sizeof(*base_residuals));
+		memcpy(base_residuals,ctx->residuals,(size_t)m*sizeof(*base_residuals));
 		iter++;
 		for(int bt = 0; bt < opt.max_backtrack; ++bt, alpha *= 0.5){
 			for(int j = 0; j < q; ++j)trial[j] = z[j] + alpha*step[j];
@@ -1568,7 +1579,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_projected_newton(struct A4SqpLsqProjectionC
 			/* Difference the squared residuals row by row. Two rounded
 			 * objective totals can coincide even for a good Newton step. */
 			real64 change = 0;
-			for(int row = 0; row < ctx->full->n_res; ++row){
+			for(int row = 0; row < m; ++row){
 				real64 r = base_residuals[row], t = ctx->residuals[row];
 				change += a4sqp_lsq_weight(ctx->full,row) * (t-r) * (0.5*t+0.5*r);
 			}
@@ -1773,13 +1784,23 @@ cleanup:
 }
 
 enum A4SqpLsqStatus a4sqp_lsq_solve(
-	const struct A4SqpLsqProblem *problem,
+	const struct A4SqpLsqProblem *input,
 	const struct A4SqpLsqOptions *options,
 	real64 *x,
 	struct A4SqpLsqStats *stats
 ){
+	if(!input)return A4SQP_LSQ_INVALID_PROBLEM;
+	/* Callbacks can access the caller's descriptor through userdata. Keep
+	 * the dimensions and callbacks used to size this solve's workspaces. */
+	struct A4SqpLsqProblem snapshot = *input;
+	struct A4SqpLsqProjection projection;
+	if(input->projection){
+		projection = *input->projection;
+		snapshot.projection = &projection;
+	}
+	const struct A4SqpLsqProblem *problem = &snapshot;
 	if(options && (options->mode == A4SQP_LSQ_MODE_PROJECTED_NEWTON || options->mode == A4SQP_LSQ_MODE_CONTINUATION)){
-		if(!problem || !x || !problem->projection || problem->projection->n_linear <= 0
+		if(!x || !problem->projection || problem->projection->n_linear <= 0
 			|| !problem->eval_objective_hessian || !problem->eval_residuals || !problem->eval_jacobian_row
 			|| problem->n_var <= 0 || problem->n_res <= 0)return A4SQP_LSQ_INVALID_PROBLEM;
 		size_t n = (size_t)problem->n_var;
@@ -1801,7 +1822,7 @@ enum A4SqpLsqStatus a4sqp_lsq_solve(
 		return A4SQP_LSQ_INVALID_PROBLEM;
 #endif
 	}
-	if(problem != NULL && problem->projection != NULL && problem->projection->n_linear > 0){
+	if(problem->projection != NULL && problem->projection->n_linear > 0){
 		return a4sqp_lsq_solve_projected(problem,options,x,stats);
 	}
 	return a4sqp_lsq_solve_direct(problem,options,x,stats);

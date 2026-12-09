@@ -285,15 +285,16 @@ DIAMON2DLS fault-injection tests checked the vector actually delivered to SQP. A
 
 ## Reproduction of the standalone Python fit
 
-The standalone fit uses the Ubuntu packages `python3-numpy` and `python3-scipy`. It reads the original SIFs directly. Run the following commands from the repository root.
+The standalone fit uses the Ubuntu packages `python3-numpy` and `python3-scipy`. Set `MASTSIF` to the directory containing the original SIFs and `DIAMON_WORK_DIR` to the directory for traces and endpoints. Both default to the current directory. The tools accept relative paths under the corresponding directory and absolute paths within it. Run the following commands from the repository root.
 
 ```sh
-sifs=$HOME/Download/ascend-acop/broad160-sif
+export MASTSIF="$HOME/Download/ascend-acop/broad160-sif"
+export DIAMON_WORK_DIR=/tmp/diamon-fit
 study=solvers/a4sqp/cutest/diamon_study.py
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-python3 "$study" --penalty all --save /tmp/diamon-fit "$sifs/DIAMON2DLS.SIF" "$sifs/DMN15332LS.SIF" "$sifs/DMN15333LS.SIF"
-python3 "$study" --penalty weights --save /tmp/diamon-fit "$sifs/DIAMON3DLS.SIF" "$sifs/DMN37142LS.SIF"
-python3 "$study" --penalty anchored --seed-centres --save /tmp/diamon-fit "$sifs/DMN37143LS.SIF"
+python3 "$study" --penalty all --save . DIAMON2DLS.SIF DMN15332LS.SIF DMN15333LS.SIF
+python3 "$study" --penalty weights --save . DIAMON3DLS.SIF DMN37142LS.SIF
+python3 "$study" --penalty anchored --seed-centres --save . DMN37143LS.SIF
 ```
 
 The companion bundle at `~/Download/ascend-acop/diamon-study.tar.gz` contains endpoint vectors for all eight SIF names, the independent CUTEst audits, IPOPT and A4SQP outputs, continuation traces and the two decoded-derivative replays. Its README includes build and verification commands for an existing decoded toolkit using `gcc` and `gfortran`.

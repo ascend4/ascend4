@@ -40,7 +40,9 @@ static uint64_t cgroup_headroom(uint64_t budget){
 	if(!membership)return budget;
 	while(fgets(line,sizeof(line),membership)){
 		if(strncmp(line,"0::/",4)!=0)continue;
-		line[strcspn(line,"\n")] = '\0';
+		char *newline = strchr(line,'\n');
+		if(newline)*newline = '\0';
+		else if(!feof(membership))break; /* Incomplete path. */
 		if(snprintf(path,sizeof(path),"%s%s",root,line+3)>=(int)sizeof(path))break;
 		for(;;){
 			uint64_t limit,used;

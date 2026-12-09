@@ -293,28 +293,29 @@ static enum A4SqpLsqStatus run_stages(struct ProjectedFit *p, const struct A4Sqp
 				model_valid = 1;
 			}
 			if(mu > 0 && free_norm < fmax(3e-7,.005*mu) && p->eig[0] > -1e-7)break;
-			double norm, shrink, trial_f, trial_merit;
+			double norm, shrink;
 			double predicted = trial_step(p->n_free,p->eig,p->vectors,p->gradient,p->scale,radius,
 				p->v,p->next,&norm,&shrink,p->rotated,p->step);
 			++stats->iterations;
 			if(!(predicted > 0) || !isfinite(predicted))break;
 			double ratio = -INFINITY;
+			double trial_f, trial_merit;
 			if(!fit_point(p,p->next,mu,p->trial,&trial_f,&trial_merit)){
 				ratio = (merit-trial_merit)/predicted;
 				double rounding = 1e-13*fmax(merit,1.);
 				if(predicted < rounding && fabs(merit-trial_merit) < rounding
 					&& gradient_improves(p,mu))ratio = 1;
-			}
-			if(ratio > .05){
-				memcpy(p->v,p->next,(size_t)p->n_free*sizeof(double));
-				memcpy(x,p->trial,(size_t)p->n*sizeof(*x));
-				f = trial_f;
-				merit = trial_merit;
-				stats->step_norm = norm;
-				stats->lambda = mu;
-				++stats->accepted_steps;
-				model_valid = 0;
-				new_step = 1;
+				if(ratio > .05){
+					memcpy(p->v,p->next,(size_t)p->n_free*sizeof(double));
+					memcpy(x,p->trial,(size_t)p->n*sizeof(*x));
+					f = trial_f;
+					merit = trial_merit;
+					stats->step_norm = norm;
+					stats->lambda = mu;
+					++stats->accepted_steps;
+					model_valid = 0;
+					new_step = 1;
+				}
 			}
 			if(ratio < .25)radius = fmax(.25*norm,1e-12);
 			if(ratio > .75 && shrink*norm > .8*radius)radius = fmin(1e5,2*radius);

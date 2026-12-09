@@ -93,6 +93,8 @@ struct A4SqpLsqProblem {
 	const real64 *x_upper;
 	void *userdata;
 	int (*eval_residuals)(void *userdata, const real64 *x, real64 *residuals);
+	/* On success fill the first *nnz entries of columns and values,
+	 * with 0 <= *nnz <= capacity and column indices in [0,n_var). */
 	int (*eval_jacobian_row)(
 		void *userdata,
 		int32 row,

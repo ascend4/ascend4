@@ -7,6 +7,9 @@ import sys
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from diamon_study import PowderFit, study_input
+
 
 def row(model, trial, mu, objective, point, gradient):
     basis = model.basis(point)
@@ -38,27 +41,31 @@ def run(model, trace):
         f, g, _, _ = model.derivatives(model.start)
         yield row(model, -1, 0, f, model.start, g.reshape(model.start.shape))
         return
-    n = model.start.size
-    for line in trace.read_text().splitlines():
-        if not line.startswith('VP_POINT '):
-            continue
-        values = line.split()
-        if len(values) != 4 + 2*n:
-            raise ValueError(f'incomplete point in {trace}')
-        data = np.array(values[4:], dtype=float).reshape(2, 33, -1)
-        yield row(model, int(values[1]), float(values[2]), float(values[3]), data[0].T, data[1].T)
+    with study_input(trace, 'DIAMON_WORK_DIR').open() as lines:
+        n = model.start.size
+        for line in lines:
+            if not line.startswith('VP_POINT '):
+                continue
+            values = line.split()
+            if len(values) != 4 + 2*n:
+                raise ValueError(f'incomplete point in {trace}')
+            data = np.array(values[4:], dtype=float).reshape(2, 33, -1)
+            yield row(model, int(values[1]), float(values[2]), float(values[3]), data[0].T, data[1].T)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('sif', type=Path)
-    parser.add_argument('trace', nargs='?', type=Path)
+    parser.add_argument('sif', type=Path, help='SIF file under MASTSIF (default: current directory)')
+    parser.add_argument('trace', nargs='?', type=Path, help='trace file under DIAMON_WORK_DIR (default: current directory)')
     args = parser.parse_args()
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from diamon_study import PowderFit
-    rows = iter(run(PowderFit(args.sif, False), args.trace))
-    first = next(rows)
-    writer = csv.DictWriter(sys.stdout, delimiter='\t', fieldnames=first.keys())
-    writer.writeheader()
-    writer.writerow(first)
-    writer.writerows(rows)
+    try:
+        rows = run(PowderFit(args.sif, False), args.trace)
+        first = next(rows, None)
+        if first is None:
+            parser.error('trace contains no VP_POINT records')
+        writer = csv.DictWriter(sys.stdout, delimiter='\t', fieldnames=first.keys())
+        writer.writeheader()
+        writer.writerow(first)
+        writer.writerows(rows)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))

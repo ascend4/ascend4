@@ -2,13 +2,31 @@
 """Explore separable Lorentzian fits in the DIAMON/DMN SIFs, outside A4SQP."""
 
 import argparse
+import os
 from pathlib import Path
 import re
+import tempfile
 import time
 
 import numpy as np
 from scipy.linalg import eigh, lstsq
 from scipy.linalg.blas import dsyrk
+
+
+def study_path(path, root_variable):
+    """Resolve a CLI path within the directory selected by the operator."""
+    root = Path(os.environ.get(root_variable, ".")).resolve()
+    candidate = (root / path).resolve()
+    if not candidate.is_relative_to(root):
+        raise ValueError(f"{path} is outside {root_variable} ({root})")
+    return candidate
+
+
+def study_input(path, root_variable):
+    path = study_path(path, root_variable)
+    if not path.is_file():
+        raise ValueError(f"Expected a regular input file: {path}")
+    return path
 
 
 def sif_column(text, section, prefix):
@@ -21,7 +39,7 @@ def sif_column(text, section, prefix):
 
 class PowderFit:
     def __init__(self, path, seed_centres):
-        text = path.read_text()
+        text = study_input(path, "MASTSIF").read_text()
         self.x = sif_column(text, "RE", "X")
         self.y = sif_column(text, "RE", "Y")
         self.fixed = sif_column(text, "RE", "POS")
@@ -139,6 +157,12 @@ def trust_step(eigenvalues, gradient, radius):
 
 def run(path, args):
     model = PowderFit(path, args.seed_centres)
+    if args.save:
+        directory = study_path(args.save, "DIAMON_WORK_DIR")
+        directory.mkdir(exist_ok=True, parents=True)
+        endpoint = directory / f"{path.stem}.x"
+        if endpoint.is_symlink() or (endpoint.exists() and not endpoint.is_file()):
+            raise ValueError(f"Expected a regular endpoint file: {endpoint}")
     fit = ProjectedFit(model, args.penalty)
     n = model.start.shape[1]
     v = model.start[1:].ravel().copy()
@@ -187,20 +211,29 @@ def run(path, args):
         print(f"{path.stem}\t{args.penalty}\t{mu:g}\t{iterations}\t{time.monotonic()-start:.3f}"
               f"\t{objective:.12g}\t{error:.8g}\t{np.max(abs(z)):.8g}", flush=True)
         if args.save:
-            args.save.mkdir(exist_ok=True, parents=True)
-            np.savetxt(args.save / f"{path.stem}.x", z.T.ravel(), fmt="%.17g")
+            # Publish a complete endpoint without writing through an existing link.
+            out = tempfile.NamedTemporaryFile(dir=directory, mode="w", delete=False)
+            try:
+                with out:
+                    np.savetxt(out, z.T.ravel(), fmt="%.17g")
+                os.replace(out.name, endpoint)
+            finally:
+                Path(out.name).unlink(missing_ok=True)
         if error <= args.tol:
             break
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("sifs", type=Path, nargs="+")
+    parser.add_argument("sifs", type=Path, nargs="+", help="SIF files under MASTSIF (default: current directory)")
     parser.add_argument("--penalty", choices=("weights", "all", "anchored"), default="weights")
     parser.add_argument("--seed-centres", action="store_true", help="seed all free centres from the observed profile")
     parser.add_argument("--tol", type=float, default=1e-5, help="original full objective gradient infinity norm")
-    parser.add_argument("--save", type=Path, help="write endpoints in original interleaved CUTEst order")
+    parser.add_argument("--save", type=Path, help="endpoint directory under DIAMON_WORK_DIR (default root: current directory)")
     args = parser.parse_args()
     print("problem\tpenalty\tmu\tsteps\tseconds\tobjective\tgradient_inf\tmax_abs_parameter")
     for sif in args.sifs:
-        run(sif, args)
+        try:
+            run(sif, args)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))

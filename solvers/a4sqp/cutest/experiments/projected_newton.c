@@ -14,18 +14,18 @@
 #include "cutest.h"
 #include "solvers/a4sqp/a4sqp_lsq.h"
 
-extern void dgelsy_(int *,int *,int *,double *,int *,double *,int *,int *,
-	double *,int *,double *,int *,int *);
-extern void dsyev_(char *,char *,int *,double *,int *,double *,double *,int *,int *);
-extern void dgesvd_(char *,char *,int *,int *,double *,int *,double *,
-	double *,int *,double *,int *,double *,int *,int *);
+extern void dgelsy_(const int *,const int *,const int *,double *,const int *,double *,const int *,int *,
+	const double *,int *,double *,const int *,int *);
+extern void dsyev_(const char *,const char *,const int *,double *,const int *,double *,double *,const int *,int *);
+extern void dgesvd_(const char *,const char *,const int *,const int *,double *,const int *,double *,
+	double *,const int *,double *,const int *,double *,const int *,int *);
 extern void a4sqp_cutest_lsq_jacobian_dense(int,const double *,int,int,double *,int *);
 extern enum A4SqpLsqStatus __real_a4sqp_lsq_solve(const struct A4SqpLsqProblem *,
 	const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
 
 struct ProjectedFit {
 	const struct A4SqpLsqProblem *problem;
-	int n, m, n_linear, n_free;
+	const int n, m, n_linear, n_free;
 	const int *free_cols;
 	const double *units, *penalty;
 	double tolerance;
@@ -62,7 +62,8 @@ static double residual_weight(const struct ProjectedFit *p, int row){
  * Use the right singular vectors of M to solve Haa X = cross. Apply the
  * rank cutoff to M, before the condition number is squared. */
 static int solve_area_hessian(struct ProjectedFit *p, double mu, double *cross){
-	int k = p->n_linear, rows = p->m+k, status, one = 1;
+	const int k = p->n_linear, rows = p->m+k, one = 1;
+	int status;
 	const int *linear = p->problem->projection->linear_cols;
 	double vt[k*k], singular[k], coefficients[k], unused;
 	for(int j = 0; j < k; ++j){
@@ -124,14 +125,17 @@ static int fit_point(struct ProjectedFit *p, const double *v, double mu, double 
 
 /* Eliminate the weight block from the exact penalized Hessian, then apply
  * the coordinate change and Jacobian column scaling. */
-static int reduced_model(struct ProjectedFit *p, const double *v, const double *x, double mu,
+enum ReducedModelStatus { MODEL_ERROR, MODEL_CONVERGED, MODEL_READY };
+
+static enum ReducedModelStatus reduced_model(struct ProjectedFit *p, const double *v, const double *x, double mu,
 	double *gradient, double *scale, double *eig, double *vectors,
 	double *original_norm, double *free_norm, int trace_trial, double objective){
-	int n = p->n, k = p->n_linear, q = p->n_free, status;
+	const int n = p->n, k = p->n_linear, q = p->n_free;
+	int status;
 	const int *linear = p->problem->projection->linear_cols;
 	double g[n], h[n*n], weight_hessian[k*k], cross[q*k], solved[q*k], chain[q];
 	CUTEST_ugr(&status,&n,x,g);
-	if(status)return 1;
+	if(status)return MODEL_ERROR;
 	*original_norm = inf_norm(n,g);
 	if(p->trace && trace_trial >= 0){
 		fprintf(stderr,"VP_POINT %d %.17g %.17g",trace_trial,mu,objective);
@@ -140,11 +144,11 @@ static int reduced_model(struct ProjectedFit *p, const double *v, const double *
 		fputc('\n',stderr);
 		fflush(stderr);
 	}
-	if(!isfinite(*original_norm))return 1;
-	if(*original_norm <= p->tolerance)return 0;
-	if(p->problem->eval_objective_hessian(p->problem->userdata,x,h))return 1;
+	if(!isfinite(*original_norm))return MODEL_ERROR;
+	if(*original_norm <= p->tolerance)return MODEL_CONVERGED;
+	if(p->problem->eval_objective_hessian(p->problem->userdata,x,h))return MODEL_ERROR;
 	a4sqp_cutest_lsq_jacobian_dense(n,x,p->m,n,p->jacobian,&status);
-	if(status)return 1;
+	if(status)return MODEL_ERROR;
 	for(int i = 0; i < n; ++i){
 		h[i*n+i] += 2*mu*p->penalty[i];
 		g[i] += 2*mu*p->penalty[i]*x[i];
@@ -165,12 +169,12 @@ static int reduced_model(struct ProjectedFit *p, const double *v, const double *
 	}
 	memcpy(solved,cross,sizeof(cross));
 	if(p->use_area_svd){
-		if(solve_area_hessian(p,mu,solved))return 1;
+		if(solve_area_hessian(p,mu,solved))return MODEL_ERROR;
 	}else{
 		for(int j = 0; j < k; ++j){
 			for(int i = 0; i < k; ++i)weight_hessian[j*k+i] = h[linear[j]*n+linear[i]];
 		}
-		if(least_squares(k,k,q,weight_hessian,solved,1e-14,p))return 1;
+		if(least_squares(k,k,q,weight_hessian,solved,1e-14,p))return MODEL_ERROR;
 	}
 	for(int j = 0; j < q; ++j){
 		for(int i = 0; i <= j; ++i){
@@ -182,7 +186,7 @@ static int reduced_model(struct ProjectedFit *p, const double *v, const double *
 		}
 	}
 	dsyev_("V","U",&q,vectors,&q,eig,p->work,&p->lwork,&status);
-	return status;
+	return status ? MODEL_ERROR : MODEL_READY;
 }
 
 static double shifted_step(int n, const double *eig, const double *g, double shift, double *step){
@@ -252,7 +256,8 @@ static enum A4SqpLsqStatus continuation(struct ProjectedFit *p, int fine_schedul
 	const double weight_schedule[] = {1,.01,1e-4,1e-6,1e-7,1e-8,1e-9,1e-10,0};
 	const double *schedule = fine_schedule ? weight_schedule : all_schedule;
 	int stages = fine_schedule ? 9 : 7, stage_limit = fine_schedule ? 25 : 50;
-	int n = p->n, q = p->n_free, status;
+	const int n = p->n, q = p->n_free;
+	int status;
 	double v[q], next[q], trial[n], g[q], scale[q], eig[q], vectors[q*q], best[n], best_f;
 	memcpy(best,x,sizeof(best));
 	CUTEST_ufn(&status,&n,x,&best_f);
@@ -263,15 +268,17 @@ static enum A4SqpLsqStatus continuation(struct ProjectedFit *p, int fine_schedul
 		int last_accepted = -1;
 		if(fit_point(p,v,mu,x,&f,&merit))break;
 		for(int local = 0; local <= stage_limit; ++local){
-			double free_norm = INFINITY, norm, shrink, trial_f, trial_merit;
+			double free_norm = INFINITY, norm, shrink;
 			if(f < best_f){
 				best_f = f;
 				memcpy(best,x,sizeof(best));
 			}
 			int trace_trial = last_accepted == stats->accepted_steps ? -1 : stats->iterations;
 			last_accepted = stats->accepted_steps;
-			if(reduced_model(p,v,x,mu,g,scale,eig,vectors,&stats->grad_inf,&free_norm,trace_trial,f))goto fallback;
-			if(stats->grad_inf <= p->tolerance){
+			enum ReducedModelStatus model = reduced_model(p,v,x,mu,g,scale,eig,vectors,
+				&stats->grad_inf,&free_norm,trace_trial,f);
+			if(model == MODEL_ERROR)goto fallback;
+			if(model == MODEL_CONVERGED){
 				stats->objective = f;
 				return A4SQP_LSQ_SOLVED;
 			}
@@ -281,18 +288,19 @@ static enum A4SqpLsqStatus continuation(struct ProjectedFit *p, int fine_schedul
 			double predicted = trial_step(q,eig,vectors,g,scale,radius,v,next,&norm,&shrink);
 			if(!(predicted > 0))break;
 			double ratio = -INFINITY;
+			double trial_f, trial_merit;
 			if(!fit_point(p,next,mu,trial,&trial_f,&trial_merit)){
 				ratio = (merit-trial_merit)/predicted;
 				double rounding = 1e-13*fmax(merit,1.);
 				if(predicted < rounding && fabs(merit-trial_merit) < rounding
 					&& gradient_improves(p,next,trial,mu,scale,g))ratio = 1;
-			}
-			if(ratio > .05){
-				memcpy(v,next,sizeof(v));
-				memcpy(x,trial,sizeof(trial));
-				f = trial_f;
-				merit = trial_merit;
-				++stats->accepted_steps;
+				if(ratio > .05){
+					memcpy(v,next,sizeof(v));
+					memcpy(x,trial,sizeof(trial));
+					f = trial_f;
+					merit = trial_merit;
+					++stats->accepted_steps;
+				}
 			}
 			if(ratio < .25)radius = fmax(.25*norm,1e-12);
 			if(ratio > .75 && shrink*norm > .8*radius)radius = fmin(1e5,2*radius);
@@ -310,7 +318,7 @@ fallback:
 enum A4SqpLsqStatus __wrap_a4sqp_lsq_solve(const struct A4SqpLsqProblem *problem,
 	const struct A4SqpLsqOptions *options, double *x, struct A4SqpLsqStats *stats){
 	const char *penalty = getenv("A4SQP_VP_EXPERIMENT"), *hessian = getenv("A4SQP_HESSIAN");
-	if(!penalty || !problem->projection || !problem->eval_objective_hessian || !hessian
+	if(!penalty || !problem || !x || !options || !stats || !problem->projection || !problem->eval_objective_hessian || !hessian
 		|| (strcmp(hessian,"EXACT_OBJ") && strcmp(hessian,"EXACT_LAGRANGIAN"))){
 		return __real_a4sqp_lsq_solve(problem,options,x,stats);
 	}
@@ -322,26 +330,35 @@ enum A4SqpLsqStatus __wrap_a4sqp_lsq_solve(const struct A4SqpLsqProblem *problem
 	int fine_schedule = schedule ? strcmp(schedule,"fine") == 0 : weights_only;
 	const char *schur = getenv("A4SQP_VP_SCHUR");
 	if(schur && strcmp(schur,"svd") && strcmp(schur,"hessian"))return A4SQP_LSQ_INVALID_PROBLEM;
-	int n = problem->n_var, m = problem->n_res, k = problem->projection->n_linear, q = n-k;
+	const int n = problem->n_var, m = problem->n_res, k = problem->projection->n_linear;
 	/* Dense study of small unbounded problems. Delegate other cases to the ordinary driver. */
-	if(n > 160 || m > 10000 || k <= 0 || q <= 0 || m < k)return __real_a4sqp_lsq_solve(problem,options,x,stats);
+	if(n > 160 || m > 10000 || k <= 0 || k >= n || m < k)return __real_a4sqp_lsq_solve(problem,options,x,stats);
+	const int q = n-k;
+	if(!problem->projection->linear_cols || !problem->projection->eval_affine_model)return A4SQP_LSQ_INVALID_PROBLEM;
 	for(int i = 0; i < n; ++i){
-		if(problem->x_lower[i] > -1e19 || problem->x_upper[i] < 1e19){
+		if((problem->x_lower && problem->x_lower[i] > -1e19)
+			|| (problem->x_upper && problem->x_upper[i] < 1e19)){
 			return __real_a4sqp_lsq_solve(problem,options,x,stats);
 		}
 	}
 	int free_cols[q], count = 0, affine[n];
 	double units[q], ridge[n];
 	memset(affine,0,sizeof(affine));
-	for(int j = 0; j < k; ++j)affine[problem->projection->linear_cols[j]] = 1;
+	for(int j = 0; j < k; ++j){
+		int col = problem->projection->linear_cols[j];
+		if(col < 0 || col >= n || affine[col])return A4SQP_LSQ_INVALID_PROBLEM;
+		affine[col] = 1;
+	}
 	for(int i = 0; i < n; ++i){
 		ridge[i] = !weights_only || affine[i];
 		if(!affine[i]){
+			if(count >= q)return A4SQP_LSQ_INVALID_PROBLEM;
 			free_cols[count] = i;
 			units[count++] = fmax(fabs(x[i]),1e-8);
 		}
 	}
-	struct ProjectedFit p = {.problem=problem,.n=n,.m=m,.n_linear=k,.n_free=q,.free_cols=free_cols,
+	if(count != q)return A4SQP_LSQ_INVALID_PROBLEM;
+	struct ProjectedFit p = {.problem=problem,.n=n,.m=m,.n_linear=k,.n_free=count,.free_cols=free_cols,
 		.units=units,.penalty=ridge,.tolerance=fmax(options->grad_tol,options->acceptable_tol),
 		.lwork=100*(n+1),.trace=getenv("A4SQP_VP_TRACE") != NULL,
 		.use_area_svd=schur && strcmp(schur,"svd") == 0};

@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <limits.h>
 #include <string.h>
 #include <math.h>
 
@@ -2241,6 +2242,46 @@ static void newton_two_variable_gradient(double u, double z, double *g){
 	g[1] = b*mixed + 2*z*(z*z-1.2) + .15*(.3*z-.2);
 }
 
+static int workspace_residual(void *userdata, const double *x, double *residuals){
+	struct A4SqpLsqProblem *caller = userdata;
+	/* The caller reuses its descriptor while this one-variable solve runs. */
+	caller->n_var = 0;
+	caller->n_res = 0;
+	residuals[0] = x[0] - 1.0;
+	return 0;
+}
+
+static int workspace_row(void *userdata, int row, int capacity, int *columns,
+		double *values, int *nnz){
+	(void)userdata;
+	if(row != 0 || capacity != 1)return 1;
+	columns[0] = 0;
+	values[0] = 1.0;
+	*nnz = 1;
+	return 0;
+}
+
+static void test_a4sqp_lsq_workspace_dimensions(void){
+	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
+	struct A4SqpLsqProblem problem = {.n_var=1,.n_res=1,.userdata=&problem,
+		.eval_residuals=workspace_residual,.eval_jacobian_row=workspace_row};
+	struct A4SqpLsqOptions opt = {.linear_solver=A4SQP_LSQ_LINEAR_DENSE_QR};
+	double x = 0;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,&x,NULL),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_DOUBLE_EQUAL(x,1.,1e-12);
+	problem.n_var = 1;
+	problem.n_res = INT_MAX;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,&x,NULL),A4SQP_LSQ_INVALID_PROBLEM);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+}
+
 static void test_a4sqp_projected_newton_step(void){
 	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
 		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
@@ -2629,6 +2670,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_lsq_basic_solve) \
 	T(a4sqp_lsq_dense_qr_solve) \
 	T(a4sqp_lsq_small_residual) \
+	T(a4sqp_lsq_workspace_dimensions) \
 	T(a4sqp_projected_newton_step) \
 	T(a4sqp_projected_newton_native) \
 	T(a4sqp_lsq_continuation) \

@@ -3361,6 +3361,7 @@ static void a4sqp_c_accumulate_core_step_stats(
  * available movement towards its target falls short. This rowwise test is
  * sufficient to justify the LP; coupled rows can impose tighter limits. */
 static int a4sqp_c_balance_outside_trust_box(const struct A4SqpView *v, const struct A4SqpCOptions *opt){
+	if(!v || !opt)return 0;
 	struct A4SqpTrustOptions trust;
 	a4sqp_c_trust_options(opt,&trust);
 	double max_radius = a4sqp_trust_clamp_value(&trust,trust.radius_max);
