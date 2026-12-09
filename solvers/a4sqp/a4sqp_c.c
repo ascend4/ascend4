@@ -2377,7 +2377,6 @@ static int a4sqp_c_try_stationarity_correction(
 		double step_inf = 0.0;
 		double limit = solve->trust_radius > 0.0 ? solve->trust_radius : 1.0;
 		double step_scale = 1.0;
-		double alpha = 1.0;
 		for(i = 0; i < n; ++i){
 			if(fabs(rhs[i]) > step_inf){
 				step_inf = fabs(rhs[i]);
@@ -2386,8 +2385,9 @@ static int a4sqp_c_try_stationarity_correction(
 		if(step_inf > limit && limit > 0.0){
 			step_scale = limit / step_inf;
 		}
-		const double min_alpha = terminal_face ? 1.0 : 1.0 / 1024.0;
-		for(; alpha >= min_alpha; alpha *= 0.5){
+		const int max_halvings = terminal_face ? 0 : 10;
+		for(int halvings = 0; halvings <= max_halvings; ++halvings){
+			const double alpha = ldexp(1.0,-halvings);
 			double new_maxvio = 0.0;
 			double new_merit;
 			double step_norm2 = 0.0;

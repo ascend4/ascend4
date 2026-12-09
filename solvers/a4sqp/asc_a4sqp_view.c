@@ -141,7 +141,8 @@ static int a4sqp_map_rel_bounds(enum rel_enum relop, real64 *lower, real64 *uppe
 
 static int32 a4sqp_view_find_var_index(const struct A4SqpView *view, int32 sindex){
 	int32 i;
-	if(view != NULL && sindex >= 0 && sindex < view->n_var && view->var_sindex != NULL && view->var_sindex[sindex] == sindex){
+	if(view == NULL || view->var_sindex == NULL)return -1;
+	if(sindex >= 0 && sindex < view->n_var && view->var_sindex[sindex] == sindex){
 		return sindex;
 	}
 	for(i = 0; i < view->n_var; ++i){

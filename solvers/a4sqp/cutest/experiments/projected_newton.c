@@ -75,8 +75,9 @@ static double residual_weight(const struct ProjectedFit *p, int row){
 /* For an affine residual block, Haa = M' M with M = [sqrt(W) Ja; sqrt(2 mu) I].
  * Use the right singular vectors of M to solve Haa X = cross. Apply the
  * rank cutoff to M, before the condition number is squared. */
-static int solve_area_hessian(struct ProjectedFit *p, double mu, double *cross){
-	const int k = p->n_linear, rows = p->m+k, one = 1;
+static int solve_area_hessian(struct ProjectedFit *p, int q, int k, double mu, double *cross){
+	const int rows = p->m+k, one = 1;
+	const int svd_cols = k;
 	int status;
 	const int *linear = p->problem->projection->linear_cols;
 	double vt[k*k], singular[k], coefficients[k], unused;
@@ -86,9 +87,9 @@ static int solve_area_hessian(struct ProjectedFit *p, double mu, double *cross){
 		}
 		for(int i = 0; i < k; ++i)p->augmented[j*rows+p->m+i] = i == j ? sqrt(2*mu) : 0.;
 	}
-	dgesvd_("N","A",&rows,&k,p->augmented,&rows,singular,&unused,&one,vt,&k,p->work,&p->lwork,&status);
+	dgesvd_("N","A",&rows,&svd_cols,p->augmented,&rows,singular,&unused,&one,vt,&svd_cols,p->work,&p->lwork,&status);
 	if(status)return status;
-	for(int j = 0; j < p->n_free; ++j){
+	for(int j = 0; j < q; ++j){
 		double *rhs = cross+j*k;
 		for(int l = 0; l < k; ++l){
 			double inner = 0.;
@@ -181,7 +182,7 @@ static enum ReducedModelStatus reduced_model(struct ProjectedFit *p, int q, cons
 	}
 	memcpy(solved,cross,sizeof(cross));
 	if(p->use_area_svd){
-		if(solve_area_hessian(p,mu,solved))return MODEL_ERROR;
+		if(solve_area_hessian(p,q,k,mu,solved))return MODEL_ERROR;
 	}else{
 		for(int j = 0; j < k; ++j){
 			for(int i = 0; i < k; ++i)weight_hessian[j*k+i] = h[linear[j]*n+linear[i]];

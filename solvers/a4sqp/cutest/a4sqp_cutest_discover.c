@@ -23,7 +23,8 @@ struct Probe {
  * inherit that limit. A missing controller/file leaves the configured cap. */
 static int read_cgroup_bytes(const char *dir, const char *file, uint64_t *value){
 	char path[PATH_MAX];
-	if(snprintf(path,sizeof(path),"%s/%s",dir,file) >= (int)sizeof(path))return 0;
+	int length = snprintf(path,sizeof(path),"%s/%s",dir,file);
+	if(length < 0 || (size_t)length >= sizeof(path))return 0;
 	FILE *input = fopen(path,"r");
 	if(!input)return 0;
 	unsigned long long bytes;
@@ -43,15 +44,19 @@ static uint64_t cgroup_headroom(uint64_t budget){
 		char *newline = strchr(line,'\n');
 		if(newline)*newline = '\0';
 		else if(!feof(membership))break; /* Incomplete path. */
-		if(snprintf(path,sizeof(path),"%s%s",root,line+3)>=(int)sizeof(path))break;
+		int length = snprintf(path,sizeof(path),"%s%s",root,line+3);
+		if(length < 0 || (size_t)length >= sizeof(path))break;
+		const char *root_end = path + sizeof(root) - 1;
+		char *end = path + length;
 		for(;;){
 			uint64_t limit,used;
 			if(read_cgroup_bytes(path,"memory.max",&limit) && read_cgroup_bytes(path,"memory.current",&used)){
 				uint64_t free_bytes = used < limit ? limit-used : 0;
 				if(free_bytes<budget)budget = free_bytes;
 			}
-			if(strlen(path)<=sizeof(root)-1)break;
-			*strrchr(path,'/') = '\0';
+			while(end > root_end && end[-1] != '/')--end;
+			if(end == root_end)break;
+			*--end = '\0';
 		}
 		break;
 	}

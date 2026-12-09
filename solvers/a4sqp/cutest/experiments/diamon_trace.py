@@ -49,7 +49,7 @@ def run(model, trace):
             values = line.split()
             if len(values) != 4 + 2*n:
                 raise ValueError(f'incomplete point in {trace}')
-            data = np.array(values[4:], dtype=float).reshape(2, 33, -1)
+            data = np.array(values[4:], dtype=float).reshape((2, 33, -1))
             yield row(model, int(values[1]), float(values[2]), float(values[3]), data[0].T, data[1].T)
 
 

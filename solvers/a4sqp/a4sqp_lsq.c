@@ -417,8 +417,8 @@ static int a4sqp_lsq_solve_dense_qr(
 }
 
 static int a4sqp_lsq_solve_scaled_lm_step(
-	const struct A4SqpLsqProblem *problem,
 	enum A4SqpLsqLinearSolver solver,
+	int32 m,
 	int32 n,
 	const real64 *normal,
 	const real64 *rhs,
@@ -430,26 +430,24 @@ static int a4sqp_lsq_solve_scaled_lm_step(
 	real64 *step
 ){
 	int32 i;
-	if(problem == NULL || normal == NULL || rhs == NULL || scale == NULL || step == NULL){
+	if(normal == NULL || rhs == NULL || scale == NULL || step == NULL){
 		return 1;
 	}
 	for(i = 0; i < n; ++i){
 		step[i] = 0.0;
 	}
 	if(solver == A4SQP_LSQ_LINEAR_DENSE_QR){
-		int32 qr_rows = problem->n_res + (lambda > 0.0 ? n : 0);
+		int32 qr_rows = m + (lambda > 0.0 ? n : 0);
 		if(qr_matrix == NULL || qr_rhs == NULL){
 			return 1;
 		}
-		memset(qr_matrix + (size_t)problem->n_res * (size_t)n,0,sizeof(real64) * (size_t)n * (size_t)n);
-		memset(qr_rhs + problem->n_res,0,sizeof(real64) * (size_t)n);
 		if(lambda > 0.0){
 			real64 sqrt_lambda = sqrt(lambda);
 			if(!isfinite(sqrt_lambda)){
 				return 1;
 			}
 			for(i = 0; i < n; ++i){
-				qr_matrix[(size_t)(problem->n_res + i) * (size_t)n + (size_t)i] = sqrt_lambda;
+				qr_matrix[(size_t)(m + i) * (size_t)n + (size_t)i] = sqrt_lambda;
 			}
 		}
 		return a4sqp_lsq_solve_dense_qr(qr_rows,n,qr_matrix,qr_rhs,step);
@@ -470,8 +468,8 @@ static int a4sqp_lsq_solve_scaled_lm_step(
 }
 
 static int a4sqp_lsq_find_trust_lm_step(
-	const struct A4SqpLsqProblem *problem,
 	enum A4SqpLsqLinearSolver solver,
+	int32 m,
 	int32 n,
 	const real64 *normal,
 	const real64 *rhs,
@@ -498,14 +496,14 @@ static int a4sqp_lsq_find_trust_lm_step(
 		return 1;
 	}
 	solve_failed = a4sqp_lsq_solve_scaled_lm_step(
-		problem,trust_solver,n,normal,rhs,scale,0.0,damped,qr_matrix,qr_rhs,step
+		trust_solver,m,n,normal,rhs,scale,0.0,damped,qr_matrix,qr_rhs,step
 	);
 	if(!solve_failed){
 		*scaled_step_norm = a4sqp_lsq_norm2(n,step);
 		if(*scaled_step_norm <= radius){
 			if(trust_solver != solver){
 				solve_failed = a4sqp_lsq_solve_scaled_lm_step(
-					problem,solver,n,normal,rhs,scale,0.0,damped,qr_matrix,qr_rhs,step
+					solver,m,n,normal,rhs,scale,0.0,damped,qr_matrix,qr_rhs,step
 				);
 				if(solve_failed){
 					goto damped_step;
@@ -523,7 +521,7 @@ damped_step:
 	}
 	while(hi <= lambda_max){
 		if(!a4sqp_lsq_solve_scaled_lm_step(
-			problem,trust_solver,n,normal,rhs,scale,hi,damped,qr_matrix,qr_rhs,step
+			trust_solver,m,n,normal,rhs,scale,hi,damped,qr_matrix,qr_rhs,step
 		)){
 			*scaled_step_norm = a4sqp_lsq_norm2(n,step);
 			if(isfinite(*scaled_step_norm) && *scaled_step_norm <= radius){
@@ -549,7 +547,7 @@ damped_step:
 			break;
 		}
 		if(a4sqp_lsq_solve_scaled_lm_step(
-			problem,trust_solver,n,normal,rhs,scale,mid,damped,qr_matrix,qr_rhs,step
+			trust_solver,m,n,normal,rhs,scale,mid,damped,qr_matrix,qr_rhs,step
 		)){
 			lo = mid;
 			continue;
@@ -567,7 +565,7 @@ damped_step:
 		real64 lower_lambda = 0.0;
 		int refine;
 		if(a4sqp_lsq_solve_scaled_lm_step(
-			problem,solver,n,normal,rhs,scale,best_lambda,damped,qr_matrix,qr_rhs,step
+			solver,m,n,normal,rhs,scale,best_lambda,damped,qr_matrix,qr_rhs,step
 		)){
 			return 1;
 		}
@@ -582,7 +580,7 @@ damped_step:
 				break;
 			}
 			if(a4sqp_lsq_solve_scaled_lm_step(
-				problem,solver,n,normal,rhs,scale,candidate,damped,qr_matrix,qr_rhs,step
+				solver,m,n,normal,rhs,scale,candidate,damped,qr_matrix,qr_rhs,step
 			)){
 				break;
 			}
@@ -606,7 +604,7 @@ damped_step:
 					break;
 				}
 				if(a4sqp_lsq_solve_scaled_lm_step(
-					problem,solver,n,normal,rhs,scale,candidate,damped,qr_matrix,qr_rhs,step
+					solver,m,n,normal,rhs,scale,candidate,damped,qr_matrix,qr_rhs,step
 				)){
 					lower_lambda = candidate;
 					continue;
@@ -621,7 +619,7 @@ damped_step:
 				}
 			}
 			if(a4sqp_lsq_solve_scaled_lm_step(
-				problem,solver,n,normal,rhs,scale,best_lambda,damped,qr_matrix,qr_rhs,step
+				solver,m,n,normal,rhs,scale,best_lambda,damped,qr_matrix,qr_rhs,step
 			)){
 				return 1;
 			}
@@ -629,7 +627,7 @@ damped_step:
 		hi = best_lambda;
 		*scaled_step_norm = best_norm;
 	}else if(a4sqp_lsq_solve_scaled_lm_step(
-		problem,solver,n,normal,rhs,scale,hi,damped,qr_matrix,qr_rhs,step
+		solver,m,n,normal,rhs,scale,hi,damped,qr_matrix,qr_rhs,step
 	)){
 		return 1;
 	}else{
@@ -1068,8 +1066,10 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 	step = A4SQP_NEW_ARRAY(real64,n);
 	scale = A4SQP_NEW_ARRAY(real64,n);
 	if(opt.linear_solver == A4SQP_LSQ_LINEAR_DENSE_QR){
-		qr_matrix = A4SQP_NEW_ARRAY(real64,(size_t)(m + n) * (size_t)n);
-		qr_rhs = A4SQP_NEW_ARRAY(real64,m + n);
+		/* The extra rows represent sqrt(lambda) * I with a zero RHS.
+		 * QR factors a copy, so only the diagonal changes between trials. */
+		qr_matrix = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)(m + n) * (size_t)n);
+		qr_rhs = A4SQP_NEW_ARRAY_CLEAR(real64,m + n);
 	}
 	x_trial = A4SQP_NEW_ARRAY(real64,n);
 	columns = A4SQP_NEW_ARRAY(int32,n);
@@ -1145,8 +1145,8 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 				&& opt.damping_update == A4SQP_LSQ_DAMPING_TRUST
 			){
 				if(a4sqp_lsq_find_trust_lm_step(
-					problem,
 					opt.linear_solver,
+					m,
 					n,
 					normal,
 					rhs,
@@ -1168,8 +1168,8 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 				}
 			}else{
 				if(a4sqp_lsq_solve_scaled_lm_step(
-					problem,
 					opt.linear_solver,
+					m,
 					n,
 					normal,
 					rhs,

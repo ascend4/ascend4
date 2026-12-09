@@ -575,10 +575,14 @@ static int a4sqp_cutest_affine_columns(
 	for(;;){
 		size_t len = strcspn(list,",");
 		integer col = 0;
-		while(col < ctx->n && (strlen(names[col]) != len || strncmp(list,names[col],len) != 0)){
+		if(len == 0 || len > FSTRING_LEN){
+			fprintf(stderr,"A4SQP-CUTEst: expected an affine variable name of 1 to %d characters\n",FSTRING_LEN);
+			goto fail;
+		}
+		while(col < ctx->n && (names[col][len] != '\0' || memcmp(list,names[col],len) != 0)){
 			++col;
 		}
-		if(len == 0 || col == ctx->n || lower[col] > -1e19 || upper[col] < 1e19){
+		if(col == ctx->n || lower[col] > -1e19 || upper[col] < 1e19){
 			fprintf(stderr,"A4SQP-CUTEst: expected an unbounded variable, got '%.*s'\n",(int)len,list);
 			goto fail;
 		}
