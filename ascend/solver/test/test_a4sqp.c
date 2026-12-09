@@ -2242,22 +2242,30 @@ static void newton_two_variable_gradient(double u, double z, double *g){
 	g[1] = b*mixed + 2*z*(z*z-1.2) + .15*(.3*z-.2);
 }
 
+struct workspace_case {
+	struct A4SqpLsqProblem problem;
+	int row_calls;
+	int oversized_qr_row;
+};
+
 static int workspace_residual(void *userdata, const double *x, double *residuals){
-	struct A4SqpLsqProblem *caller = userdata;
+	struct workspace_case *ctx = userdata;
 	/* The caller reuses its descriptor while this one-variable solve runs. */
-	caller->n_var = 0;
-	caller->n_res = 0;
+	ctx->problem.n_var = 0;
+	ctx->problem.n_res = 0;
 	residuals[0] = x[0] - 1.0;
 	return 0;
 }
 
 static int workspace_row(void *userdata, int row, int capacity, int *columns,
 		double *values, int *nnz){
-	(void)userdata;
+	struct workspace_case *ctx = userdata;
 	if(row != 0 || capacity != 1)return 1;
 	columns[0] = 0;
 	values[0] = 1.0;
-	*nnz = 1;
+	++ctx->row_calls;
+	/* A valid normal-equation row followed by an oversized count for QR. */
+	*nnz = ctx->oversized_qr_row && ctx->row_calls == 2 ? capacity+1 : 1;
 	return 0;
 }
 
@@ -2270,15 +2278,23 @@ static void test_a4sqp_lsq_workspace_dimensions(void){
 	}
 	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
 	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
-	struct A4SqpLsqProblem problem = {.n_var=1,.n_res=1,.userdata=&problem,
-		.eval_residuals=workspace_residual,.eval_jacobian_row=workspace_row};
+	struct workspace_case ctx = {.problem={.n_var=1,.n_res=1,.userdata=&ctx,
+		.eval_residuals=workspace_residual,.eval_jacobian_row=workspace_row}};
 	struct A4SqpLsqOptions opt = {.linear_solver=A4SQP_LSQ_LINEAR_DENSE_QR};
 	double x = 0;
-	CU_ASSERT_EQUAL(solve(&problem,&opt,&x,NULL),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_SOLVED);
 	CU_ASSERT_DOUBLE_EQUAL(x,1.,1e-12);
-	problem.n_var = 1;
-	problem.n_res = INT_MAX;
-	CU_ASSERT_EQUAL(solve(&problem,&opt,&x,NULL),A4SQP_LSQ_INVALID_PROBLEM);
+	ctx.problem.n_var = ctx.problem.n_res = 1;
+	ctx.row_calls = 0;
+	ctx.oversized_qr_row = 1;
+	x = 0;
+	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(ctx.row_calls,2);
+	CU_ASSERT_EQUAL(x,0.0);
+
+	ctx.problem.n_var = 1;
+	ctx.problem.n_res = INT_MAX;
+	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_INVALID_PROBLEM);
 	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
 }
 

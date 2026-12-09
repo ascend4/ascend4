@@ -139,7 +139,7 @@ static real64 a4sqp_lsq_quadratic_reduction(
 }
 
 static int a4sqp_lsq_build_normal_equations(
-	const struct A4SqpLsqProblem *problem,
+	const struct A4SqpLsqProblem *problem, int32 m, int32 n,
 	const real64 *residuals,
 	real64 *normal,
 	real64 *gradient,
@@ -147,12 +147,11 @@ static int a4sqp_lsq_build_normal_equations(
 	real64 *values
 ){
 	int32 row;
-	int32 n = problem->n_var;
 
 	memset(normal,0,sizeof(real64) * (size_t)n * (size_t)n);
 	memset(gradient,0,sizeof(real64) * (size_t)n);
 
-	for(row = 0; row < problem->n_res; ++row){
+	for(row = 0; row < m; ++row){
 		int32 nnz = 0;
 		int32 i;
 		real64 weight = a4sqp_lsq_weight(problem,row);
@@ -903,7 +902,7 @@ static int a4sqp_lsq_projected_progress(void *userdata, const struct A4SqpLsqIte
 }
 
 static int a4sqp_lsq_build_qr_system(
-	const struct A4SqpLsqProblem *problem,
+	const struct A4SqpLsqProblem *problem, int32 m, int32 n,
 	const real64 *residuals,
 	const real64 *scale,
 	real64 *matrix,
@@ -912,8 +911,6 @@ static int a4sqp_lsq_build_qr_system(
 	real64 *values
 ){
 	int32 row;
-	int32 n = problem->n_var;
-	int32 m = problem->n_res;
 	if(matrix == NULL || rhs == NULL){
 		return 1;
 	}
@@ -1112,7 +1109,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 		real64 scaled_step_norm = 0.0;
 		enum A4SqpLsqStatus fail_status = A4SQP_LSQ_LINEAR_ERROR;
 
-		if(a4sqp_lsq_build_normal_equations(problem,r,normal,gradient,columns,values)){
+		if(a4sqp_lsq_build_normal_equations(problem,m,n,r,normal,gradient,columns,values)){
 			a4sqp_lsq_fill_stats(stats,iter,obj,0.0,step_norm,lambda,accepted_steps);
 			goto eval_error;
 		}
@@ -1128,7 +1125,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 		}
 		if(opt.linear_solver == A4SQP_LSQ_LINEAR_DENSE_QR){
 			if(a4sqp_lsq_build_qr_system(
-				problem,
+				problem,m,n,
 				r,
 				scale,
 				qr_matrix,
@@ -1344,7 +1341,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 		}
 	}
 
-	if(a4sqp_lsq_build_normal_equations(problem,r,normal,gradient,columns,values)){
+	if(a4sqp_lsq_build_normal_equations(problem,m,n,r,normal,gradient,columns,values)){
 		a4sqp_lsq_fill_stats(stats,opt.max_iter,obj,0.0,step_norm,lambda,accepted_steps);
 		goto eval_error;
 	}

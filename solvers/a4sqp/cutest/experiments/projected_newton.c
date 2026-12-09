@@ -54,6 +54,20 @@ static double inf_norm(int n, const double *v){
 	return norm;
 }
 
+/* CUTEst takes its input dimensions by address. Pass a local copy so the
+ * dimensions used for C workspaces never cross the Fortran interface. */
+static int objective_at(int n, const double *x, double *objective){
+	int status;
+	CUTEST_ufn(&status,&n,x,objective);
+	return status;
+}
+
+static int gradient_at(int n, const double *x, double *gradient){
+	int status;
+	CUTEST_ugr(&status,&n,x,gradient);
+	return status;
+}
+
 static double residual_weight(const struct ProjectedFit *p, int row){
 	return p->problem->weights ? p->problem->weights[row] : 1.;
 }
@@ -92,11 +106,11 @@ static int solve_area_hessian(struct ProjectedFit *p, double mu, double *cross){
 /* Fit the linear variables at one trial value of the nonlinear coordinates.
  * The sinh map is invertible for both signs and uses the published start to
  * set units. All penalty terms are in the original variables. */
-static int fit_point(struct ProjectedFit *p, const double *v, double mu, double *x,
+static int fit_point(struct ProjectedFit *p, int q, const double *v, double mu, double *x,
 	double *objective, double *merit){
 	const struct A4SqpLsqProjection *block = p->problem->projection;
-	int k = p->n_linear, rows = p->m + k, status;
-	for(int i = 0; i < p->n_free; ++i){
+	int k = p->n_linear, rows = p->m + k;
+	for(int i = 0; i < q; ++i){
 		x[p->free_cols[i]] = p->units[i]*sinh(v[i]);
 		if(!isfinite(x[p->free_cols[i]]))return 1;
 	}
@@ -116,8 +130,7 @@ static int fit_point(struct ProjectedFit *p, const double *v, double mu, double 
 	}
 	if(least_squares(rows,k,1,p->augmented,p->rhs,1e-13,p))return 1;
 	for(int j = 0; j < k; ++j)x[block->linear_cols[j]] = p->rhs[j];
-	CUTEST_ufn(&status,&p->n,x,objective);
-	if(status)return 1;
+	if(objective_at(p->n,x,objective))return 1;
 	*merit = *objective;
 	for(int i = 0; i < p->n; ++i)*merit += mu*p->penalty[i]*x[i]*x[i];
 	return !isfinite(*merit);
@@ -127,15 +140,14 @@ static int fit_point(struct ProjectedFit *p, const double *v, double mu, double 
  * the coordinate change and Jacobian column scaling. */
 enum ReducedModelStatus { MODEL_ERROR, MODEL_CONVERGED, MODEL_READY };
 
-static enum ReducedModelStatus reduced_model(struct ProjectedFit *p, const double *v, const double *x, double mu,
+static enum ReducedModelStatus reduced_model(struct ProjectedFit *p, int q, const double *v, const double *x, double mu,
 	double *gradient, double *scale, double *eig, double *vectors,
 	double *original_norm, double *free_norm, int trace_trial, double objective){
-	const int n = p->n, k = p->n_linear, q = p->n_free;
+	const int n = p->n, k = p->n_linear;
 	int status;
 	const int *linear = p->problem->projection->linear_cols;
 	double g[n], h[n*n], weight_hessian[k*k], cross[q*k], solved[q*k], chain[q];
-	CUTEST_ugr(&status,&n,x,g);
-	if(status)return MODEL_ERROR;
+	if(gradient_at(n,x,g))return MODEL_ERROR;
 	*original_norm = inf_norm(n,g);
 	if(p->trace && trace_trial >= 0){
 		fprintf(stderr,"VP_POINT %d %.17g %.17g",trace_trial,mu,objective);
@@ -235,13 +247,11 @@ static double trial_step(int q, const double *eig, const double *vectors, const 
 	return predicted;
 }
 
-static int gradient_improves(struct ProjectedFit *p, const double *v, const double *x,
+static int gradient_improves(struct ProjectedFit *p, int q, const double *v, const double *x,
 	double mu, const double *scale, const double *old){
-	int status;
 	double grad[p->n], norm2 = 0, old_norm2 = 0;
-	CUTEST_ugr(&status,&p->n,x,grad);
-	if(status)return 0;
-	for(int j = 0; j < p->n_free; ++j){
+	if(gradient_at(p->n,x,grad))return 0;
+	for(int j = 0; j < q; ++j){
 		int col = p->free_cols[j];
 		double value = (grad[col]+2*mu*p->penalty[col]*x[col])*p->units[j]*cosh(v[j])/scale[j];
 		norm2 += value*value;
@@ -257,16 +267,14 @@ static enum A4SqpLsqStatus continuation(struct ProjectedFit *p, int fine_schedul
 	const double *schedule = fine_schedule ? weight_schedule : all_schedule;
 	int stages = fine_schedule ? 9 : 7, stage_limit = fine_schedule ? 25 : 50;
 	const int n = p->n, q = p->n_free;
-	int status;
 	double v[q], next[q], trial[n], g[q], scale[q], eig[q], vectors[q*q], best[n], best_f;
 	memcpy(best,x,sizeof(best));
-	CUTEST_ufn(&status,&n,x,&best_f);
-	if(status)return A4SQP_LSQ_EVAL_ERROR;
+	if(objective_at(n,x,&best_f))return A4SQP_LSQ_EVAL_ERROR;
 	for(int j = 0; j < q; ++j)v[j] = asinh(x[p->free_cols[j]]/p->units[j]);
 	for(int stage = 0; stage < stages; ++stage){
 		double mu = unpenalized ? 0 : schedule[stage], radius = 3, f, merit;
 		int last_accepted = -1;
-		if(fit_point(p,v,mu,x,&f,&merit))break;
+		if(fit_point(p,q,v,mu,x,&f,&merit))break;
 		for(int local = 0; local <= stage_limit; ++local){
 			double free_norm = INFINITY, norm, shrink;
 			if(f < best_f){
@@ -275,7 +283,7 @@ static enum A4SqpLsqStatus continuation(struct ProjectedFit *p, int fine_schedul
 			}
 			int trace_trial = last_accepted == stats->accepted_steps ? -1 : stats->iterations;
 			last_accepted = stats->accepted_steps;
-			enum ReducedModelStatus model = reduced_model(p,v,x,mu,g,scale,eig,vectors,
+			enum ReducedModelStatus model = reduced_model(p,q,v,x,mu,g,scale,eig,vectors,
 				&stats->grad_inf,&free_norm,trace_trial,f);
 			if(model == MODEL_ERROR)goto fallback;
 			if(model == MODEL_CONVERGED){
@@ -289,11 +297,11 @@ static enum A4SqpLsqStatus continuation(struct ProjectedFit *p, int fine_schedul
 			if(!(predicted > 0))break;
 			double ratio = -INFINITY;
 			double trial_f, trial_merit;
-			if(!fit_point(p,next,mu,trial,&trial_f,&trial_merit)){
+			if(!fit_point(p,q,next,mu,trial,&trial_f,&trial_merit)){
 				ratio = (merit-trial_merit)/predicted;
 				double rounding = 1e-13*fmax(merit,1.);
 				if(predicted < rounding && fabs(merit-trial_merit) < rounding
-					&& gradient_improves(p,next,trial,mu,scale,g))ratio = 1;
+					&& gradient_improves(p,q,next,trial,mu,scale,g))ratio = 1;
 				if(ratio > .05){
 					memcpy(v,next,sizeof(v));
 					memcpy(x,trial,sizeof(trial));
@@ -310,8 +318,7 @@ fallback:
 	memcpy(x,best,sizeof(best));
 	stats->objective = best_f;
 	double gradient[n];
-	CUTEST_ugr(&status,&n,x,gradient);
-	stats->grad_inf = status ? INFINITY : inf_norm(n,gradient);
+	stats->grad_inf = gradient_at(n,x,gradient) ? INFINITY : inf_norm(n,gradient);
 	return stats->iterations >= limit ? A4SQP_LSQ_MAX_ITER : A4SQP_LSQ_LINEAR_ERROR;
 }
 
