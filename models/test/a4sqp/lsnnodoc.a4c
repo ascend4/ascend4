@@ -19,6 +19,7 @@ MODEL lsnnodoc;
 		'source' SELF {
 			CUTEst problem LSNNODOC, SIF input by the CUTEst/SIF collection.
 			The generated SIFdecode data identifies this as ONR2-AY-5-4.
+			https://github.com/ralna/SIF/blob/master/LSNNODOC.SIF
 		}
 		'problem_origin' SELF {
 			This small linearly constrained NLP reaches the correct active

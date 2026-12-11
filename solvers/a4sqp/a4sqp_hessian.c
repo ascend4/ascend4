@@ -352,13 +352,14 @@ void a4sqp_dense_hessian_mul(
 	a4sqp_hessian_dense_mul(model->dense,model->n,x,y);
 }
 
-int a4sqp_dense_hessian_bfgs_update(
+int a4sqp_dense_hessian_bfgs_update_with_scaling(
 	struct A4SqpDenseHessian *model,
 	const real64 *new_scaled_x,
 	const real64 *new_scaled_grad,
 	const real64 *old_scaled_x,
 	const real64 *old_scaled_grad,
-	real64 min_diag
+	real64 min_diag,
+	int scale_initial_model
 ){
 	const real64 eps = 1e-12;
 	int32 i;
@@ -398,7 +399,7 @@ int a4sqp_dense_hessian_bfgs_update(
 		sy += s[i] * y[i];
 		yy += y[i] * y[i];
 	}
-	if(model->updates == 0 && sy > eps && yy > eps){
+	if(scale_initial_model && model->updates == 0 && sy > eps && yy > eps){
 		real64 gamma = yy / sy;
 		if(!isfinite(gamma) || gamma < 1e-8){
 			gamma = 1e-8;
@@ -443,4 +444,17 @@ int a4sqp_dense_hessian_bfgs_update(
 	A4SQP_FREE(y);
 	A4SQP_FREE(bs);
 	return 0;
+}
+
+int a4sqp_dense_hessian_bfgs_update(
+	struct A4SqpDenseHessian *model,
+	const real64 *new_scaled_x,
+	const real64 *new_scaled_grad,
+	const real64 *old_scaled_x,
+	const real64 *old_scaled_grad,
+	real64 min_diag
+){
+	return a4sqp_dense_hessian_bfgs_update_with_scaling(
+		model,new_scaled_x,new_scaled_grad,old_scaled_x,old_scaled_grad,min_diag,1
+	);
 }

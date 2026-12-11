@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <limits.h>
 #include <string.h>
 #include <math.h>
 
@@ -9,6 +10,9 @@
 #include <ascend/compiler/instquery.h>
 #include <ascend/compiler/library.h>
 #include <ascend/compiler/module.h>
+#include <ascend/compiler/mathinst.h>
+#include <ascend/compiler/parentchild.h>
+#include <ascend/compiler/relation_util.h>
 #include <ascend/compiler/name.h>
 #include <ascend/compiler/packages.h>
 #include <ascend/compiler/parser.h>
@@ -25,6 +29,7 @@
 
 #include <solvers/a4sqp/asc_a4sqp_internal.h>
 #include <solvers/a4sqp/a4sqp_c.h>
+#include <solvers/a4sqp/a4sqp_lsq.h>
 #include <solvers/a4sqp/a4sqp_qp_highs.h>
 
 #include <test/common.h>
@@ -357,6 +362,9 @@ typedef enum A4SqpApplicationReturnStatus (*a4sqp_solve_fn)(
 	A4SqpNumber *,
 	A4SqpUserDataPtr
 );
+typedef A4SqpBool (*a4sqp_set_callback_fn)(A4SqpProblem,A4SqpIntermediateCB);
+typedef A4SqpBool (*a4sqp_set_string_fn)(A4SqpProblem,char *,char *);
+typedef A4SqpBool (*a4sqp_termination_fn)(A4SqpProblem,int,struct A4SqpTermination *);
 typedef A4SqpBool (*a4sqp_get_stats_fn)(A4SqpProblem, struct A4SqpSolveStats *);
 
 static a4sqp_qp_highs_spike_fn a4sqp_load_qp_spike(void){
@@ -396,6 +404,56 @@ static A4SqpBool a4sqp_c_smoke_eval_grad_f(
 	(void)user_data;
 	grad_f[0] = 2.0 * (x[0] - 1.0);
 	return A4SQP_TRUE;
+}
+
+struct a4sqp_quadratic_test_data {
+	A4SqpNumber offset;
+	A4SqpNumber largest_trial;
+};
+
+static A4SqpBool a4sqp_shifted_quadratic_f(
+	A4SqpIndex n,
+	A4SqpNumber *x,
+	A4SqpBool new_x,
+	A4SqpNumber *obj_value,
+	A4SqpUserDataPtr user_data
+){
+	(void)n;
+	(void)new_x;
+	struct a4sqp_quadratic_test_data *data = user_data;
+	*obj_value = 0.5 * (x[0] - 1.0) * (x[0] - 1.0);
+	*obj_value += data->offset;
+	data->largest_trial = fmax(data->largest_trial,x[0]);
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool a4sqp_shifted_quadratic_grad(
+	A4SqpIndex n,
+	A4SqpNumber *x,
+	A4SqpBool new_x,
+	A4SqpNumber *grad_f,
+	A4SqpUserDataPtr user_data
+){
+	(void)n;
+	(void)new_x;
+	(void)user_data;
+	grad_f[0] = x[0] - 1.0;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool a4sqp_invalid_start(A4SqpIndex n, double *x, A4SqpBool new_x,
+		double *obj, void *data){
+	int *calls = data;
+	++*calls;
+	*obj = NAN;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool a4sqp_stop_once(A4SqpIndex mode, A4SqpIndex iter,
+	double obj, double primal, double dual, double mu, double norm, double reg,
+	double alpha_du, double alpha_pr, A4SqpIndex trials, void *data){
+	int *calls = data;
+	return ++*calls > 1;
 }
 
 static void test_a4sqp_c_api_objective_only(void){
@@ -471,6 +529,76 @@ static void test_a4sqp_c_api_objective_only(void){
 	CU_ASSERT(stats.kkt_error <= 1e-6);
 	CU_ASSERT(stats.dual_infeasibility_inf <= 1e-6);
 
+	/* Cancellation is terminal even with AUTO scaling. A second solve on the
+	 * same handle starts a fresh history. */
+	a4sqp_set_callback_fn set_callback = (a4sqp_set_callback_fn)Asc_DynamicFunction(lib,"SetA4SqpIntermediateCallback");
+	a4sqp_set_string_fn set_string = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_termination_fn termination = (a4sqp_termination_fn)Asc_DynamicFunction(lib,"GetA4SqpTermination");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(set_callback);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(set_string);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(termination);
+	struct A4SqpTermination stop;
+	CU_ASSERT_FATAL(termination(problem,0,&stop));
+	CU_ASSERT_STRING_EQUAL(stop.criterion,"projected_gradient");
+	int callbacks = 0;
+	x[0] = 3;
+	CU_ASSERT(set_string(problem,"scaleopt","AUTO"));
+	CU_ASSERT(set_callback(problem,a4sqp_stop_once));
+	status = solve(problem,x,NULL,&obj,NULL,NULL,NULL,&callbacks);
+	CU_ASSERT_EQUAL(status,A4SqpUserRequestedStop);
+	CU_ASSERT_EQUAL(callbacks,1);
+	CU_ASSERT_FATAL(termination(problem,0,&stop));
+	CU_ASSERT_STRING_EQUAL(stop.reason,"user_stop");
+	CU_ASSERT_EQUAL(stop.attempt,1);
+	CU_ASSERT(stop.metrics_valid);
+	CU_ASSERT(!termination(problem,2,&stop));
+	CU_ASSERT_EQUAL(solve(problem,NULL,NULL,NULL,NULL,NULL,NULL,NULL),A4SqpInvalidProblemDefinition);
+	CU_ASSERT(!termination(problem,0,&stop));
+
+	free_problem(problem);
+	problem = create_problem(1,x_l,x_u,0,NULL,NULL,0,0,0,
+		a4sqp_invalid_start,NULL,a4sqp_c_smoke_eval_grad_f,NULL,NULL);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(problem);
+	CU_ASSERT(set_string(problem,"scaleopt","AUTO"));
+	int value_calls = 0;
+	CU_ASSERT_EQUAL(solve(problem,x,NULL,NULL,NULL,NULL,NULL,&value_calls),A4SqpInvalidNumberDetected);
+	CU_ASSERT_EQUAL(value_calls,1);
+	CU_ASSERT_FATAL(termination(problem,0,&stop));
+	CU_ASSERT_STRING_EQUAL(stop.reason,"objective_value");
+	CU_ASSERT(!stop.metrics_valid && stop.attempt == 1);
+
+	/* The full step changes the gradient while both objective values round
+	 * to the same double. Require strict stationarity from the public API. */
+	{
+		struct a4sqp_quadratic_test_data data = {1e8,0.0};
+		free_problem(problem);
+		problem = create_problem(1,x_l,x_u,0,NULL,NULL,0,0,0,
+			a4sqp_shifted_quadratic_f,NULL,a4sqp_shifted_quadratic_grad,NULL,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(problem);
+		CU_ASSERT(add_int_option(problem,"acceptable_iter",0));
+		x[0] = 1.0 + 1e-5;
+		CU_ASSERT(add_int_option(problem,"kkt_convergence",1));
+		status = solve(problem,x,NULL,&obj,NULL,NULL,NULL,&data);
+		CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
+		CU_ASSERT_EQUAL(obj,data.offset);
+		CU_ASSERT_DOUBLE_EQUAL(x[0],1.0,1e-7);
+
+		/* The gradient fallback must respect a bound even when every
+		 * trial objective rounds to the same value. */
+		free_problem(problem);
+		x_u[0] = 1.0 - 5e-6;
+		problem = create_problem(1,x_l,x_u,0,NULL,NULL,0,0,0,
+			a4sqp_shifted_quadratic_f,NULL,a4sqp_shifted_quadratic_grad,NULL,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(problem);
+		CU_ASSERT(add_int_option(problem,"max_iter",10));
+		CU_ASSERT(add_int_option(problem,"acceptable_iter",0));
+		CU_ASSERT(add_int_option(problem,"kkt_convergence",1));
+		x[0] = 1.0 - 1e-5;
+		data.largest_trial = x[0];
+		(void)solve(problem,x,NULL,&obj,NULL,NULL,NULL,&data);
+		CU_ASSERT_DOUBLE_EQUAL(data.largest_trial,x_u[0],1e-14);
+	}
+
 cleanup:
 	if(problem != NULL && free_problem != NULL){
 		free_problem(problem);
@@ -478,6 +606,481 @@ cleanup:
 	(void)Asc_DynamicUnLoad(lib);
 	solver_destroy_engines();
 	Asc_CompilerDestroy();
+}
+
+enum balance_case { LINEAR_BALANCE, CURVED_BALANCE, INVALID_BALANCE, INFEASIBLE_BOX, RESTORATION_OFF, FEASIBILITY_ONLY };
+
+struct balance_test_data {
+	enum balance_case kind;
+	int visits_to_lp_point;
+};
+
+static A4SqpBool balance_value(A4SqpIndex n, double *x, A4SqpBool new_x,
+		A4SqpIndex m, double *g, void *data){
+	struct balance_test_data *test = data;
+	(void)n; (void)m;
+	/* Without an objective, the constraints see the new trial point first. */
+	CU_TEST((new_x != 0) == (test->kind == FEASIBILITY_ONLY));
+	if(x[0] > 999.0){
+		++test->visits_to_lp_point;
+		if(test->kind == INVALID_BALANCE) return A4SQP_FALSE;
+	}
+	g[0] = test->kind == CURVED_BALANCE ? x[0] + x[0]*x[0] : x[0];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool balance_jacobian(A4SqpIndex n, double *x, A4SqpBool new_x, A4SqpIndex m,
+		A4SqpIndex nnz, A4SqpIndex *row, A4SqpIndex *col, double *values, void *data){
+	struct balance_test_data *test = data;
+	(void)n; (void)m; (void)nnz;
+	CU_TEST(!new_x);
+	if(values) values[0] = test->kind == CURVED_BALANCE ? 1.0 + 2.0*x[0] : 1.0;
+	else row[0] = col[0] = 0;
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_feasible_restart(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	typedef A4SqpBool (*str_option_fn)(A4SqpProblem,char *,char *);
+	str_option_fn set_str = (str_option_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	CU_ASSERT_FATAL(create && release && set_int && set_str && solve);
+
+	for(int kind = LINEAR_BALANCE; kind <= FEASIBILITY_ONLY; ++kind){
+		struct balance_test_data data = {kind,0};
+		double x = 0, lo = 0, hi = kind == INFEASIBLE_BOX ? 20 : 2000;
+		double target = 1000, g = 0;
+		A4SqpProblem p = create(1,&lo,&hi,1,&target,&target,1,0,0,
+			kind == FEASIBILITY_ONLY ? NULL : a4sqp_c_smoke_eval_f,balance_value,
+			kind == FEASIBILITY_ONLY ? NULL : a4sqp_c_smoke_eval_grad_f,balance_jacobian,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"scaleopt","AUTO"));
+		CU_ASSERT(set_int(p,"restoration",kind != RESTORATION_OFF));
+		CU_ASSERT(set_int(p,"kkt_convergence",1));
+		CU_ASSERT(set_int(p,"max_iter",1));
+		enum A4SqpApplicationReturnStatus status = solve(p,&x,&g,NULL,NULL,NULL,NULL,&data);
+		if(kind == LINEAR_BALANCE || kind == FEASIBILITY_ONLY){
+			CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
+			CU_ASSERT_DOUBLE_EQUAL(x,target,1e-7);
+			CU_ASSERT_DOUBLE_EQUAL(g,target,1e-7);
+		}else{
+			CU_ASSERT(status != A4SqpSolveSucceeded && status != A4SqpSolvedToAcceptableLevel);
+			CU_ASSERT(status != A4SqpInvalidNumberDetected);
+			CU_ASSERT(x >= lo && x <= hi && x < 999);
+			double expected = kind == CURVED_BALANCE ? x + x*x : x;
+			CU_ASSERT_DOUBLE_EQUAL(g,expected,1e-7);
+		}
+		CU_ASSERT_EQUAL(data.visits_to_lp_point > 0,kind != INFEASIBLE_BOX && kind != RESTORATION_OFF);
+		release(p);
+	}
+	/* At x=1 the objective (x-1)^2 has zero gradient. Reaching the
+	 * nonlinear balance x+x^2=12 takes more than one unit QP step. */
+	a4sqp_get_stats_fn get_stats = (a4sqp_get_stats_fn)Asc_DynamicFunction(lib,"GetA4SqpSolveStatistics");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(get_stats);
+	for(int restoration = 0; restoration <= 1; ++restoration){
+		struct balance_test_data data = {CURVED_BALANCE,0};
+		struct A4SqpSolveStats stats;
+		double x = 1, lo = 0, hi = 10, target = 12, g = 0;
+		A4SqpProblem p = create(1,&lo,&hi,1,&target,&target,1,0,0,
+			a4sqp_c_smoke_eval_f,balance_value,a4sqp_c_smoke_eval_grad_f,balance_jacobian,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"scaleopt","NONE"));
+		CU_ASSERT(set_int(p,"restoration",restoration));
+		CU_ASSERT(set_int(p,"max_iter",1));
+		(void)solve(p,&x,&g,NULL,NULL,NULL,NULL,&data);
+		CU_ASSERT(get_stats(p,&stats));
+		CU_ASSERT_EQUAL(stats.iterations,1);
+		CU_ASSERT_EQUAL(stats.restoration_iterations,restoration);
+		if(restoration){
+			CU_ASSERT_EQUAL(stats.qp_solves,0);
+			CU_ASSERT_DOUBLE_EQUAL(x,3.0,1e-7);
+			CU_ASSERT_DOUBLE_EQUAL(g,target,1e-7);
+		}else{
+			CU_ASSERT(x <= 2.0 + 1e-7);
+		}
+		release(p);
+	}
+	(void)Asc_DynamicUnLoad(lib);
+}
+
+static A4SqpBool quadratic_hessian(A4SqpIndex n, double *x, A4SqpBool new_x, double obj_factor,
+		A4SqpIndex m, double *lambda, A4SqpBool new_lambda, A4SqpIndex nnz,
+		A4SqpIndex *row, A4SqpIndex *col, double *values, void *data){
+	if(values) values[0] = 2.0 * obj_factor;
+	else row[0] = col[0] = 0;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool stop_after_unit_step(A4SqpIndex mode, A4SqpIndex iter,
+		double obj, double primal, double dual, double mu, double norm, double reg,
+		double alpha_du, double alpha_pr, A4SqpIndex trials, void *data){
+	/* The objective (x-1)^2 is zero on both ordinary attempts, one at x=2. */
+	return obj < 0.5;
+}
+
+static void test_a4sqp_supplied_scale_continuation(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	typedef A4SqpBool (*scaling_fn)(A4SqpProblem,double,double *,double *);
+	scaling_fn set_scales = (scaling_fn)Asc_DynamicFunction(lib,"SetA4SqpProblemScaling");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	a4sqp_termination_fn termination = (a4sqp_termination_fn)Asc_DynamicFunction(lib,"GetA4SqpTermination");
+	a4sqp_get_stats_fn get_stats = (a4sqp_get_stats_fn)Asc_DynamicFunction(lib,"GetA4SqpSolveStatistics");
+	a4sqp_set_callback_fn set_callback = (a4sqp_set_callback_fn)Asc_DynamicFunction(lib,"SetA4SqpIntermediateCallback");
+	CU_ASSERT_FATAL(create && release && set_int && set_str && set_scales && solve && termination && get_stats && set_callback);
+
+	/* Each attempt gets one unit trust-region step. Both ordinary attempts
+	 * start from zero. Only the continuation starts from the first step. */
+	for(int target = 2; target <= 3; ++target){
+		struct balance_test_data data = {LINEAR_BALANCE,0};
+		double lo = 0, hi = 10, rhs = target, scale = 1;
+		A4SqpProblem p = create(1,&lo,&hi,1,&rhs,&rhs,1,1,0,a4sqp_c_smoke_eval_f,
+			balance_value,a4sqp_c_smoke_eval_grad_f,balance_jacobian,quadratic_hessian);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_scales(p,1,&scale,&scale));
+		CU_ASSERT(set_str(p,"hessian","EXACT_OBJ"));
+		CU_ASSERT(set_int(p,"restoration",0));
+		CU_ASSERT(set_int(p,"kkt_convergence",1));
+		CU_ASSERT(set_int(p,"max_iter",1));
+
+		double x = 0, g, obj, dual;
+		struct A4SqpSolveStats baseline, stats;
+		struct A4SqpTermination returned, trial;
+		CU_ASSERT(set_str(p,"scaleopt","ROW_2NORM_T5"));
+		CU_ASSERT_EQUAL(solve(p,&x,&g,&obj,&dual,NULL,NULL,&data),A4SqpMaximumIterationsExceeded);
+		CU_ASSERT_FATAL(termination(p,0,&returned));
+		CU_ASSERT_EQUAL(returned.attempt,2);
+		CU_ASSERT(get_stats(p,&baseline));
+		double old_x = x, old_g = g, old_obj = obj, old_dual = dual;
+
+		x = 0;
+		CU_ASSERT(set_str(p,"scaleopt","AUTO"));
+		enum A4SqpApplicationReturnStatus status = solve(p,&x,&g,&obj,&dual,NULL,NULL,&data);
+		CU_ASSERT_FATAL(termination(p,0,&returned));
+		CU_ASSERT_FATAL(termination(p,3,&trial));
+		CU_ASSERT_STRING_EQUAL(trial.hessian,"BFGS_LAGRANGIAN");
+		CU_ASSERT_STRING_EQUAL(trial.row_scaling,"SUPPLIED");
+		CU_ASSERT_EQUAL(trial.iterations,1);
+		CU_ASSERT(!termination(p,4,&trial));
+		CU_ASSERT_EQUAL(status,returned.status);
+		CU_ASSERT(get_stats(p,&stats));
+		if(target == 2){
+			CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
+			CU_ASSERT_EQUAL(returned.attempt,3);
+			CU_ASSERT_DOUBLE_EQUAL(x,rhs,1e-7);
+			CU_ASSERT_DOUBLE_EQUAL(g,rhs,1e-7);
+			CU_ASSERT_DOUBLE_EQUAL(obj,1,1e-7);
+		}else{
+			CU_ASSERT_EQUAL(status,A4SqpMaximumIterationsExceeded);
+			CU_ASSERT_EQUAL(returned.attempt,2);
+			CU_ASSERT_EQUAL(trial.status,A4SqpMaximumIterationsExceeded);
+			CU_ASSERT(trial.violation < returned.violation);
+			CU_ASSERT_EQUAL(x,old_x);
+			CU_ASSERT_EQUAL(g,old_g);
+			CU_ASSERT_EQUAL(obj,old_obj);
+			CU_ASSERT_EQUAL(dual,old_dual);
+			CU_ASSERT_EQUAL(stats.max_constraint_violation,baseline.max_constraint_violation);
+			CU_ASSERT_EQUAL(stats.kkt_error,baseline.kkt_error);
+
+			x = 0;
+			CU_ASSERT(set_callback(p,stop_after_unit_step));
+			CU_ASSERT_EQUAL(solve(p,&x,&g,&obj,&dual,NULL,NULL,&data),A4SqpUserRequestedStop);
+			CU_ASSERT_FATAL(termination(p,0,&returned));
+			CU_ASSERT_EQUAL(returned.status,A4SqpUserRequestedStop);
+			CU_ASSERT_EQUAL(returned.attempt,3);
+			CU_ASSERT_DOUBLE_EQUAL(x,2,1e-7);
+			CU_ASSERT_DOUBLE_EQUAL(g,2,1e-7);
+		}
+		release(p);
+	}
+	(void)Asc_DynamicUnLoad(lib);
+}
+
+/* BT1's objective has curvature 200 I but the Lagrangian at (1,0) has
+ * curvature I. The circle Jacobian is affine, so one probe can be reused. */
+struct circle_probe_data {
+	int calls;
+	int fail_perturbation;
+	int fail_restore;
+	int restored;
+	double anchor[2];
+};
+
+static A4SqpBool circle_objective(A4SqpIndex n, double *x, A4SqpBool new_x, double *f, void *data){
+	*f = 100*(x[0]*x[0]+x[1]*x[1]-1)-x[0];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool circle_gradient(A4SqpIndex n, double *x, A4SqpBool new_x, double *grad, void *data){
+	grad[0] = 200*x[0]-1;
+	grad[1] = 200*x[1];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool circle_constraint(A4SqpIndex n, double *x, A4SqpBool new_x, A4SqpIndex m,
+		double *g, void *data){
+	g[0] = x[0]*x[0]+x[1]*x[1]-1;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool circle_jacobian(A4SqpIndex n, double *x, A4SqpBool new_x, A4SqpIndex m,
+		A4SqpIndex nnz, A4SqpIndex *row, A4SqpIndex *col, double *values, void *userdata){
+	struct circle_probe_data *data = userdata;
+	if(!values){
+		row[0] = row[1] = col[0] = 1;
+		col[1] = 2;
+	}
+	if(new_x){
+		/* Ordinary derivatives share the preceding objective callback's point. */
+		++data->calls;
+		if(!values) memcpy(data->anchor,x,sizeof(data->anchor));
+		else if(x[0] == data->anchor[0] && x[1] == data->anchor[1]){
+			++data->restored;
+			if(data->fail_restore) return A4SQP_FALSE;
+		}
+		else if(data->fail_perturbation) return A4SQP_FALSE;
+	}
+	if(values){
+		values[0] = 2*x[0];
+		values[1] = 2*x[1];
+	}
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool circle_hessian(A4SqpIndex n, double *x, A4SqpBool new_x, double factor,
+		A4SqpIndex m, double *lambda, A4SqpBool new_lambda, A4SqpIndex nnz,
+		A4SqpIndex *row, A4SqpIndex *col, double *values, void *data){
+	if(lambda[0] != 0) return A4SQP_FALSE; /* Only objective derivatives are available. */
+	if(values) values[0] = values[1] = 200*factor;
+	else{
+		row[0] = col[0] = 1;
+		row[1] = col[1] = 2;
+	}
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_constraint_curvature(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_add_num_option_fn set_num = (a4sqp_add_num_option_fn)Asc_DynamicFunction(lib,"AddA4SqpNumOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	a4sqp_termination_fn termination = (a4sqp_termination_fn)Asc_DynamicFunction(lib,"GetA4SqpTermination");
+	CU_ASSERT_FATAL(create && release && set_int && set_str && set_num && solve && termination);
+	double lower[] = {-1e20,-1e20}, upper[] = {1e20,1e20}, zero = 0;
+	A4SqpProblem p = create(2,lower,upper,1,&zero,&zero,2,2,1,circle_objective,
+		circle_constraint,circle_gradient,circle_jacobian,circle_hessian);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+	CU_ASSERT(set_str(p,"hessian","EXACT_OBJ"));
+	CU_ASSERT(set_str(p,"scaleopt","AUTO"));
+	CU_ASSERT(set_int(p,"kkt_convergence",1));
+	CU_ASSERT(set_int(p,"max_iter",200));
+	CU_ASSERT(set_int(p,"acceptable_iter",5));
+	CU_ASSERT(set_num(p,"tol",1e-7));
+	CU_ASSERT(set_num(p,"acceptable_tol",1e-5));
+	CU_ASSERT(!set_int(p,"constraint_probe_limit",-1));
+	/* With insufficient budget no probe may start. Re-solving the same
+	 * handle must reset its budget and discard a previous anchor. */
+	const int limits[] = {0,5,6,6,6};
+	for(int trial = 0; trial < 5; ++trial){
+		struct circle_probe_data data = {.fail_perturbation = trial == 3, .fail_restore = trial == 4};
+		struct A4SqpTermination last;
+		double x[] = {0.08,0.06};
+		CU_ASSERT(set_int(p,"constraint_probe_limit",limits[trial]));
+		enum A4SqpApplicationReturnStatus status = solve(p,x,NULL,NULL,NULL,NULL,NULL,&data);
+		if(data.fail_restore){
+			CU_ASSERT_EQUAL(status,A4SqpInvalidNumberDetected);
+			CU_ASSERT_EQUAL(data.calls,6);
+			CU_ASSERT_EQUAL(data.restored,1);
+			continue;
+		}
+		CU_ASSERT(status == A4SqpSolveSucceeded || status == A4SqpSolvedToAcceptableLevel);
+		CU_ASSERT_DOUBLE_EQUAL(x[0],1.0,1e-5);
+		CU_ASSERT_DOUBLE_EQUAL(x[1],0.0,1e-5);
+		CU_ASSERT_FATAL(termination(p,0,&last));
+		if(trial == 2){
+			CU_ASSERT_EQUAL(data.calls,6);
+			CU_ASSERT_EQUAL(data.restored,1);
+			CU_ASSERT_STRING_EQUAL(last.hessian,"EXACT_OBJ");
+		}else{
+			CU_ASSERT_EQUAL(data.calls,trial == 3 ? 3 : 0);
+			CU_ASSERT_EQUAL(data.restored,trial == 3 ? 1 : 0);
+			CU_ASSERT_STRING_EQUAL(last.hessian,"BFGS_LAGRANGIAN");
+		}
+	}
+	release(p);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
+/* At y=0 both objectives have zero y derivative. Moving toward the balance
+ * y=2 preserves x but increases x+y^2, so only the former repair is usable. */
+static A4SqpBool repair_objective(A4SqpIndex n, double *x, A4SqpBool fresh, double *f, void *data){
+	int kind = *(int *)data;
+	if(kind == 2 && fresh && x[0] == 1 && x[1] > 1.99)return A4SQP_FALSE;
+	*f = x[0] + (kind == 1 ? x[1]*x[1] : 0);
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool repair_gradient(A4SqpIndex n, double *x, A4SqpBool fresh, double *g, void *data){
+	g[0] = 1;
+	g[1] = *(int *)data == 1 ? 2*x[1] : 0;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool repair_constraint(A4SqpIndex n, double *x, A4SqpBool fresh, A4SqpIndex m,
+		double *g, void *data){
+	g[0] = x[1];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool repair_jacobian(A4SqpIndex n, double *x, A4SqpBool fresh, A4SqpIndex m,
+		A4SqpIndex nnz, A4SqpIndex *row, A4SqpIndex *col, double *values, void *data){
+	if(values)values[0] = 1;
+	else{row[0] = 1; col[0] = 2;}
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_feasibility_start(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	typedef const char *(*message_fn)(A4SqpProblem);
+	message_fn message = (message_fn)Asc_DynamicFunction(lib,"GetA4SqpFeasibilityStartMessage");
+	CU_ASSERT_FATAL(create && release && set_str && solve && message);
+	double lo[] = {0,-10}, hi[] = {10,10}, target = 2;
+	A4SqpProblem p = create(2,lo,hi,1,&target,&target,1,0,1,
+		&repair_objective,&repair_constraint,&repair_gradient,&repair_jacobian,NULL);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+	CU_ASSERT(!set_str(p,"feasibility_start","INVALID"));
+	char *modes[] = {"FIRST","FIRST","FIRST","OFF","FALLBACK"};
+	for(int i = 0; i < 5; ++i){
+		/* The third run rejects the repaired SQP attempt at its first callback. */
+		int kind = i < 3 ? i : 0;
+		double x[] = {1,0}, g, obj;
+		CU_ASSERT(set_str(p,"feasibility_start",modes[i]));
+		enum A4SqpApplicationReturnStatus status = solve(p,x,&g,&obj,NULL,NULL,NULL,&kind);
+		CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
+		CU_ASSERT_DOUBLE_EQUAL(g,2,1e-6);
+		CU_ASSERT_DOUBLE_EQUAL(obj,kind == 1 ? 4.0 : 0.0,1e-6);
+		const char *msg = message(p);
+		if(i < 3){
+			const char *reasons[] = {"converged","objective increased","SQP from the repaired point did not converge"};
+			CU_ASSERT_PTR_NOT_NULL_FATAL(msg);
+			CU_ASSERT_PTR_NOT_NULL(strstr(msg,reasons[kind]));
+			if(kind)CU_ASSERT_PTR_NOT_NULL(strstr(msg,"feasibility_start=OFF"));
+		}else CU_ASSERT_PTR_NULL(msg);
+	}
+	release(p);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
+struct correction_test_data {
+	int accepted_point_visits;
+	int fail_on_revisit;
+};
+
+static A4SqpBool correction_objective(A4SqpIndex n, double *x, A4SqpBool new_x,
+		double *f, void *data){
+	(void)n; (void)new_x; (void)data;
+	*f = -150.0*x[0];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool correction_gradient(A4SqpIndex n, double *x, A4SqpBool new_x,
+		double *grad, void *data){
+	(void)n; (void)x; (void)new_x; (void)data;
+	grad[0] = -150.0;
+	grad[1] = 0.0;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool correction_balance(A4SqpIndex n, double *x, A4SqpBool new_x,
+		A4SqpIndex m, double *g, void *data){
+	struct correction_test_data *test = data;
+	(void)n; (void)m; (void)new_x;
+	if(fabs(x[0]-1.0) < 1e-7 && fabs(x[1]+1.0) < 1e-7){
+		++test->accepted_point_visits;
+		if(test->fail_on_revisit && test->accepted_point_visits > 1) return A4SQP_FALSE;
+	}
+	g[0] = x[1] + x[0]*x[0]*(x[1]*x[1] + x[1] + 2.0);
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool correction_jacobian(A4SqpIndex n, double *x, A4SqpBool new_x,
+		A4SqpIndex m, A4SqpIndex nnz, A4SqpIndex *row, A4SqpIndex *col,
+		double *values, void *data){
+	(void)n; (void)new_x; (void)m; (void)nnz; (void)data;
+	if(values){
+		values[0] = 2.0*x[0]*(x[1]*x[1] + x[1] + 2.0);
+		values[1] = 1.0 + x[0]*x[0]*(2.0*x[1] + 1.0);
+	}else{
+		row[0] = row[1] = col[0] = 0;
+		col[1] = 1;
+	}
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_second_order_correction(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	typedef A4SqpBool (*str_option_fn)(A4SqpProblem,char *,char *);
+	str_option_fn set_str = (str_option_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	CU_ASSERT_FATAL(create && release && set_int && set_str && solve);
+
+	/* At (0,0) the linearised balance is y=0. The QP tries (1,0).
+	 * At x=1 the residual is 1+(y+1)^2. The first sweep reaches
+	 * its minimum at y=-1. Both trials in the next sweep worsen it. */
+	for(int fail = 0; fail <= 1; ++fail){
+		struct correction_test_data data = {0,fail};
+		double x[2] = {0,0}, lo[2] = {-10,-10}, hi[2] = {10,10};
+		double target = 0, g = 0;
+		A4SqpProblem p = create(2,lo,hi,1,&target,&target,2,0,0,
+			correction_objective,correction_balance,correction_gradient,correction_jacobian,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"scaleopt","NONE"));
+		CU_ASSERT(set_int(p,"max_iter",1));
+		CU_ASSERT(set_int(p,"max_backtrack",2));
+		CU_ASSERT(set_int(p,"second_order_correction",1));
+		CU_ASSERT(set_int(p,"soc_max_iter",2));
+		CU_ASSERT_EQUAL(solve(p,x,&g,NULL,NULL,NULL,NULL,&data),A4SqpMaximumIterationsExceeded);
+		CU_ASSERT_EQUAL(data.accepted_point_visits,2);
+		/* If rebuilding (1,-1) fails, the ordinary half-step is acceptable. */
+		CU_ASSERT_DOUBLE_EQUAL(x[0],fail ? 0.5 : 1.0,1e-7);
+		CU_ASSERT_DOUBLE_EQUAL(x[1],fail ? 0.0 : -1.0,1e-7);
+		CU_ASSERT_DOUBLE_EQUAL(g,fail ? 0.5 : 1.0,1e-7);
+		release(p);
+	}
+	(void)Asc_DynamicUnLoad(lib);
 }
 
 static void test_a4sqp_register(void){
@@ -557,6 +1160,7 @@ static void test_a4sqp_basic_view_presolve(void){
 	int lerow;
 	int gerow;
 	int scale_idx;
+	int priority_idx;
 	int trust_radius_idx;
 	int acceptable_tol_idx;
 	int acceptable_iter_idx;
@@ -693,6 +1297,9 @@ static void test_a4sqp_basic_view_presolve(void){
 
 	slv_get_parameters(sys,&params);
 	scale_idx = find_param_index(&params,"scaleopt");
+	priority_idx = find_param_index(&params,"variable_scale_priority");
+	CU_ASSERT_FATAL(priority_idx != -1);
+	CU_ASSERT_STRING_EQUAL(SLV_PARAM_CHAR(&params,priority_idx),"AUTO");
 	trust_radius_idx = find_param_index(&params,"trust_radius_init");
 	acceptable_tol_idx = find_param_index(&params,"acceptable_tol");
 	acceptable_iter_idx = find_param_index(&params,"acceptable_iter");
@@ -718,6 +1325,7 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT_EQUAL(SLV_PARAM_BOOL(&params,kkt_convergence_idx),0);
 	CU_ASSERT_STRING_EQUAL(SLV_PARAM_CHAR(&params,try_lsq_idx),"LM");
 	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,scale_idx)),"NONE");
+	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,priority_idx)),"START");
 	slv_set_parameters(sys,&params);
 	CU_ASSERT_FATAL(0 == slv_presolve(sys));
 
@@ -746,6 +1354,12 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT_DOUBLE_EQUAL(a4sqp_scaled_jac_value(view,eqrow,view->var_sindex[ycol]),2.0,1e-9);
 
 	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,scale_idx)),"ROW_2NORM");
+	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,priority_idx)),"MODEL");
+	slv_set_parameters(sys,&params);
+	CU_ASSERT_FATAL(0 == slv_presolve(sys));
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[xcol],2.0,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[ycol],4.0,1e-9);
+	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,priority_idx)),"START");
 	SLV_PARAM_REAL(&params,trust_radius_idx) = 10.0;
 	slv_set_parameters(sys,&params);
 	CU_ASSERT_FATAL(0 == slv_presolve(sys));
@@ -764,6 +1378,9 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT_FATAL(gerow != -1);
 
 	CU_ASSERT_FATAL(0 == slv_iterate(sys));
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[xcol],1.0,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[ycol],2.0,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(view->var_nominal[ycol],4.0,1e-9);
 	slv_get_status(sys,&slvstatus);
 	CU_ASSERT(slvstatus.converged);
 	CU_ASSERT(!slvstatus.diverged);
@@ -772,6 +1389,15 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT_EQUAL(a4sys->line_search_failed,0);
 	CU_ASSERT(a4sys->view.obj_value < 4.0);
 	CU_ASSERT(a4sys->last_violation_max <= SLV_PARAM_REAL(&a4sys->params,A4SQP_PARAM_FEAS_TOL));
+
+	var_set_value(view->vars[xcol],0.0);
+	var_set_value(view->vars[ycol],-0.25);
+	CU_ASSERT_FATAL(0 == slv_presolve(sys));
+	xcol = a4sqp_find_var_by_value(view,0.0);
+	ycol = a4sqp_find_var_by_value(view,-0.25);
+	CU_ASSERT_FATAL(xcol != -1 && ycol != -1);
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[xcol],2.0,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(view->var_scale[ycol],1.0,1e-9);
 
 cleanup:
 	slv_clear_progress_callback();
@@ -860,6 +1486,68 @@ cleanup:
 	}
 	solver_destroy_engines();
 	Asc_CompilerDestroy();
+}
+
+static void a4sqp_check_evaluation_domain(const char *model, int probe){
+	int status;
+	struct Instance *sim = NULL;
+	slv_system_t sys = NULL;
+	Asc_CompilerInit(1);
+	CU_TEST(0 == Asc_PutEnv(ASC_ENV_LIBRARY "=models"));
+	CU_TEST(0 == Asc_PutEnv(ASC_ENV_SOLVERS "=solvers/a4sqp"));
+	solver_destroy_engines();
+	if(package_load("a4sqp",NULL)) goto cleanup;
+	Asc_OpenModule("test/a4sqp/evaluation_domain.a4c",&status);
+	CU_ASSERT_FATAL(status == 0 && zz_parse() == 0);
+	sim = SimsCreateInstance(AddSymbol(model),AddSymbol("domain"),e_normal,NULL);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(sim);
+	sys = system_build(GetSimulationRoot(sim));
+	CU_ASSERT_PTR_NOT_NULL_FATAL(sys);
+	CU_ASSERT_FATAL(slv_select_solver(sys,slv_lookup_client("A4SQP")) != -1);
+	slv_parameters_t params;
+	slv_get_parameters(sys,&params);
+	SLV_PARAM_BOOL(&params,find_param_index(&params,"safeeval")) = TRUE;
+	SLV_PARAM_BOOL(&params,find_param_index(&params,"kkt_convergence")) = TRUE;
+	slv_set_char_parameter(&SLV_PARAM_CHAR(&params,find_param_index(&params,"try_lsq")),"OFF");
+	slv_set_char_parameter(&SLV_PARAM_CHAR(&params,find_param_index(&params,"hessian")),probe ? "EXACT_OBJ" : "BFGS");
+	slv_set_parameters(sys,&params);
+	struct var_variable *x = slv_get_solvers_var_list(sys)[0];
+	struct A4SqpSystem *a4sys = slv_get_client_token(sys);
+	if(probe){
+		var_set_value(x,0);
+		CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+		CU_ASSERT(slv_solve(sys) != 0);
+		CU_ASSERT(!a4sys->status.converged);
+		CU_ASSERT_EQUAL(var_value(x),0);
+		CU_ASSERT_EQUAL(a4sys->view.obj_calc_errors,0);
+		CU_ASSERT_EQUAL(a4sys->view.obj_derivative_errors,0);
+		goto cleanup;
+	}
+	for(int start=-1; start<=0; ++start){
+		var_set_value(x,start);
+		CU_ASSERT(slv_presolve(sys) != 0);
+		CU_ASSERT(!a4sys->status.converged && !a4sys->status.calc_ok);
+		CU_ASSERT_EQUAL(a4sys->view.obj_calc_errors,start == -1);
+		CU_ASSERT_EQUAL(a4sys->view.obj_derivative_errors,start == 0);
+	}
+	var_set_value(x,4);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT_EQUAL(slv_solve(sys),0);
+	CU_ASSERT(a4sys->status.converged);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(x),1,1e-6);
+cleanup:
+	if(sys){
+		system_destroy(sys);
+		system_free_reused_mem();
+	}
+	if(sim) sim_destroy(sim);
+	solver_destroy_engines();
+	Asc_CompilerDestroy();
+}
+
+static void test_a4sqp_evaluation_domain(void){
+	a4sqp_check_evaluation_domain("evaluation_domain",0);
+	a4sqp_check_evaluation_domain("hessian_probe_domain",1);
 }
 
 static void test_a4sqp_objective_only_iterate_contract(void){
@@ -1069,6 +1757,31 @@ static void test_a4sqp_rosenbr_exact_obj_hessian(void){
 	name = CreateIdName(AddSymbol("on_load_test"));
 	pe = Initialize(GetSimulationRoot(siminst),name,"sim_rosenbr_exact", ASCERR, WP_STOPONERR, NULL, NULL);
 	CU_ASSERT(pe == Proc_all_ok);
+
+	/* At (-1.2, 1) the integer-power terms have a well-defined Hessian,
+	 * including when a residual being squared is negative. */
+	{
+		struct Instance *model = GetSimulationRoot(siminst);
+		struct Instance *obj = ChildByChar(model,AddSymbol("obj"));
+		struct Instance *x1 = ChildByChar(model,AddSymbol("x1"));
+		enum Expr_enum type;
+		const struct relation *rel;
+		double row[2];
+		unsigned long ix, iy;
+		CU_ASSERT_PTR_NOT_NULL_FATAL(obj);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(x1);
+		rel = GetInstanceRelation(obj,&type);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(rel);
+		CU_ASSERT_EQUAL_FATAL(NumberVariables(rel),2);
+		ix = RelationVariable(rel,1) == x1 ? 0 : 1;
+		iy = 1 - ix;
+		CU_ASSERT_EQUAL_FATAL(RelationCalcSecondDerivSafe(obj,row,ix),safe_ok);
+		CU_ASSERT_DOUBLE_EQUAL(row[ix],1330.,1e-9);
+		CU_ASSERT_EQUAL_FATAL(RelationCalcSecondDerivSafe(obj,row,iy),safe_ok);
+		CU_ASSERT_DOUBLE_EQUAL(row[iy],200.,1e-9);
+		CU_ASSERT_EQUAL_FATAL(RelationCalcSecondDeriv(obj,row,1),0);
+		CU_ASSERT_DOUBLE_EQUAL(row[0],480.,1e-9);
+	}
 
 	sys = system_build(GetSimulationRoot(siminst));
 	CU_ASSERT_FATAL(sys != NULL);
@@ -1508,6 +2221,353 @@ static void test_a4sqp_bqp1var_solve(void){
 	);
 }
 
+/* Weighted separable problem with a nonzero residual at the minimum.
+ * Solver order (u,z,a), declared affine order (a,u), b = 100 u. */
+struct projected_newton_case {
+	double x[3];
+	int hessian_calls;
+	int fail_hessian;
+	int reject_trials;
+	int rejected;
+	int singular;
+	double background;
+};
+
+static int newton_affine(void *data, const double *x, int k, double *offset, double *basis){
+	double z = x[1];
+	double offsets[] = {-2,-1,-1,z*z-1.2,0.3*z-0.2,0};
+	double columns[] = {1,100*z, 0,100, 1,0, 0,0, 0,0, 0,0};
+	struct projected_newton_case *ctx = data;
+	offsets[5] = ctx->background;
+	if(k == 1){
+		/* Alternate partition retaining u and z, eliminating a alone. */
+		for(int i = 0; i < 6; ++i){
+			offset[i] = offsets[i] + columns[2*i+1]*x[0];
+			basis[i] = columns[2*i];
+		}
+		return 0;
+	}
+	if(k != 2)return 1;
+	if(ctx->reject_trials && z != 1.3){
+		ctx->rejected++;
+		return 1;
+	}
+	if(ctx->singular){
+		for(int i = 0; i < 5; ++i)columns[2*i+1] = columns[2*i];
+	}
+	memcpy(offset,offsets,sizeof(offsets));
+	memcpy(basis,columns,sizeof(columns));
+	return 0;
+}
+
+static int newton_residuals(void *data, const double *x, double *r){
+	struct projected_newton_case *ctx = data;
+	double basis[12];
+	if(newton_affine(ctx,x,2,r,basis))return 1;
+	for(int i = 0; i < 6; ++i)r[i] += basis[2*i]*x[2] + basis[2*i+1]*x[0];
+	memcpy(ctx->x,x,sizeof(ctx->x));
+	return 0;
+}
+
+static int newton_row(void *data, int row, int capacity, int *cols, double *values, int *nnz){
+	struct projected_newton_case *ctx = data;
+	double z = ctx->x[1], b = 100*ctx->x[0];
+	double rows[][3] = {{100*z,b,1},{100,0,0},{0,0,1},{0,2*z,0},{0,.3,0},{0,0,0}};
+	if(row < 0 || row >= 6 || capacity < 3)return 1;
+	for(int j = 0; j < 3; ++j)cols[j] = j;
+	memcpy(values,rows[row],sizeof(rows[row]));
+	*nnz = 3;
+	return 0;
+}
+
+static int newton_hessian(void *data, const double *x, double *h){
+	struct projected_newton_case *ctx = data;
+	double z = x[1], b = 100*x[0], r = x[2]+b*z-2;
+	double hz = 200*(z*b+r);
+	double matrix[] = {10000*(2*z*z+3),hz,200*z, hz,2*b*b+6*z*z-2.4+.045,2*b, 200*z,2*b,6};
+	ctx->hessian_calls++;
+	memcpy(h,matrix,sizeof(matrix));
+	return ctx->fail_hessian;
+}
+
+/* Differentiate the scalar objective after eliminating a and b analytically.
+ * Weights are (2,3,4,1,0.5,1). This oracle is independent of the QR and Schur code. */
+static double newton_profile_gradient(double z){
+	double r = (z-1)/(1.5+2*z*z/3);
+	double b = 1 - 2*z*r/3;
+	return 2*r*b + 2*z*(z*z-1.2) + .15*(.3*z-.2);
+}
+
+/* After eliminating a alone, its first and third residuals contribute
+ * (2/3)(b*z-1)^2 to the profile objective. */
+static void newton_two_variable_gradient(double u, double z, double *g){
+	double b = 100*u;
+	double mixed = (4.0/3.0)*(b*z-1);
+	g[0] = 100*(z*mixed + 3*(b-1));
+	g[1] = b*mixed + 2*z*(z*z-1.2) + .15*(.3*z-.2);
+}
+
+struct workspace_case {
+	struct A4SqpLsqProblem problem;
+	int row_calls;
+	int oversized_qr_row;
+};
+
+static int workspace_residual(void *userdata, const double *x, double *residuals){
+	struct workspace_case *ctx = userdata;
+	/* The caller reuses its descriptor while this one-variable solve runs. */
+	ctx->problem.n_var = 0;
+	ctx->problem.n_res = 0;
+	residuals[0] = x[0] - 1.0;
+	return 0;
+}
+
+static int workspace_row(void *userdata, int row, int capacity, int *columns,
+		double *values, int *nnz){
+	struct workspace_case *ctx = userdata;
+	if(row != 0 || capacity != 1)return 1;
+	columns[0] = 0;
+	values[0] = 1.0;
+	++ctx->row_calls;
+	/* A valid normal-equation row followed by an oversized count for QR. */
+	*nnz = ctx->oversized_qr_row && ctx->row_calls == 2 ? capacity+1 : 1;
+	return 0;
+}
+
+static void test_a4sqp_lsq_workspace_dimensions(void){
+	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
+	struct workspace_case ctx = {.problem={.n_var=1,.n_res=1,.userdata=&ctx,
+		.eval_residuals=workspace_residual,.eval_jacobian_row=workspace_row}};
+	struct A4SqpLsqOptions opt = {.linear_solver=A4SQP_LSQ_LINEAR_DENSE_QR};
+	double x = 0;
+	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_DOUBLE_EQUAL(x,1.,1e-12);
+	ctx.problem.n_var = ctx.problem.n_res = 1;
+	ctx.row_calls = 0;
+	ctx.oversized_qr_row = 1;
+	x = 0;
+	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(ctx.row_calls,2);
+	CU_ASSERT_EQUAL(x,0.0);
+
+	ctx.problem.n_var = 1;
+	ctx.problem.n_res = INT_MAX;
+	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_INVALID_PROBLEM);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+}
+
+static void test_a4sqp_projected_newton_step(void){
+	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
+
+	struct projected_newton_case ctx = {0};
+	int linear[] = {2,0};
+	double weights[] = {2,3,4,1,.5,1};
+	struct A4SqpLsqProjection projection = {2,linear,newton_affine};
+	struct A4SqpLsqProblem problem = {.n_var=3,.n_res=6,.weights=weights,.userdata=&ctx,
+		.eval_residuals=newton_residuals,.eval_jacobian_row=newton_row,
+		.eval_objective_hessian=newton_hessian,.projection=&projection};
+	struct A4SqpLsqOptions opt = {.mode=A4SQP_LSQ_MODE_PROJECTED_NEWTON,.max_iter=1,.grad_tol=1e-9};
+	struct A4SqpLsqStats stats = {0};
+	double z = 1.3, x[] = {0,z,0}, delta = 1e-5;
+	double curvature = (newton_profile_gradient(z+delta)-newton_profile_gradient(z-delta))/(2*delta);
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_DOUBLE_EQUAL(x[1],z-newton_profile_gradient(z)/curvature,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(stats.grad_inf,fabs(newton_profile_gradient(x[1])),1e-11);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,1);
+	CU_ASSERT_EQUAL(stats.accepted_steps,1);
+	CU_ASSERT_EQUAL(stats.lambda,0);
+
+	/* A constant residual masks the decrease in rounded objective totals. */
+	ctx.background = 1e9;
+	x[1] = z;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_EQUAL(stats.accepted_steps,1);
+	CU_ASSERT_DOUBLE_EQUAL(x[1],z-newton_profile_gradient(z)/curvature,1e-9);
+	ctx.background = 0;
+
+	/* Start with negative reduced curvature and check full stationarity. */
+	x[1] = 0;
+	opt.max_iter = 50;
+	opt.acceptable_tol = 1e-7;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+	CU_ASSERT(stats.objective > 0);
+	CU_ASSERT(fabs(newton_profile_gradient(x[1])) < 1e-7);
+	CU_ASSERT_DOUBLE_EQUAL(stats.grad_inf,fabs(newton_profile_gradient(x[1])),1e-10);
+
+	/* A stationary conditional fit needs only residuals and J, even if a
+	 * second-derivative evaluation would fail at this point. */
+	int calls = ctx.hessian_calls;
+	opt.grad_tol = 1e-7;
+	ctx.fail_hessian = 1;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,calls);
+	CU_ASSERT_EQUAL(stats.iterations,0);
+
+	x[1] = z;
+	ctx.fail_hessian = 0;
+	ctx.reject_trials = 1;
+	opt.max_backtrack = 3;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(ctx.rejected,3);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,calls+1);
+	CU_ASSERT_EQUAL(stats.accepted_steps,0);
+	CU_ASSERT_EQUAL(x[1],z);
+	CU_ASSERT_DOUBLE_EQUAL(x[0],ctx.x[0],1e-15);
+	CU_ASSERT_EQUAL(ctx.x[1],z);
+	CU_ASSERT_DOUBLE_EQUAL(stats.grad_inf,fabs(newton_profile_gradient(z)),1e-10);
+	ctx.reject_trials = 0;
+	ctx.singular = 1;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,calls+1);
+	ctx.singular = 0;
+	ctx.fail_hessian = 1;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(stats.accepted_steps,0);
+	CU_ASSERT_EQUAL(x[1],z);
+	problem.eval_objective_hessian = NULL;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_INVALID_PROBLEM);
+	problem.eval_objective_hessian = newton_hessian;
+	problem.projection = NULL;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_INVALID_PROBLEM);
+	/* Keep two free coordinates to exercise off-diagonal curvature.
+	 * Central differences of the refitted gradient give both Hessian
+	 * columns independently of the supplied full objective Hessian. */
+	ctx.fail_hessian = 0;
+	projection.n_linear = 1;
+	problem.projection = &projection;
+	double u = .0098;
+	z = 1.15;
+	x[0] = u;
+	x[1] = z;
+	double gu[2], plus[2], minus[2], huu, hzu, huz, hzz;
+	newton_two_variable_gradient(u,z,gu);
+	newton_two_variable_gradient(u+1e-7,z,plus);
+	newton_two_variable_gradient(u-1e-7,z,minus);
+	huu = (plus[0]-minus[0])/2e-7;
+	hzu = (plus[1]-minus[1])/2e-7;
+	newton_two_variable_gradient(u,z+delta,plus);
+	newton_two_variable_gradient(u,z-delta,minus);
+	huz = (plus[0]-minus[0])/(2*delta);
+	hzz = (plus[1]-minus[1])/(2*delta);
+	double det = huu*hzz-huz*hzu;
+	opt.max_iter = 1;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_EQUAL(stats.accepted_steps,1);
+	CU_ASSERT_EQUAL(stats.lambda,0);
+	CU_ASSERT_DOUBLE_EQUAL(x[0],u-(hzz*gu[0]-huz*gu[1])/det,1e-11);
+	CU_ASSERT_DOUBLE_EQUAL(x[1],z-(huu*gu[1]-hzu*gu[0])/det,1e-9);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+}
+
+/* Profile the first-stage objective analytically. At fixed z, the optimal
+ * a and b = 100u solve a two-by-two linear system including mu=1 on x.
+ * The derivative below is in v where z=1.3 sinh(v). */
+static double continuation_profile_gradient(double v){
+	double z = 1.3*sinh(v);
+	double bb = 2*z*z+3+.0002, det = 8*bb-4*z*z;
+	double a = (8*bb-2*z*(4*z+3))/det;
+	double b = (8*(4*z+3)-16*z)/det;
+	return 1.3*cosh(v)*(2*(a+b*z-2)*b+2*z*(z*z-1.2)+.15*(.3*z-.2)+2*z);
+}
+
+static void test_a4sqp_lsq_continuation(void){
+	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
+	typedef A4SqpBool (*info_fn)(char *,struct A4SqpOptionInfo *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	info_fn option_info = (info_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"GetA4SqpOptionInfoByName");
+	struct A4SqpOptionInfo info;
+	CU_ASSERT_PTR_NOT_NULL_FATAL(option_info);
+	CU_ASSERT_TRUE_FATAL(option_info("try_lsq",&info));
+	const char *const *choice = info.choices;
+	while(*choice && strcmp(*choice,"CONTINUATION") != 0)++choice;
+	if(!*choice){
+		(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+		CU_SKIP("Continuation requires the optional LAPACK backend.");
+		return;
+	}
+	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
+	struct projected_newton_case ctx = {0};
+	int linear[] = {2,0};
+	double weights[] = {2,3,4,1,.5,1};
+	struct A4SqpLsqProjection projection = {2,linear,newton_affine};
+	struct A4SqpLsqProblem problem = {.n_var=3,.n_res=6,.weights=weights,.userdata=&ctx,
+		.eval_residuals=newton_residuals,.eval_jacobian_row=newton_row,
+		.eval_objective_hessian=newton_hessian,.projection=&projection};
+	struct A4SqpLsqOptions opt = {.mode=A4SQP_LSQ_MODE_CONTINUATION,.max_iter=1,.grad_tol=1e-9};
+	struct A4SqpLsqStats stats;
+	double x[] = {0,1.3,0}, v = asinh(1.), delta = 1e-5;
+	double curvature = (continuation_profile_gradient(v+delta)-continuation_profile_gradient(v-delta))/(2*delta);
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_EQUAL(stats.iterations,1);
+	CU_ASSERT_EQUAL(stats.accepted_steps,1);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,1);
+	CU_ASSERT_DOUBLE_EQUAL(x[1],1.3*sinh(v-continuation_profile_gradient(v)/curvature),1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(ctx.x[1],x[1],1e-15);
+
+	opt.max_iter = 200;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+	CU_ASSERT(stats.lambda < 1.);
+	double b = 100*x[0], z = x[1], a = x[2], r = a+b*z-2;
+	double g_a = 2*r+4*(a-1), g_u = 100*(2*r*z+3*(b-1));
+	double g_z = 2*r*b+2*z*(z*z-1.2)+.15*(.3*z-.2);
+	double norm = fmax(fabs(g_u),fmax(fabs(g_a),fabs(g_z)));
+	CU_ASSERT(norm <= opt.grad_tol);
+	CU_ASSERT_DOUBLE_EQUAL(stats.grad_inf,norm,1e-12);
+	double f = r*r+1.5*(b-1)*(b-1)+2*(a-1)*(a-1)
+		+.5*(z*z-1.2)*(z*z-1.2)+.25*(.3*z-.2)*(.3*z-.2);
+	CU_ASSERT_DOUBLE_EQUAL(stats.objective,f,1e-14);
+	ctx.fail_hessian = 1;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_EQUAL(stats.iterations,0);
+	x[1] = 1.3;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(stats.accepted_steps,0);
+	/* Rejected trial fits may shrink the radius repeatedly. Only the
+	 * initial accepted point needs an objective Hessian in this stage. */
+	ctx.fail_hessian = 0;
+	ctx.reject_trials = 1;
+	ctx.rejected = 0;
+	int hessian_calls = ctx.hessian_calls;
+	opt.max_iter = 3;
+	x[0] = x[2] = 0;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_EQUAL(stats.accepted_steps,0);
+	CU_ASSERT_EQUAL(ctx.rejected,3);
+	CU_ASSERT_EQUAL(ctx.hessian_calls,hessian_calls+1);
+	CU_ASSERT_EQUAL(ctx.x[1],x[1]);
+	ctx.reject_trials = 0;
+	linear[1] = linear[0];
+	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_INVALID_PROBLEM);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_continuation_dependent","sim_lsq_continuation"),0);
+}
+
+static void test_a4sqp_projected_newton_native(void){
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_projected_newton","sim_lsq_newton"),0);
+}
+
 static void test_a4sqp_lsq_basic_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c","lsq_basic","sim_lsq_basic"),
@@ -1515,9 +2575,35 @@ static void test_a4sqp_lsq_basic_solve(void){
 	);
 }
 
+static void test_a4sqp_lsq_dense_qr_solve(void){
+	CU_ASSERT_EQUAL(
+		a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c","lsq_basic_dense_qr","sim_lsq_basic_dense_qr"),
+		0
+	);
+}
+
+static void test_a4sqp_lsq_small_residual(void){
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_small_residual","sim_lsq_small_residual"),0);
+}
+
+static void test_a4sqp_lsq_projected_solve(void){
+	CU_ASSERT_EQUAL(
+		a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c","lsq_projected_rational","sim_lsq_projected"),
+		0
+	);
+}
+
 static void test_a4sqp_bt10_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/bt10.a4c","bt10","sim_bt10"),
+		0
+	);
+}
+
+static void test_a4sqp_cb2_bfgs_lagrangian(void){
+	CU_ASSERT_EQUAL(
+		a4sqp_run_model_self_test("test/a4sqp/cb2.a4c","cb2_bfgs_lagrangian","sim_cb2"),
 		0
 	);
 }
@@ -1532,6 +2618,13 @@ static void test_a4sqp_cb3_solve(void){
 static void test_a4sqp_bt2_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/bt2.a4c","bt2","sim_bt2"),
+		0
+	);
+}
+
+static void test_a4sqp_cantilvr_solve(void){
+	CU_ASSERT_EQUAL(
+		a4sqp_run_model_self_test("test/a4sqp/cantilvr.a4c","cantilvr","sim_cantilvr"),
 		0
 	);
 }
@@ -1585,6 +2678,10 @@ static void test_a4sqp_dgospec_solve(void){
 	);
 }
 
+static void test_a4sqp_airport_solve(void){
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/airport.a4c","airport","sim_airport"),0);
+}
+
 static void test_a4sqp_brownden_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/brownden.a4c","brownden","sim_brownden"),
@@ -1592,9 +2689,23 @@ static void test_a4sqp_brownden_solve(void){
 	);
 }
 
+static void test_a4sqp_objective_shift_solve(void){
+	CU_ASSERT_EQUAL(
+		a4sqp_run_model_self_test("test/a4sqp/objective_shift.a4c","objective_shift","sim_objective_shift"),
+		0
+	);
+}
+
 static void test_a4sqp_lsnnodoc_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/lsnnodoc.a4c","lsnnodoc","sim_lsnnodoc"),
+		0
+	);
+}
+
+static void test_a4sqp_dependent_balances(void){
+	CU_ASSERT_EQUAL(
+		a4sqp_run_model_self_test("test/a4sqp/dependent_balances.a4c","dependent_balances","sim_balances"),
 		0
 	);
 }
@@ -1621,6 +2732,12 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 #define TESTS(T) \
 	T(a4sqp_register) \
 	T(a4sqp_qp_highs_spike) \
+	T(a4sqp_feasible_restart) \
+	T(a4sqp_constraint_curvature) \
+	T(a4sqp_supplied_scale_continuation) \
+	T(a4sqp_feasibility_start) \
+	T(a4sqp_second_order_correction) \
+	T(a4sqp_evaluation_domain) \
 	T(a4sqp_c_api_objective_only) \
 	T(a4sqp_basic_view_presolve) \
 	T(a4sqp_basic_solve) \
@@ -1633,9 +2750,18 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_hs21_auto_exact_lagrangian) \
 	T(a4sqp_bqp1var_solve) \
 	T(a4sqp_lsq_basic_solve) \
+	T(a4sqp_lsq_dense_qr_solve) \
+	T(a4sqp_lsq_small_residual) \
+	T(a4sqp_lsq_workspace_dimensions) \
+	T(a4sqp_projected_newton_step) \
+	T(a4sqp_projected_newton_native) \
+	T(a4sqp_lsq_continuation) \
+	T(a4sqp_lsq_projected_solve) \
 	T(a4sqp_bt10_solve) \
+	T(a4sqp_cb2_bfgs_lagrangian) \
 	T(a4sqp_cb3_solve) \
 	T(a4sqp_bt2_solve) \
+	T(a4sqp_cantilvr_solve) \
 	T(a4sqp_brownbs_solve) \
 	T(a4sqp_alsotame_solve) \
 	T(a4sqp_bt4_solve) \
@@ -1643,8 +2769,11 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_avgasa_solve) \
 	T(a4sqp_avgasb_solve) \
 	T(a4sqp_dgospec_solve) \
+	T(a4sqp_airport_solve) \
 	T(a4sqp_brownden_solve) \
+	T(a4sqp_objective_shift_solve) \
 	T(a4sqp_lsnnodoc_solve) \
+	T(a4sqp_dependent_balances) \
 	T(a4sqp_degenlpb_solve) \
 	T(a4sqp_jannson3_solve) \
 	T(a4sqp_jannson3_auto_exact_lagrangian) \

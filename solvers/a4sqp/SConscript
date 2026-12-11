@@ -43,6 +43,7 @@ if env.get('WITH_A4SQP'):
 		conf = solver_env.Configure(custom_tests={'CheckHIGHS':CheckHIGHS})
 		if not conf.CheckHIGHS():
 			conf.env['WITH_A4SQP'] = False
+		with_lapack = conf.env['WITH_A4SQP'] and conf.CheckLib('lapack', 'dsyev_')
 		solver_env = conf.Finish()
 
 		env.set_optional('a4sqp',active=solver_env['WITH_A4SQP'],reason='HiGHS not found')
@@ -50,6 +51,8 @@ if env.get('WITH_A4SQP'):
 			print('Skipping... A4SQP solver requires HiGHS.')
 		else:
 			core_env = solver_env.Clone()
+			if with_lapack:
+				core_env.Append(CPPDEFINES=['A4SQP_WITH_LAPACK'])
 			ascend_env = env.Clone()
 
 			core = core_env.SharedLibrary('a4sqp',[
@@ -57,6 +60,7 @@ if env.get('WITH_A4SQP'):
 				'a4sqp_core.c',
 				'a4sqp_hessian.c',
 				'a4sqp_lsq.c',
+				'a4sqp_lsq_continuation.c',
 				'a4sqp_qp_highs.c',
 				'a4sqp_scale.c',
 				'a4sqp_trust.c',

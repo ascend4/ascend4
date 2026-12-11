@@ -21,6 +21,7 @@ MODEL hs11;
 			programming codes", Lecture Notes in Economics and
 			Mathematical Systems 187, Springer-Verlag, Heidelberg, 1981.
 			SIF input by Ph. L. Toint, October 1990.
+			https://github.com/ralna/SIF/blob/master/HS11.SIF
 		}
 		'problem_origin' SELF {
 			This is a synthetic constrained nonlinear programming

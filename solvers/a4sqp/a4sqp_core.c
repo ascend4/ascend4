@@ -8,6 +8,7 @@
 
 #include "a4sqp_view.h"
 
+#include <float.h>
 #include <math.h>
 #include <string.h>
 
@@ -1225,7 +1226,7 @@ static int a4sqp_core_restoration_materially_infeasible(real64 max_violation, re
 	return isfinite(max_violation) && max_violation > a4sqp_core_restoration_entry_tol(feas_tol);
 }
 
-static int a4sqp_core_restoration_view_has_finite_var_bound(const struct A4SqpCoreView *view){
+static int a4sqp_core_view_has_finite_var_bound(const struct A4SqpCoreView *view){
 	int32 i;
 	if(view == NULL){
 		return 0;
@@ -1241,7 +1242,7 @@ static int a4sqp_core_restoration_view_has_finite_var_bound(const struct A4SqpCo
 	return 0;
 }
 
-static void a4sqp_core_restoration_force_entry(
+void a4sqp_core_restoration_force_entry(
 	struct A4SqpCoreRestorationState *state,
 	real64 max_violation
 ){
@@ -1305,7 +1306,7 @@ static int a4sqp_core_restoration_choose(
 	 * work more than feasibility-only restoration. Delay restoration there, while
 	 * still allowing faster rescue on bound-constrained or line-search-failed cases.
 	 */
-	if(!a4sqp_core_restoration_view_has_finite_var_bound(view) && trigger_iter < 10){
+	if(!a4sqp_core_view_has_finite_var_bound(view) && trigger_iter < 10){
 		trigger_iter = 10;
 	}
 	entry_tol = a4sqp_core_restoration_entry_tol(exit_tol);
@@ -1589,6 +1590,13 @@ static int a4sqp_core_make_unconstrained_gradient_step(
 	*scaled_step_inf = 0.0;
 	for(i = 0; i < core->n_var; ++i){
 		real64 scaled_step = -core->scaled_obj_gradient[i] / fmax(1.0,grad_inf);
+		/* The fallback bypasses the QP, so enforce the same variable bounds. */
+		if(core->scaled_var_lower && !a4sqp_core_is_lower_inf(core->scaled_var_lower[i])){
+			scaled_step = fmax(scaled_step,core->scaled_var_lower[i] - core->scaled_var_value[i]);
+		}
+		if(core->scaled_var_upper && !a4sqp_core_is_upper_inf(core->scaled_var_upper[i])){
+			scaled_step = fmin(scaled_step,core->scaled_var_upper[i] - core->scaled_var_value[i]);
+		}
 		physical_step[i] = core->var_scale[i] * scaled_step;
 		pred += core->scaled_obj_gradient[i] * (-scaled_step);
 		*step_norm2 += physical_step[i] * physical_step[i];
@@ -1604,6 +1612,36 @@ static int a4sqp_core_make_unconstrained_gradient_step(
 	result->step_norm = sqrt(*step_norm2);
 	result->scaled_step_inf = *scaled_step_inf;
 	return 0;
+}
+
+/* When objective subtraction loses the last few bits, integrate the
+ * directional derivative along the step using the trapezoidal rule.
+ * Only use the estimate if the gradient also contracts substantially. */
+static real64 a4sqp_core_gradient_decrease(
+	const real64 *before,
+	const real64 *after,
+	const real64 *step,
+	int n
+){
+	real64 old_norm = 0.0, new_norm = 0.0;
+	real64 old_slope = 0.0, new_slope = 0.0;
+	int i;
+	if(after == NULL){
+		return 0.0;
+	}
+	for(i = 0; i < n; ++i){
+		if(!isfinite(before[i]) || !isfinite(after[i])){
+			return 0.0;
+		}
+		old_norm = fmax(old_norm,fabs(before[i]));
+		new_norm = fmax(new_norm,fabs(after[i]));
+		old_slope += before[i] * step[i];
+		new_slope += after[i] * step[i];
+	}
+	if(old_slope < 0.0 && new_norm <= 0.5 * old_norm){
+		return -0.5 * (old_slope + new_slope);
+	}
+	return 0.0;
 }
 
 static void a4sqp_core_line_search_record_accept(
@@ -1647,6 +1685,7 @@ int a4sqp_core_line_search_vector(
 	real64 scaled_step_inf = 0.0;
 	real64 violation_before = 0.0;
 	real64 max_violation_before = 0.0;
+	real64 roundoff = 0.0;
 	int32 i;
 	int trial;
 	int accepted = 0;
@@ -1700,8 +1739,20 @@ int a4sqp_core_line_search_vector(
 	violation_before = a4sqp_core_violation(&core,&max_violation_before,NULL);
 	result->model_merit_after = (core.has_objective ? core.obj_value : 0.0) + qp->objective_value;
 	result->predicted_reduction = result->merit_before - result->model_merit_after;
+	if(core.has_objective && core.n_rel == 0 && qp->objective_value < 0.0){
+		/* Keep a tiny predicted improvement before adding it to the objective
+		 * rounds it away. A full unconstrained step can be checked by gradient. */
+		real64 uncertainty = 8.0 * DBL_EPSILON * fabs(core.obj_value);
+		if(isfinite(uncertainty) && -qp->objective_value <= uncertainty
+			&& !a4sqp_core_view_has_finite_var_bound(&core)){
+			roundoff = uncertainty;
+			result->predicted_reduction = -qp->objective_value;
+		}
+	}
 	result->step_norm = sqrt(step_norm2);
 	result->scaled_step_inf = scaled_step_inf;
+	/* Test the proposed displacement here. An additive objective constant
+	 * can change the merit magnitude without changing the QP step. */
 	if(view->n_rel > 0 && result->step_norm <= options->step_tol){
 		real64 max_violation = 0.0;
 		(void)a4sqp_core_violation(&core,&max_violation,NULL);
@@ -1715,7 +1766,7 @@ int a4sqp_core_line_search_vector(
 		}
 	}
 retry_line_search:
-	if(fabs(result->predicted_reduction) <= options->merit_tol){
+	if(roundoff == 0.0 && fabs(result->predicted_reduction) <= options->merit_tol){
 		if(!using_fallback_direction && !a4sqp_core_make_unconstrained_gradient_step(
 			&core,
 			options,
@@ -1756,6 +1807,14 @@ retry_line_search:
 		}
 		if(alpha * result->predicted_reduction > options->merit_tol){
 			trust_ratio = merit_decrease / (alpha * result->predicted_reduction);
+		}
+		if(alpha == 1.0 && roundoff > 0.0 && fabs(merit_decrease) <= roundoff){
+			real64 estimate = a4sqp_core_gradient_decrease(old_scaled_grad,
+				current.scaled_obj_gradient,qp->col_value,n);
+			if(isfinite(estimate) && estimate > 0.0){
+				merit_decrease = estimate;
+				trust_ratio = estimate / result->predicted_reduction;
+			}
 		}
 		if(
 			options->restoration
@@ -1862,7 +1921,7 @@ retry_line_search:
 					ops->accepted(ctx,old_scaled_x,old_scaled_grad,options->restoration);
 				}
 				a4sqp_core_line_search_record_accept(
-					&core,
+					&current,
 					old_x,
 					x,
 					alpha,
@@ -1880,7 +1939,12 @@ retry_line_search:
 			for(i = 0; i < n; ++i){
 				x[i] = old_x[i];
 			}
-			(void)ops->evaluate(ctx,x,view);
+			if(ops->evaluate(ctx,x,view)){
+				goto cleanup;
+			}
+			a4sqp_view_get_core(view,&core);
+			core.has_objective = has_objective;
+			roundoff = 0.0;
 			if(!a4sqp_core_make_unconstrained_gradient_step(
 				&core,
 				options,
@@ -2113,7 +2177,7 @@ static real64 a4sqp_core_sparse_row_dot(
 	return dot;
 }
 
-static int a4sqp_core_solve_spd_cholesky(real64 *a, real64 *b, int32 n){
+int a4sqp_core_solve_spd_cholesky(real64 *a, real64 *b, int32 n){
 	int32 i;
 	int32 j;
 	if(a == NULL || b == NULL || n <= 0){
@@ -2295,7 +2359,6 @@ static int a4sqp_core_try_second_order_correction(
 ){
 	struct A4SqpCoreView core;
 	struct A4SqpCoreView trial_core;
-	real64 *trial_x = NULL;
 	real64 *base_x = NULL;
 	real64 *scaled_step = NULL;
 	real64 *physical_step = NULL;
@@ -2322,15 +2385,13 @@ static int a4sqp_core_try_second_order_correction(
 	if(phi_current <= 0.0 || max_current <= options->feas_tol || !isfinite(phi_current)){
 		return 1;
 	}
-	trial_x = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
 	base_x = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
 	scaled_step = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
 	physical_step = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
-	if(trial_x == NULL || base_x == NULL || scaled_step == NULL || physical_step == NULL){
+	if(base_x == NULL || scaled_step == NULL || physical_step == NULL){
 		goto cleanup;
 	}
 	for(i = 0; i < core.n_var; ++i){
-		trial_x[i] = x[i];
 		base_x[i] = x[i];
 	}
 	max_inner = options->soc_max_iter > 0 ? options->soc_max_iter : 2;
@@ -2412,19 +2473,19 @@ static int a4sqp_core_try_second_order_correction(
 				break;
 			}
 		}
-		if(!inner_accepted || max_current <= options->feas_tol){
+		if(!inner_accepted){
+			/* Discard the failed sweep. The caller uses both x and the
+			 * evaluated view when it checks the corrected step's merit. */
+			memcpy(x,base_x,(size_t)core.n_var * sizeof(*x));
+			if(ops->evaluate(ctx,x,view)) accepted = 0;
+			break;
+		}
+		if(max_current <= options->feas_tol){
 			break;
 		}
 	}
 
 cleanup:
-	if(!accepted && trial_x != NULL){
-		for(i = 0; i < core.n_var; ++i){
-			x[i] = trial_x[i];
-		}
-		(void)ops->evaluate(ctx,x,view);
-	}
-	A4SQP_FREE(trial_x);
 	A4SQP_FREE(base_x);
 	A4SQP_FREE(scaled_step);
 	A4SQP_FREE(physical_step);
@@ -2459,6 +2520,7 @@ int a4sqp_core_nonlinear_restoration_step(
 	real64 net_scaled_step_inf = 0.0;
 	int total_trials = 0;
 	int accepted = 0;
+	int restore_failed = 0;
 	int32 i;
 	const int max_inner = 5;
 
@@ -2584,18 +2646,21 @@ int a4sqp_core_nonlinear_restoration_step(
 			for(j = 0; j < core.n_var; ++j){
 				x[j] = base_x[j];
 			}
-			(void)line_ops->evaluate(ctx,x,view);
+			if(line_ops->evaluate(ctx,x,view)){
+				accepted = 0;
+			}
 			break;
 		}
 	}
 
 cleanup:
-	if(!accepted && start_x != NULL){
+	if(!accepted && total_trials > 0){
 		for(i = 0; i < core.n_var; ++i){
 			x[i] = start_x[i];
 		}
-		(void)line_ops->evaluate(ctx,x,view);
+		restore_failed = line_ops->evaluate(ctx,x,view);
 	}else if(accepted){
+		a4sqp_view_get_core(view,&core);
 		for(i = 0; i < core.n_var; ++i){
 			real64 step = x[i] - start_x[i];
 			real64 scaled_step_value = core.var_scale != NULL && core.var_scale[i] != 0.0 ? step / core.var_scale[i] : step;
@@ -2628,6 +2693,7 @@ cleanup:
 	A4SQP_FREE(start_scaled_grad);
 	A4SQP_FREE(scaled_step);
 	A4SQP_FREE(physical_step);
+	if(restore_failed) return -1;
 	return accepted ? 0 : 1;
 }
 
@@ -2733,83 +2799,64 @@ enum A4SqpCoreStepStatus a4sqp_core_solve_step(
 		}
 		if(ops->solve_qp(ctx,qp) == 0){
 			real64 max_violation = 0.0;
-			real64 current_merit = 0.0;
-			real64 null_qp_tol;
 			if(ops->after_qp_solve != NULL){
 				ops->after_qp_solve(ctx,qp,restoration_active);
 			}
-			if(view->n_rel > 0){
-				struct A4SqpCoreView current_view;
-				a4sqp_view_get_core(view,&current_view);
-				current_view.has_objective = effective_has_objective;
-				current_merit = a4sqp_core_merit(&current_view,options->elastic_penalty);
-				(void)a4sqp_core_violation(&current_view,&max_violation,NULL);
-				null_qp_tol = 1e-8 * fmax(1.0,fabs(current_merit));
-				if(null_qp_tol < options->merit_tol){
-					null_qp_tol = options->merit_tol;
+			if(a4sqp_core_line_search_vector(
+				view,
+				qp,
+				&effective_line_options,
+				line_search_ops,
+				ctx,
+				x,
+				effective_has_objective,
+				line_search_result
+			) == 0){
+				if(
+					restoration_active
+					&& line_search_result != NULL
+					&& line_search_result->accepted
+					&& line_search_result->alpha > 0.0
+					&& line_search_result->alpha <= 1.0 / 1024.0
+				){
+					struct A4SqpLineSearchResult nonlinear_result;
+					memset(&nonlinear_result,0,sizeof(nonlinear_result));
+					if(a4sqp_core_nonlinear_restoration_step(
+						view,
+						&effective_line_options,
+						line_search_ops,
+						ctx,
+						x,
+						*trust_radius,
+						&nonlinear_result
+					) == 0){
+						*line_search_result = nonlinear_result;
+					}
 				}
 				if(
-					fabs(qp->objective_value) <= null_qp_tol
-					&& max_violation <= options->feas_tol
+					line_search_result != NULL
+					&& line_search_result->accepted
+					&& line_search_result->alpha > 0.0
 				){
-					a4sqp_core_step_record_zero_accept(line_search_result,current_merit);
-					return A4SQP_CORE_STEP_ACCEPTED;
+					(void)a4sqp_trust_update_after_accept(
+						trust_radius,
+						&options->trust,
+						line_search_result->alpha,
+						line_search_result->scaled_step_inf,
+						line_search_result->trust_ratio,
+						options->trust_tiny_alpha,
+						options->trust_tiny_radius_factor
+					);
 				}
+				return A4SQP_CORE_STEP_ACCEPTED;
 			}
-				if(a4sqp_core_line_search_vector(
-					view,
-					qp,
-					&effective_line_options,
-					line_search_ops,
-					ctx,
-					x,
-					effective_has_objective,
-					line_search_result
-				) == 0){
-					if(
-						restoration_active
-						&& line_search_result != NULL
-						&& line_search_result->accepted
-						&& line_search_result->alpha > 0.0
-						&& line_search_result->alpha <= 1.0 / 1024.0
-					){
-						struct A4SqpLineSearchResult nonlinear_result;
-						memset(&nonlinear_result,0,sizeof(nonlinear_result));
-						if(a4sqp_core_nonlinear_restoration_step(
-							view,
-							&effective_line_options,
-							line_search_ops,
-							ctx,
-							x,
-							*trust_radius,
-							&nonlinear_result
-						) == 0){
-							*line_search_result = nonlinear_result;
-						}
-					}
-					if(
-						line_search_result != NULL
-						&& line_search_result->accepted
-						&& line_search_result->alpha > 0.0
-					){
-						(void)a4sqp_trust_update_after_accept(
-							trust_radius,
-							&options->trust,
-							line_search_result->alpha,
-							line_search_result->scaled_step_inf,
-							line_search_result->trust_ratio,
-							options->trust_tiny_alpha,
-							options->trust_tiny_radius_factor
-						);
-					}
-					return A4SQP_CORE_STEP_ACCEPTED;
-				}
 			last_error = A4SQP_CORE_STEP_LINE_SEARCH_ERROR;
 			if(stats != NULL){
 				++stats->line_search_failures;
 			}
 			if(view->n_rel > 0){
 				struct A4SqpCoreView current_view;
+				real64 current_merit;
 				a4sqp_view_get_core(view,&current_view);
 				current_view.has_objective = effective_has_objective;
 				current_merit = a4sqp_core_merit(&current_view,options->elastic_penalty);

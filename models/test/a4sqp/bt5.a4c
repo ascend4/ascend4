@@ -8,7 +8,7 @@ MODEL bt5;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst BT5 / Boggs-Tolle problem 5.
-			Known CUTEst/IPOPTC local solution from the current tracking run:
+			CUTEst/IPOPTC reference local solution:
 			    x1 = 3.51211979
 			    x2 = 0.21698806
 			    x3 = 3.55217268
@@ -19,10 +19,12 @@ MODEL bt5;
 			in a sequential quadratic programming algorithm", SIAM Journal on
 			Numerical Analysis 26(3), 1989. SIF input by Ph. L. Toint,
 			June 1993.
+			https://github.com/ralna/SIF/blob/master/BT5.SIF
 		}
 		'problem_origin' SELF {
-			This small equality-constrained NLP tracks one of the cases that
-			regressed in the current CUTEst exact-Lagrangian profile.
+			The feasible set is the intersection of a sphere and a plane.
+			The model uses the exact Lagrangian Hessian and checks the local
+			solution reached from (2, 2, 2).
 		}
 	END NOTES;
 

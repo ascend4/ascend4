@@ -1,0 +1,119 @@
+REQUIRE "atoms.a4l";
+IMPORT "a4sqp";
+
+(* R. S. Dembo, geometric programming test problem 7, as encoded in
+   DEMBO7.SIF by A. R. Conn. The SIF calls this a seven-stage separation
+   process and supplies five repeated membrane performance relations.
+   Use mol/s as the basis for the six rate variables. The source gives
+   their numerical values without specifying a physical rate unit.
+   https://github.com/ralna/SIF/blob/master/DEMBO7.SIF *)
+MODEL dembo_membrane_section;
+	rich, lean IS_A fraction;
+	flow IS_A molar_rate;
+
+	(* Multiply the SIF performance inequality by the positive lean fraction. *)
+	performance: 0.975*rich*lean + rich*(0.03475 - 0.00975*rich) <= lean;
+END dembo_membrane_section;
+
+MODEL dembo7;
+	sections IS_A set OF integer_constant;
+	sections :== [1..5];
+	membrane[sections] IS_A dembo_membrane_section;
+	FOR i IN sections CREATE
+		a[i] ALIASES membrane[i].rich;
+		b[i] ALIASES membrane[i].lean;
+		F[i] ALIASES membrane[i].flow;
+	END FOR;
+	(* SIF variable order is a[1..5], b[1..5], link_flow, F[1..5]. *)
+	link_flow IS_A molar_rate;
+	reference_flow IS_A real_constant;
+	reference_flow :== 500 {mol/s};
+
+	(* These are the one-sided interstage balances C6--C11 in the SIF.
+	   All cleared denominators are strictly positive on the variable bounds. *)
+	balance_1: (a[1]-b[1])*F[1] <= (b[2]-b[1])*link_flow;
+	balance_2: (b[2]-a[1])*F[1] + (a[2]-b[3])*F[2]
+		<= (b[3]-b[2])*reference_flow;
+	balance_3: (b[3]-a[2])*F[2] + (a[3]-b[4])*F[3]
+		<= (1-b[3]-b[4])*reference_flow;
+	balance_4: (a[4]-b[3])*F[4] + (b[5]-b[4])*reference_flow <= (a[3]-b[4])*F[3];
+	balance_5: (a[5]-a[4])*F[5] + (a[4]-b[5])*reference_flow <= (a[4]-b[5])*F[4];
+	balance_6: (0.9-a[4])*reference_flow <= (a[5]-a[4])*F[5];
+
+	link_capacity: link_flow <= reference_flow + F[1];
+	link_supply: F[1] <= link_flow;
+	FOR i IN [1..4] CREATE
+		rich_order[i]: a[i] <= a[i+1];
+	END FOR;
+	FOR i IN [3..4] CREATE
+		lean_order[i]: b[i] <= b[i+1];
+	END FOR;
+
+	(* C0 bounds the same weighted throughput that the objective minimizes. *)
+	score IS_A factor;
+	weighted_flow: score * 1 {mol/s} =
+		SUM[(1.262626 - 1.231060*a[i])*F[i] | i IN sections];
+	obj: MINIMIZE score;
+
+METHODS
+METHOD on_load_test;
+	FOR i IN sections DO
+		a[i].lower_bound := 0.1;
+		a[i].upper_bound := 0.9;
+		b[i].lower_bound := 0.1;
+		b[i].upper_bound := 0.9;
+		F[i].lower_bound := 1e-6 {mol/s};
+		F[i].upper_bound := 500 {mol/s};
+	END FOR;
+	a[5].lower_bound := 0.9;
+	a[5].upper_bound := 1;
+	b[1].lower_bound := 0.0001;
+	b[1].upper_bound := 0.1;
+	F[2].lower_bound := 1 {mol/s};
+	FOR i IN [3..4] DO
+		F[i].lower_bound := 500 {mol/s};
+		F[i].upper_bound := 1000 {mol/s};
+	END FOR;
+	link_flow.lower_bound := 1 {mol/s};
+	link_flow.upper_bound := 1000 {mol/s};
+	score.lower_bound := 50;
+	score.upper_bound := 250;
+
+	a[1] := 0.8;  a[2] := 0.83; a[3] := 0.85; a[4] := 0.87; a[5] := 0.90;
+	b[1] := 0.10; b[2] := 0.12; b[3] := 0.19; b[4] := 0.25; b[5] := 0.29;
+	link_flow := 512 {mol/s};
+	F[1] := 13.1 {mol/s}; F[2] := 71.8 {mol/s}; F[3] := 640 {mol/s};
+	F[4] := 650 {mol/s}; F[5] := 5.7 {mol/s};
+	FOR i IN sections DO
+		F[i].nominal := F[i];
+	END FOR;
+	link_flow.nominal := link_flow;
+	score := SUM[(1.262626 - 1.231060*a[i])*F[i] | i IN sections] / 1 {mol/s};
+	score.nominal := 200;
+END on_load_test;
+
+METHOD on_load;
+	RUN on_load_test;
+	SOLVER A4SQP;
+	OPTION scaleopt 'ROW_2NORM';
+	OPTION hessian 'BFGS_LAGRANGIAN';
+	OPTION kkt_convergence TRUE;
+	OPTION acceptable_iter 5;
+	OPTION restoration TRUE;
+	OPTION qp_iteration_limit 2000;
+	OPTION max_iter 200;
+END on_load;
+
+METHOD use_start_scales;
+	SOLVER A4SQP;
+	OPTION variable_scale_priority 'START';
+	OPTION scaleopt 'ROW_2NORM_T2';
+END use_start_scales;
+
+METHOD self_test;
+	ASSERT abs(score - 174.787) < 2e-3;
+	ASSERT abs(F[3] - 500 {mol/s}) < 0.01 {mol/s};
+	ASSERT abs(F[4] - 500 {mol/s}) < 0.01 {mol/s};
+	ASSERT abs(a[3] - 0.9) < 1e-5;
+END self_test;
+END dembo7;

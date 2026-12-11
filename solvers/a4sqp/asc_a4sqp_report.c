@@ -5,6 +5,7 @@
 #define ASC_BUILDING_INTERFACE
 
 #include "asc_a4sqp_report.h"
+#include "a4sqp_c.h"
 
 #include "asc_a4sqp_diag.h"
 #include "asc_a4sqp_internal.h"
@@ -12,6 +13,8 @@
 #include "a4sqp_scale.h"
 
 #include <stdio.h>
+#include <math.h>
+#include <string.h>
 
 #include <ascend/general/ascMalloc.h>
 #include <ascend/system/rel.h>
@@ -182,4 +185,92 @@ void asc_a4sqp_report_iteration(struct A4SqpSystem *sys){
 		(long)sys->bound_stats.worst_index
 	);
 	a4sqp_report_progress(&sys->params,message);
+}
+
+void asc_a4sqp_report_termination(struct A4SqpSystem *sys, const struct A4SqpTermination *t){
+	const char *reason = t->reason;
+	const char *description = reason;
+	switch(t->status){
+	case A4SqpMaximumIterationsExceeded: description = "Major iteration limit reached"; break;
+	case A4SqpErrorInStepComputation:
+		if(strcmp(reason,"line_search") == 0) description = "Line search found no acceptable step";
+		else if(strcmp(reason,"qp_solve") == 0) description = "Quadratic subproblem solve failed";
+		else if(strcmp(reason,"qp_construction") == 0) description = "Quadratic subproblem construction failed";
+		else if(strcmp(reason,"hessian_preparation") == 0) description = "Hessian preparation failed";
+		break;
+	case A4SqpInvalidNumberDetected:
+		if(strcmp(reason,"hessian_gradient_probe") == 0){
+			ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP could not difference objective gradients for Hessian estimation. Check the domain near the iterate or select a BFGS Hessian.");
+		}else{
+			ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP evaluation failed (%s) on attempt %d.",reason,t->attempt);
+		}
+		return;
+	case A4SqpUserRequestedStop: description = "Stopped at the user's request"; break;
+	case A4SqpInsufficientMemory:
+		ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP ran out of memory on attempt %d (%s, %d variables, %d constraints).",
+			t->attempt,t->hessian,sys->view.n_var,sys->view.n_rel);
+		return;
+	case A4SqpSolveSucceeded: description = "Converged"; break;
+	case A4SqpSolvedToAcceptableLevel: description = "Converged to acceptable tolerance"; break;
+	default: break;
+	}
+	char metrics[320] = "";
+	if(t->metrics_valid){
+		double feas = t->feasibility_tolerance;
+		double opt = t->optimality_tolerance;
+		double step = t->step_tolerance;
+		if(t->status == A4SqpSolvedToAcceptableLevel) feas = opt = step = t->acceptable_tolerance;
+		char test[180];
+		if(strcmp(t->criterion,"kkt") == 0){
+			snprintf(test,sizeof(test),"stationarity %.4g and complementarity %.4g (target %.4g)",
+				t->stationarity,t->complementarity,opt);
+		}else if(strcmp(t->criterion,"feasibility_and_step") == 0 || strcmp(t->criterion,"small_step") == 0){
+			snprintf(test,sizeof(test),"step %.4g (target %.4g)",t->step_norm,step);
+		}else if(strcmp(t->criterion,"projected_gradient_or_small_step") == 0){
+			snprintf(test,sizeof(test),"projected gradient %.4g (target %.4g) or step %.4g (target %.4g)",
+				t->projected_gradient,opt,t->step_norm,step);
+		}else{
+			snprintf(test,sizeof(test),"projected gradient %.4g (target %.4g)",t->projected_gradient,opt);
+		}
+		char relaxed[72] = "";
+		if(t->acceptable_tolerance > 0 && (t->status == A4SqpMaximumIterationsExceeded
+				|| t->status == A4SqpErrorInStepComputation)){
+			snprintf(relaxed,sizeof(relaxed)," Acceptable tolerance %.4g.",t->acceptable_tolerance);
+		}
+		snprintf(metrics,sizeof(metrics)," Scaled violation %.4g (target %.4g), %s.%s",t->violation,feas,test,relaxed);
+	}
+	char hint[180] = "";
+	if(t->step_evaluation_errors && strcmp(reason,"line_search") == 0){
+		snprintf(hint,sizeof(hint)," The final step encountered %d model evaluation errors. Check the domain of the trial points.",
+			t->step_evaluation_errors);
+	}
+	if(t->highs_model_status && !t->qp_limit_option){
+		snprintf(hint,sizeof(hint)," HiGHS model status %d.",t->highs_model_status);
+	}
+	if(t->qp_limit_option){
+		snprintf(hint,sizeof(hint)," HiGHS reached its limit. Consider increasing %s.",t->qp_limit_option);
+	}
+	char message[650];
+	snprintf(message,sizeof(message),"%s on attempt %d (%s, %d major iteration%s).%s%s",
+		description,t->attempt,t->hessian,t->iterations,t->iterations == 1 ? "" : "s",metrics,hint);
+	if(t->status == A4SqpSolveSucceeded){
+		a4sqp_report_progress(&sys->params,message);
+	}else{
+		error_severity_t severity = ASC_USER_ERROR;
+		if(t->status == A4SqpMaximumIterationsExceeded) severity = ASC_USER_WARNING;
+		if(t->status == A4SqpSolvedToAcceptableLevel || t->status == A4SqpUserRequestedStop) severity = ASC_USER_NOTE;
+		ERROR_REPORTER_NOLINE(severity,"A4SQP: %s",message);
+	}
+	if(t->metrics_valid && t->violation > t->feasibility_tolerance
+			&& (t->status == A4SqpMaximumIterationsExceeded || t->status == A4SqpErrorInStepComputation)){
+		int row = sys->worst_violation_rel;
+		if(row >= 0 && row < sys->view.n_rel){
+			char *name = rel_make_name(sys->server,sys->view.rels[row]);
+			double value = sys->view.rel_residual[row];
+			double violation = fmax(sys->view.rel_lower[row]-value,value-sys->view.rel_upper[row]);
+			ERROR_REPORTER_NOLINE(ASC_USER_NOTE,"Largest scaled constraint violation is in '%s' (violation %.6g in original model units).",
+				name ? name : "?",violation);
+			ASC_FREE(name);
+		}
+	}
 }

@@ -19,13 +19,13 @@ MODEL brownbs;
 			Unconstrained Optimization Software", ACM Transactions on
 			Mathematical Software 7(1), 1981. SIF input by Ph. L. Toint,
 			December 1989.
+			https://github.com/ralna/SIF/blob/master/BROWNBS.SIF
 		}
 		'problem_origin' SELF {
-			This is a synthetic badly-scaled unconstrained least-squares
-			benchmark. A4SQP currently fails the corresponding CUTEst
-			problem at the first QP/step, so this model is intended as a
-			focused regression for initial step scaling and unconstrained
-			QP robustness.
+			The minimizer of this least-squares problem has coordinates
+			that differ by nearly twelve orders of magnitude. Starting
+			from (1, 1) exercises trust-region step scaling with the exact
+			objective Hessian.
 		}
 	END NOTES;
 

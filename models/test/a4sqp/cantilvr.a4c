@@ -8,7 +8,7 @@ MODEL cantilvr;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst CANTILVR.
-			Known CUTEst/IPOPTC solution:
+			Analytical solution of the corrected SIF:
 			    x1 = 6.016015894
 			    x2 = 5.309173857
 			    x3 = 4.494329573
@@ -20,12 +20,12 @@ MODEL cantilvr;
 			Minimum weight cantilever example from a talk by W.K. Zhang
 			and C. Fleury, LLN, 1994. SIF input by Ph. Toint, November
 			1994; correction by S. Gratton and Ph. Toint, May 2024.
+			https://github.com/ralna/SIF/blob/master/CANTILVR.SIF
 		}
-			'problem_origin' SELF {
-				This small bound-constrained engineering benchmark currently
-				tracks A4SQP row-scaling/globalization sensitivity seen in the
-				CUTEst driver.
-			}
+		'problem_origin' SELF {
+			The exact Lagrangian Hessian supplies the curvature of the
+			inverse-cube constraint. Its limit is already scaled to one.
+		}
 	END NOTES;
 
 	stress:
@@ -69,7 +69,7 @@ METHOD on_load;
 	OPTION acceptable_iter 5;
 	OPTION hessian 'EXACT_LAGRANGIAN';
 	OPTION restoration TRUE;
-	OPTION scaleopt 'ROW_2NORM';
+	OPTION scaleopt 'NONE';
 END on_load;
 
 METHOD on_load_test;

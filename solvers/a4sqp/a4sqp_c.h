@@ -153,6 +153,33 @@ enum A4SqpAlgorithmMode {
 	A4SqpRestorationPhaseMode = 1
 };
 
+/* Snapshot of one SQP attempt. Strings pointed to by the record are static.
+ * Residuals describe the returned iterate only when metrics_valid is true. */
+struct A4SqpTermination {
+	enum A4SqpApplicationReturnStatus status;
+	const char *reason;
+	const char *criterion;
+	const char *qp_limit_option;
+	int attempt;
+	int iterations;
+	int highs_model_status; /* 0 when unavailable */
+	int step_evaluation_errors; /* Failed model evaluations during the unsuccessful core step. */
+	char hessian[32];
+	char row_scaling[32];
+	A4SqpBool metrics_valid;
+	A4SqpNumber violation, feasibility_tolerance;
+	A4SqpNumber stationarity, complementarity, projected_gradient, step_norm;
+	A4SqpNumber optimality_tolerance, step_tolerance, acceptable_tolerance;
+};
+
+/* Request attempt 0 for the returned point, or a one-based chronological index.
+ * A rejected continuation remains available by its index.
+ * Returns false before solving, for an invalid index, or for setup failure
+ * before the first attempt. Each call to A4SqpSolve starts a new history. */
+A4SQP_EXPORT(A4SqpBool) GetA4SqpTermination(
+	A4SqpProblem problem, A4SqpInt attempt, struct A4SqpTermination *record
+);
+
 struct A4SqpSolveStats {
 	A4SqpInt iterations;
 	A4SqpInt qp_solves;
@@ -166,6 +193,13 @@ struct A4SqpSolveStats {
 	A4SqpInt restoration_exits;
 	A4SqpInt restoration_handoffs;
 	A4SqpNumber objective;
+	A4SqpNumber merit_after;
+	A4SqpNumber model_merit_after;
+	A4SqpNumber predicted_reduction;
+	A4SqpNumber alpha;
+	A4SqpNumber trust_ratio;
+	A4SqpNumber linearized_violation;
+	A4SqpNumber max_constraint_violation_sum;
 	A4SqpNumber max_constraint_violation;
 	A4SqpNumber projected_gradient_inf;
 	A4SqpNumber kkt_error;
@@ -234,6 +268,9 @@ A4SQP_EXPORT(enum A4SqpApplicationReturnStatus) A4SqpSolve(
 	A4SqpNumber *mult_x_U,
 	A4SqpUserDataPtr user_data
 );
+
+/* Borrowed until the next solve or destruction. NULL when no repair was tried. */
+A4SQP_EXPORT(const char *) GetA4SqpFeasibilityStartMessage(A4SqpProblem problem);
 
 A4SQP_EXPORT(A4SqpBool) GetA4SqpSolveStatistics(
 	A4SqpProblem problem,

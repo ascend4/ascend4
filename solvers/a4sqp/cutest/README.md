@@ -46,6 +46,12 @@ status, objective, violation, and CUTEst callback counts. A4SQP records its SQP
 and QP diagnostics; IPOPT fields that are not currently collected are emitted
 as `null`.
 
+For A4SQP, `termination_reason` identifies the final stop and `sqp_attempts`
+lists each attempt in execution order, including its Hessian, row scaling,
+stopping residuals and tolerances when available. An empty list occurs when
+the least-squares solver returns directly. A backend-confirmed QP limit can
+supply a `qp_limit_option`. [Reading termination reports](../TERMINATION_DIAGNOSTICS.md)
+
 ## Run A Small Comparison
 
 ```sh
@@ -97,11 +103,76 @@ Useful environment/option overrides:
 - `--restoration-reentry-factor VALUE` or `A4SQP_RESTORATION_REENTRY_FACTOR=VALUE`
   (default `2.0`)
 - `--elastic-penalty VALUE` or `A4SQP_ELASTIC_PENALTY=VALUE`
-- `--a4sqp-hessian BFGS|EXACT_OBJ|EXACT_LAGRANGIAN` or `A4SQP_HESSIAN=...`
-- `--try-lsq OFF|GAUSS|LM` or `A4SQP_TRY_LSQ=...` controls the experimental
+- `--a4sqp-hessian BFGS|BFGS_LAGRANGIAN|EXACT_OBJ|EXACT_LAGRANGIAN|AUTO` or `A4SQP_HESSIAN=...`
+- `A4SQP_CONSTRAINT_PROBE_LIMIT=N` caps the extra constraint Jacobian calls
+  used to estimate curvature during an exact-objective AUTO retry. The default
+  is 128 per solve. Zero disables probing and leaves the Lagrangian BFGS
+  retries available. The core only probes on the second exact attempt, with
+  at most nine variables and no caller-supplied scale vectors. With KKT
+  convergence enabled, `stalled_exact_model` in the attempt history means the
+  solver switched after 24 accepted iterations without sufficient progress.
+- `A4SQP_VARIABLE_SCALE_PRIORITY=AUTO|MODEL|START` selects variable nominals.
+  The default `AUTO` uses supplied scales and can infer nominals on an eligible
+  constrained retry when neither variable nor row scales were supplied.
+  `MODEL` uses supplied variable nominals (unit scales if absent) on every
+  attempt. `START` prefers starting magnitudes from the first SQP attempt.
+  The separate `scaleopt` option controls row scaling.
+- `--try-lsq OFF|GAUSS|LM|AUTO|PROJECTED_NEWTON|CONTINUATION` or `A4SQP_TRY_LSQ=...` controls the experimental
   CUTEst objective-group least-squares path. The runner default is `LM`, but
-  only compatible unconstrained sum-of-squares problems use it; other problems
-  fall back to the ordinary NLP/SQP path.
+  the LM pre-solve applies only to compatible unconstrained sum-of-squares
+  problems. Constrained problems start with ordinary SQP.
+  Both projected Newton modes require an explicit affine block
+  (`--lsq-affine-vars`) and request the exact objective Hessian through
+  `CUTEST_udh`. `CONTINUATION` adds a decreasing all-variable penalty,
+  a sinh coordinate map and a trust region. It requires an A4SQP build
+  with LAPACK. [Matched results](../CUTEST_DIAMON.md#continuation-in-the-shared-core)
+- On eligible unconstrained fits, `--try-lsq AUTO` starts with ordinary LM.
+  Discovery is eligible on unbounded exact-Hessian LSQ runs with LAPACK, dense QR,
+  no declared affine variables and at least 1,000 residuals or 200,000 dense
+  Jacobian entries. Only a stalled or iteration-limited LM run with iterations
+  left triggers discovery. The driver checks the element Hessians once, then
+  tests the signed residuals at two anchors. A validated block permits
+  continuation from the published start with the remaining iteration budget.
+  For a successful solve the driver prints the direct continuation options.
+- On constrained fits, `--try-lsq AUTO` can retry an iteration-limit or step
+  failure when all constraints are linear and both scaling policies are AUTO.
+  The driver checks for weighted square groups and a zero-start variable whose
+  nominal can be inferred from a two-variable balance. An eligible retry uses
+  at most 64 additional major iterations and 64 residual-Jacobian evaluations.
+  The JSON records `constrained_lsq_screened`, `constrained_lsq_jacobians` and
+  `constrained_lsq_accepted`. An accepted retry also retains the original SQP
+  attempt history in `ordinary_sqp`. [ANTWERP study](../CUTEST_ANTWERP.md)
+- `--lsq-discovery-mib N` (`A4SQP_LSQ_DISCOVERY_MIB`) sets the budget
+  for estimated discovery workspace. The default is 512 MiB per solve. Zero
+  disables discovery. The in-process probe checks the estimate before allocating
+  the element Hessians and checks each allocation. On Linux it also consults
+  available host and cgroup v2 memory. Process-wide memory limits stay in effect.
+  After each element-Hessian call the driver frees the probe buffers and reloads
+  the unconstrained CUTEst workspace before continuation or SQP. A budget skip
+  needs no reload. A rejected block or a reported allocation failure preserves
+  the LM handoff. If reloading itself fails, the driver reports
+  `cutest_workspace_reset_failed`; `A4SQP_DUMP_X=1` includes the saved LM point.
+  The JSON records the estimate, evaluation counts and `discovery_workspace_reset`.
+  Native ASCEND and the declared-block CUTEst route get their affine block directly.
+- `--lsq-max-iter N` or `A4SQP_LSQ_MAX_ITER=N` caps the LSQ pre-solve. The
+  runner default `0` leaves the CUTEst driver to choose an adaptive cap; very
+  large residual systems are capped at 20 LSQ iterations unless this option is
+  set explicitly.
+- `--lsq-fallback-start original|improved` or `A4SQP_LSQ_FALLBACK_START=...`
+  controls the SQP handoff after a non-converged LSQ pre-solve. The default is
+  `improved`.
+- `--lsq-affine-vars B1,B3,B6` or `A4SQP_LSQ_AFFINE_VARS=B1,B3,B6`
+  declares unbounded variables that enter every residual jointly affinely at
+  fixed values of the remaining variables. This example applies to GAUSS1LS
+  through GAUSS3LS. The driver fits these coefficients at each nonlinear trial.
+  With the default LM policy an empty declaration uses the ordinary LSQ solve. [Variable-projection study](../CUTEST_DIAMON.md#running-variable-projection-in-the-a4sqp-cutest-driver)
+- `--lsq-linear-solver DENSE_QR|NORMAL` or `A4SQP_LSQ_LINEAR_SOLVER=...`
+  controls the LSQ trial-step linear solve. The default is `DENSE_QR`; use
+  `NORMAL` to force normal equations.
+
+Focused notes for the dense QR LSQ CUTEst work are in
+`solvers/a4sqp/CUTEST_LSQ_DENSE_QR_EXPERIMENT.md`.
+
 - `--a4sqp-hess-reg VALUE` or `A4SQP_HESS_REG=VALUE`
 - `--ipopt-max-iter N` or `IPOPTC_MAX_ITER=N`
 - `--ipopt-tol VALUE` or `IPOPTC_TOL=VALUE`
@@ -133,9 +204,9 @@ shim reaches into CUTEst's internal `CUTEST_data_global` and
 `CUTEST_work_global(1)` structures after setup, verifies that objective groups
 are square/L2 groups with positive scale, and exposes the pre-square group
 arguments as residuals to A4SQP's existing LSQ core. If the probe fails, the
-driver falls back to the ordinary NLP C API path. The driver fail-fast checks
-`try_lsq`, unconstrained/no-objective status, and the CUTEst classification
-letter before calling the internal group shim.
+driver falls back to the ordinary NLP C API path. The unconstrained pre-solve checks
+`try_lsq`, objective availability and the CUTEst classification letter before
+calling the internal group shim.
 
 Acceptable convergence is disabled by default. Use `--acceptable-iter 5` for an
 IPOPT-like relaxed profile that reports `A4SqpSolvedToAcceptableLevel` on
@@ -162,6 +233,22 @@ taxonomy flags successful solver statuses with high KKT residual as
 KKT-residual convergence these should normally be reported as stationarity
 failures instead of successes.
 
+## Constrained exact-objective recovery
+
+With `EXACT_OBJ`, the Hessian callback receives zero constraint multipliers. The SQP step can still need the curvature of a nonlinear constraint. When AUTO scaling manages both scale vectors and Hessian fallback is enabled, the core can use the following information from the ordinary model callbacks.
+
+- On the second exact attempt, a small model can supply curvature through differences of its constraint Jacobian within the variable bounds. The core stores the separate row estimates and reweights them with the current multipliers while they predict the observed Jacobian to tolerance. Each construction reserves at most `2*n+2` callbacks, including restoration of the caller's evaluation point. A failed perturbation leaves the objective model available. Failure to restore the point is an evaluation error.
+- A subsequent Lagrangian BFGS retry learns curvature from already accepted steps. If needed, a final retry uses thresholded row scaling when it gives a distinct model. With KKT stopping, the exact attempts can hand off early when neither feasibility nor the KKT residual makes 10% progress in 24 accepted iterations. The ordinary convergence tests run first. Native ASCEND supplies both scale vectors and uses its separate 16-step continuation.
+
+One common configuration verified 147/160 on the broad suite, up from 131. The separate 16-problem sample verified 12, up from 11 with the addition of MARATOS. On the broad suite, setting `constraint_probe_limit=0` lost BT12 and GIGOMEZ2 compared with the default. All five ACOP gains used Lagrangian BFGS without probes. [Traffic-light matrix](../CUTEST_PROGRESS_160.md#problem-outcomes) · [Per-case audit](results/current_160.tsv)
+
+| CUTEst calls across the 80 constrained problems | Previous exact-objective profile | With recovery |
+| --- | ---: | ---: |
+| Objective | 495,020 | 311,531 |
+| Constraint Jacobian (rounded) | 332,438 | 237,915 |
+
+These totals include unsuccessful attempts. Individual models can cost more. CRESC4 still failed and its Jacobian calls rose from 3,004 to 14,192. The probe cap bounds only the extra curvature estimates. Ordinary SQP and line searches also evaluate the model. The separate sample used a 20,000 decoded-element/group evaluation limit per problem.
+
 ## Track Progress
 
 The checked-in 89-problem progress ledger is `../CUTEST_PROGRESS.md`. Do not
@@ -180,16 +267,45 @@ three standard A4SQP profiles (`BFGS`, `EXACT_OBJ`, `EXACT_LAGRANGIAN`) with
 `scaleopt=AUTO`, `--acceptable-iter 5`, `--restoration`, six parallel workers,
 and then calls `generate_cutest_progress.py`.
 
-The original `broad_stratified_89.tsv` problem set is kept as the stable
-baseline. The expanded `broad_stratified_160.tsv` set is a superset used for
-broader exploration; generate a separate report for it rather than replacing the
-89-problem ledger:
+The 160-case overview keeps the per-problem traffic lights and category
+totals for the current solver comparisons. It compares A4SQP and IPOPT
+by Hessian availability and shows which problems pass in one mode only.
+The lights use classified outcomes. A4SQP's verified counts also require
+the independent original-unit endpoint audit. The companion matrix keeps
+all recorded profile columns, including superseded solver revisions.
+[160-case overview](../CUTEST_PROGRESS_160.md) · [Full matrix](../CUTEST_PROFILE_MATRIX_160.md)
+
+For an exploratory run of the 160-case superset, generate a scratch matrix:
 
 ```sh
 solvers/a4sqp/cutest/update_cutest_progress.py \
   --problem-set solvers/a4sqp/cutest/problem_sets/broad_stratified_160.tsv \
-  --out /tmp/CUTEST_PROGRESS_160.md
+  --out /tmp/CUTEST_PROFILE_MATRIX_160.md
 ```
+
+For a published refresh, give `generate_cutest_progress.py` the retained
+and new profile TSVs and write `../CUTEST_PROFILE_MATRIX_160.md`.
+Run `python3 solvers/a4sqp/cutest/refresh_cutest_160_tables.py` from the
+repository root to refresh the category table, traffic lights and legend
+from that matrix. Its `PROFILES` mapping selects the overview columns.
+Update the narrative by comparing the audited sets by problem name. The local archive
+`~/Download/ascend-acop/profile-overlap.tar.gz` contains the inputs for the
+19-profile matrix, the objective-Hessian run and the audit tables.
+From an extracted copy, run `bash profile-overlap/matrix.sh /path/to/ascend`
+to regenerate the matrix, or `python3 profile-overlap/overlap.py` to list
+the problems unique to each side of the comparisons. The QO retry and multiplier-refit runs are in
+`~/Download/ascend-acop/qo-retry-study.tar.gz`. The subsequent
+`~/Download/ascend-acop/cantilvr-study.tar.gz` contains the historical matrix
+inputs through the row-retry profiles, endpoint audits and replay commands.
+To regenerate the full matrix, use the generator arguments from
+`cantilvr-study/matrix.sh` and append
+both `--input solvers/a4sqp/cutest/results/exact_lagrangian_lsq_auto_160.tsv`
+and `--input solvers/a4sqp/cutest/results/current_160.tsv` to the generator
+command. The latter contains the three current A4SQP profiles. Retain the current benchmark notes for the AUTO
+replay. Then run `refresh_cutest_160_tables.py` to project the current profiles
+into the overview. The AUTO input contains all 160 outcomes and their
+independent verification flags.
+[CANTILVR study](../CUTEST_CANTILVR.md)
 
 To include previously generated IPOPT or CONOPT TSVs without rerunning them,
 pass `--input-tsv path/to/results.tsv` one or more times. To rerun IPOPT
@@ -206,3 +322,27 @@ problems, where the CUTEst objective gradient can be projected against variable
 bounds directly. For constrained problems the driver records CONOPT marginal
 norms as diagnostics, but does not treat them as a common KKT residual until the
 CONOPT row/column marginal sign convention is validated against CUTEst.
+
+
+## Testing discovery failure handling
+
+The standalone regression injects allocation failures into the probe and checks
+budget rejection, signed-residual validation and recovery on the next call.
+Run it from the checkout with the CUTEst headers used to build the driver.
+
+```sh
+driver=solvers/a4sqp/cutest
+cc -O2 -I. -I"$CUTEST/include" -Dcalloc=test_calloc -c \
+  "$driver/a4sqp_cutest_discover.c" -o /tmp/a4sqp-discover-test.o
+cc -O2 -I. -I"$CUTEST/include" "$driver/tests/test_discover.c" \
+  /tmp/a4sqp-discover-test.o -lm -o /tmp/a4sqp-test-discover
+/tmp/a4sqp-test-discover
+```
+
+A second regression exercises both the low-budget LM handoff and repeated dense
+Hessian evaluations following discovery on the real DIAMON2DLS problem. Supply
+the executable linked for that problem and its decoded data directory.
+
+```sh
+python3 "$driver/tests/test_discovery_workspace.py" /path/to/a4sqp /path/to/DIAMON2DLS
+```

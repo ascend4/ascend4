@@ -2,7 +2,8 @@ REQUIRE "atoms.a4l";
 IMPORT "a4sqp";
 
 (*
-	CUTEst KISSING2, translated from sif/KISSING2.SIF.
+	CUTEst KISSING2, translated from KISSING2.SIF.
+	https://github.com/ralna/SIF/blob/master/KISSING2.SIF
 
 	This is the m = 25, n = 4 instance. The objective is
 

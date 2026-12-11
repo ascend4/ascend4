@@ -1,0 +1,23 @@
+REQUIRE "atoms.a4l";
+IMPORT "a4sqp";
+
+MODEL objective_shift;
+	x, y IS_A factor;
+	balance: x + y = 1;
+	(* Adding a constant leaves the minimizer and all derivatives unchanged. *)
+	obj: MINIMIZE 1e8 + sqr(x - 0.125) + sqr(y - 0.875);
+METHODS
+METHOD on_load;
+	x := 0.375;
+	y := 0.625;
+	SOLVER A4SQP;
+	OPTION hessian 'BFGS';
+	OPTION kkt_convergence TRUE;
+	OPTION max_iter 20;
+END on_load;
+
+METHOD self_test;
+	ASSERT abs(x - 0.125) < 1e-6;
+	ASSERT abs(y - 0.875) < 1e-6;
+END self_test;
+END objective_shift;
