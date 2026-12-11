@@ -1438,6 +1438,8 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 	SetA4SqpIntermediateCallback(problem,asc_a4sqp_intermediate_cb);
 	solve_status = A4SqpSolve(problem,sys->x,g,&obj_value,NULL,NULL,NULL,&ctx);
 	GetA4SqpSolveStatistics(problem,&stats);
+	const char *repair_message = GetA4SqpFeasibilityStartMessage(problem);
+	if(repair_message)ERROR_REPORTER_HERE(ASC_USER_NOTE,"%s",repair_message);
 	int have_termination = GetA4SqpTermination(problem,0,&termination);
 	asc_a4sqp_apply_solve_stats(sys,&stats);
 	FreeA4SqpProblem(problem);

@@ -932,6 +932,71 @@ static void test_a4sqp_constraint_curvature(void){
 	(void)Asc_DynamicUnLoad(lib);
 }
 
+/* At y=0 both objectives have zero y derivative. Moving toward the balance
+ * y=2 preserves x but increases x+y^2, so only the former repair is usable. */
+static A4SqpBool repair_objective(A4SqpIndex n, double *x, A4SqpBool fresh, double *f, void *data){
+	int kind = *(int *)data;
+	if(kind == 2 && fresh && x[0] == 1 && x[1] > 1.99)return A4SQP_FALSE;
+	*f = x[0] + (kind == 1 ? x[1]*x[1] : 0);
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool repair_gradient(A4SqpIndex n, double *x, A4SqpBool fresh, double *g, void *data){
+	g[0] = 1;
+	g[1] = *(int *)data == 1 ? 2*x[1] : 0;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool repair_constraint(A4SqpIndex n, double *x, A4SqpBool fresh, A4SqpIndex m,
+		double *g, void *data){
+	g[0] = x[1];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool repair_jacobian(A4SqpIndex n, double *x, A4SqpBool fresh, A4SqpIndex m,
+		A4SqpIndex nnz, A4SqpIndex *row, A4SqpIndex *col, double *values, void *data){
+	if(values)values[0] = 1;
+	else{row[0] = 1; col[0] = 2;}
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_feasibility_start(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	typedef const char *(*message_fn)(A4SqpProblem);
+	message_fn message = (message_fn)Asc_DynamicFunction(lib,"GetA4SqpFeasibilityStartMessage");
+	CU_ASSERT_FATAL(create && release && set_str && solve && message);
+	double lo[] = {0,-10}, hi[] = {10,10}, target = 2;
+	A4SqpProblem p = create(2,lo,hi,1,&target,&target,1,0,1,
+		&repair_objective,&repair_constraint,&repair_gradient,&repair_jacobian,NULL);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+	CU_ASSERT(!set_str(p,"feasibility_start","INVALID"));
+	char *modes[] = {"FIRST","FIRST","FIRST","OFF","FALLBACK"};
+	for(int i = 0; i < 5; ++i){
+		/* The third run rejects the repaired SQP attempt at its first callback. */
+		int kind = i < 3 ? i : 0;
+		double x[] = {1,0}, g, obj;
+		CU_ASSERT(set_str(p,"feasibility_start",modes[i]));
+		enum A4SqpApplicationReturnStatus status = solve(p,x,&g,&obj,NULL,NULL,NULL,&kind);
+		CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
+		CU_ASSERT_DOUBLE_EQUAL(g,2,1e-6);
+		CU_ASSERT_DOUBLE_EQUAL(obj,kind == 1 ? 4.0 : 0.0,1e-6);
+		const char *msg = message(p);
+		if(i < 3){
+			const char *reasons[] = {"converged","objective increased","SQP from the repaired point did not converge"};
+			CU_ASSERT_PTR_NOT_NULL_FATAL(msg);
+			CU_ASSERT_PTR_NOT_NULL(strstr(msg,reasons[kind]));
+			if(kind)CU_ASSERT_PTR_NOT_NULL(strstr(msg,"feasibility_start=OFF"));
+		}else CU_ASSERT_PTR_NULL(msg);
+	}
+	release(p);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 struct correction_test_data {
 	int accepted_point_visits;
 	int fail_on_revisit;
@@ -2670,6 +2735,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_feasible_restart) \
 	T(a4sqp_constraint_curvature) \
 	T(a4sqp_supplied_scale_continuation) \
+	T(a4sqp_feasibility_start) \
 	T(a4sqp_second_order_correction) \
 	T(a4sqp_evaluation_domain) \
 	T(a4sqp_c_api_objective_only) \

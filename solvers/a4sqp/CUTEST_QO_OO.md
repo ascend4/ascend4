@@ -58,6 +58,33 @@ An isolated C-interface prototype kept weights fixed within each major iteration
 
 Disabling row scaling also allowed movement, but yielded stationarity residuals of 0.885, 6.27 and 5.22 after 200 iterations. The evidence supports testing consistent row weights for merit comparisons across the broader suite. CRESC4 is a small follow-up for examining the step tangent to the active circles. Its 1,000-iteration objective of 1.93381 also exceeds the SIF reference of 0.87189692.
 
+### Restricted feasibility recovery after a failed first line search
+
+At revision `c74d2df4`, stock exact-objective SQP still returned the published starting point on all three problems. Stock Lagrangian BFGS reached feasibility on each, with signed stationarity errors of 11.97, 1.47 and 1.39. Turning on second-order correction alone left all three outside the verification tolerance.
+
+In an experimental build, ordinary SQP runs first. A recovery is eligible only if the first line search terminates the first iteration, no step was accepted, scaled infeasibility exceeds the acceptable tolerance, and restoration and KKT convergence are enabled. The repair takes up to six Levenberg–Marquardt iterations in variables whose initial objective partial derivative equals zero. On these models that selects both centre coordinates and the angle. It holds the other three coordinates fixed, respects variable bounds and minimizes half the sum of squared constraint violations. Each signed residual is `c - clamp(c, lower, upper)`. This uses ordinary objective and constraint callbacks, with unit residual weights. The CUTEst objective-group and affine-variable discovery code is unnecessary. Repeating all three with `A4SQP_TRY_LSQ=OFF` produced the same endpoints. [Experimental repair](cutest/experiments/feasibility_start.c)
+
+The candidate must more than halve the maximum original-unit violation and preserve or reduce the original objective to roundoff. On acceptance, all variables are released and the original objective is optimized with Lagrangian BFGS and second-order correction. The experimental retry allows at most 50 SQP iterations, subject to the remaining first-attempt budget after charging the failed iteration and six repair iterations. Each crescent used nine constraint-value calls and seven full constraint-Jacobian calls for the repair, including handoff checks.
+
+| Problem | Max violation before → after repair | SQP iterations after repair | Final objective | Final original-unit violation | Signed stationarity |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CRESC4 | 1715.29 → 8.17 | 13 | 0.871897549 | 1.05e-10 | 0 |
+| CRESC50 | 1711.82 → 14.11 | 15 | 0.786246700 | 4.67e-8 | 0 |
+| CRESC100 | 1707.30 → 10.20 | 25 | 0.744358869 | 1.70e-11 | 4.37e-8 |
+
+All three returned strict success. Zeros in the last column are at the independent multiplier fit's numerical resolution. CRESC4 reached the coordinates listed in the SIF. A longer feasibility experiment reached another verified CRESC100 endpoint with a lower objective of 0.567603223. These are local first-order results. Disabling second-order correction **after the same repair** still solved all three, in 128, 148 and 110 SQP iterations with a 194-iteration allowance. Multiplying the upper-only residuals and their Jacobian rows by 0.01 or 100 within the repair preserved all three passes. The smaller multiplier increased the CRESC50 retry from 15 to 27 iterations.
+
+| Test | Stock verified | Experimental verified | Scope |
+| --- | ---: | ---: | --- |
+| Exact objective, repair before ordinary SQP | 147/160 | 146/160 | 61 repairs tried, 26 starting points replaced. Gained all three crescents and lost CHACONN1, CSFI1, DECONVC and DISC2. |
+| Exact objective, repair after first line-search failure | 147/160 | 150/160 | Replayed all 160. Only the three crescents triggered recovery. |
+| Exact Lagrangian, same trigger | 68/80 | 71/80 | Replayed every constrained case. Only the three crescents triggered recovery. |
+| Lagrangian BFGS, same trigger | 61/80 | 64/80 | Replayed every constrained case. CANTILVR also triggered the initial check and skipped the repair. |
+
+The other 80 development cases are unconstrained and ineligible. Across the separate 13-case holdout and three controls, stock and experimental binaries returned the same exit codes and consumed the same number of decoded evaluation batches in all 48 paired runs across the three Hessian profiles. None activated recovery. On CRESC4 itself, total CUTEst objective calls in the exact-objective profile fell from 14,115 to 589, including the failed first attempt.
+
+The guarded strategy merits further testing on unrelated models with poor starts. Its only demonstrated wins come from a single geometric formulation. An objective partial can vanish at an isolated point, and changing units changes the relative importance of the raw residuals. A native implementation would need to respect model row scales and evaluation budgets. The measurements here concern an isolated CUTEst prototype.
+
 ## BATCH and the elastic penalty
 
 BATCH has 72 linear constraint rows and one nonlinear row. Exact curvature solves it in nine iterations. Lagrangian BFGS at the initial elastic penalty of 100 stops after four iterations with original violation 52324 and stationarity 60.4. At a penalty of 10000 it reaches strict convergence in 17 iterations, objective 259180.350650, violation 8.9e-16 and stationarity 7.5e-8. A penalty of one million reaches the same objective in 69 iterations. The row-weight prototype also solves BATCH with BFGS and the standard penalty in 25 iterations.

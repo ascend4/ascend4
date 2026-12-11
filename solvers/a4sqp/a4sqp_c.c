@@ -8,6 +8,7 @@
 
 #include "a4sqp_core.h"
 #include "a4sqp_hessian.h"
+#include "a4sqp_lsq.h"
 #include "a4sqp_qp_highs.h"
 #include "a4sqp_scale.h"
 #include "a4sqp_trust.h"
@@ -75,6 +76,7 @@ struct A4SqpCOptions {
 	char exact_lagrangian_multipliers[32];
 	char scaleopt[32];
 	char variable_scale_priority[8];
+	char feasibility_start[12];
 	char lsq_variable_projection[32];
 	char lsq_damping_update[32];
 	double lsq_lambda_init;
@@ -101,8 +103,9 @@ struct A4SqpProblemInfo {
 	A4SqpIntermediateCB intermediate_cb;
 	struct A4SqpCOptions opt;
 	struct A4SqpSolveStats stats;
-	/* Two exact attempts and at most two Lagrangian BFGS retries. */
-	struct A4SqpTermination attempts[4];
+	/* Four ordinary attempts plus one optional SQP attempt from a repaired start. */
+	struct A4SqpTermination attempts[5];
+	char repair_message[384];
 	int attempt_count;
 	int returned_attempt;
 };
@@ -297,7 +300,10 @@ static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 		"AUTO",((const char *const[]){"AUTO","MODEL","START",NULL}),A4SQP_TRUE),
 	A4SQP_OPT_INT("constraint_probe_limit","Constraint curvature probe calls",3,
 		"Maximum extra Jacobian callbacks per solve on a small constrained exact-objective AUTO retry. Zero disables curvature probes.",
-		128,0,100000000,A4SQP_TRUE)
+		128,0,100000000,A4SQP_TRUE),
+	A4SQP_OPT_STR("feasibility_start","Feasibility start",3,
+		"Try a bounded feasibility repair in variables with zero initial objective derivative, followed by a short Lagrangian BFGS solve. FALLBACK waits for a failed first line search. FIRST tries before ordinary SQP. OFF skips the repair.",
+		"FALLBACK",((const char *const[]){"OFF","FIRST","FALLBACK",NULL}),A4SQP_TRUE)
 };
 
 #undef A4SQP_OPT_INT
@@ -437,6 +443,7 @@ static void a4sqp_c_default_options(struct A4SqpCOptions *opt){
 	strcpy(opt->exact_lagrangian_multipliers,"ROW_DUAL_SIGNED");
 	strcpy(opt->scaleopt,"ROW_2NORM");
 	strcpy(opt->variable_scale_priority,"AUTO");
+	strcpy(opt->feasibility_start,"FALLBACK");
 	strcpy(opt->lsq_variable_projection,"OFF");
 	strcpy(opt->lsq_damping_update,"NIELSEN");
 	opt->lsq_lambda_init = 0.0;
@@ -604,6 +611,11 @@ A4SqpBool AddA4SqpStrOption(A4SqpProblem problem, char *keyword, char *val){
 			return A4SQP_TRUE;
 		}
 		return A4SQP_FALSE;
+	}
+	if(a4sqp_c_streq(keyword,"feasibility_start")){
+		if(!a4sqp_c_streq(val,"OFF") && !a4sqp_c_streq(val,"FIRST") && !a4sqp_c_streq(val,"FALLBACK"))return A4SQP_FALSE;
+		strcpy(p->opt.feasibility_start,val);
+		return A4SQP_TRUE;
 	}
 	if(a4sqp_c_streq(keyword,"variable_scale_priority")){
 		if(!a4sqp_c_streq(val,"AUTO") && !a4sqp_c_streq(val,"MODEL") && !a4sqp_c_streq(val,"START")){
@@ -3928,7 +3940,7 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_run_attempt(
 }
 
 A4SqpBool GetA4SqpTermination(A4SqpProblem p, A4SqpInt attempt, struct A4SqpTermination *record){
-	if(!p || !record || !p->attempt_count || attempt < 0 || attempt > p->attempt_count){
+	if(!p || !record || !p->attempt_count || attempt < 0 || attempt > p->attempt_count || (!attempt && !p->returned_attempt)){
 		return A4SQP_FALSE;
 	}
 	*record = p->attempts[(attempt ? attempt : p->returned_attempt) - 1];
@@ -3970,6 +3982,225 @@ static void a4sqp_c_store_result(struct A4SqpCSolve *solve, double *g, double *o
 	}
 }
 
+/* The small dense QR repair is intentionally bounded independently of the SQP
+ * workspace. z contains only variables with zero initial objective partial. */
+enum { A4SQP_REPAIR_VARS = 256, A4SQP_REPAIR_ROWS = 4096, A4SQP_REPAIR_ITER = 6 };
+struct A4SqpRepair {
+	struct A4SqpProblemInfo *p;
+	void *user;
+	double *point, *rows, *dense, *values;
+	int *irow, *jcol;
+	const double *scale_start;
+	double nominal[A4SQP_REPAIR_VARS];
+	int q, reduced[A4SQP_REPAIR_VARS], cached, structure;
+	int f_calls, gradient_calls, g_calls, jac_calls;
+	double violation;
+};
+
+static int a4sqp_repair_residuals(void *data, const double *z, double *r){
+	struct A4SqpRepair *fit = data;
+	struct A4SqpProblemInfo *p = fit->p;
+	for(int j = 0; j < p->n; ++j){
+		if(fit->reduced[j] >= 0)fit->point[j] = z[fit->reduced[j]] * fit->nominal[j];
+	}
+	fit->cached = 0;
+	++fit->g_calls;
+	if(!p->eval_g(p->n,fit->point,A4SQP_TRUE,p->m,fit->rows,fit->user))return 1;
+	fit->violation = 0;
+	for(int i = 0; i < p->m; ++i){
+		double c = fit->rows[i];
+		double gap = 0;
+		if(!isfinite(c))return 1;
+		if(p->g_l[i] > p->opt.lower_inf && c < p->g_l[i])gap = c - p->g_l[i];
+		if(p->g_u[i] < p->opt.upper_inf && c > p->g_u[i])gap = c - p->g_u[i];
+		r[i] = gap * (p->g_scale ? p->g_scale[i] : 1.0);
+		if(!isfinite(r[i]))return 1;
+		fit->violation = fmax(fit->violation,fabs(r[i]));
+	}
+	return 0;
+}
+
+static int a4sqp_repair_jacobian(struct A4SqpRepair *fit){
+	struct A4SqpProblemInfo *p = fit->p;
+	if(!fit->structure){
+		if(!p->eval_jac_g(p->n,fit->point,A4SQP_FALSE,p->m,p->nele_jac,
+			fit->irow,fit->jcol,NULL,fit->user))return 1;
+		fit->structure = 1;
+	}
+	++fit->jac_calls;
+	memset(fit->values,0,(size_t)p->nele_jac*sizeof(*fit->values));
+	if(!p->eval_jac_g(p->n,fit->point,A4SQP_FALSE,p->m,p->nele_jac,
+		fit->irow,fit->jcol,fit->values,fit->user))return 1;
+	memset(fit->dense,0,(size_t)p->m*fit->q*sizeof(double));
+	for(int k = 0; k < p->nele_jac; ++k){
+		/* Some sparse adapters pad the unused end of their callback buffer. */
+		if(fit->values[k] == 0)continue;
+		int row = fit->irow[k], col = fit->jcol[k];
+		if(row < p->index_style || row >= p->m+p->index_style ||
+			col < p->index_style || col >= p->n+p->index_style || !isfinite(fit->values[k]))return 1;
+		row -= p->index_style;
+		int j = fit->reduced[col-p->index_style];
+		if(j >= 0)fit->dense[(size_t)row*fit->q+j] += fit->values[k]*fit->nominal[col-p->index_style]*(p->g_scale ? p->g_scale[row] : 1.0);
+	}
+	fit->cached = 1;
+	return 0;
+}
+
+static int a4sqp_repair_row(void *data, int row, int cap, int *cols, double *values, int *nnz){
+	struct A4SqpRepair *fit = data;
+	struct A4SqpProblemInfo *p = fit->p;
+	*nnz = 0;
+	if(p->g_l[row] != p->g_u[row]
+		&& (p->g_l[row] <= p->opt.lower_inf || fit->rows[row] >= p->g_l[row])
+		&& (p->g_u[row] >= p->opt.upper_inf || fit->rows[row] <= p->g_u[row]))return 0;
+	if(!fit->cached && a4sqp_repair_jacobian(fit))return 1;
+	if(cap < fit->q)return 1;
+	for(int j = 0; j < fit->q; ++j){
+		double a = fit->dense[(size_t)row*fit->q+j];
+		if(a != 0){
+			cols[*nnz] = j;
+			values[(*nnz)++] = a;
+		}
+	}
+	return 0;
+}
+
+static const char *a4sqp_repair_start(struct A4SqpRepair *fit){
+	struct A4SqpProblemInfo *p = fit->p;
+	double z[A4SQP_REPAIR_VARS], lower[A4SQP_REPAIR_VARS], upper[A4SQP_REPAIR_VARS];
+	double gradient[A4SQP_REPAIR_VARS], f0, f1;
+	++fit->f_calls;
+	if(!p->eval_f(p->n,fit->point,A4SQP_TRUE,&f0,fit->user) || !isfinite(f0))return "objective evaluation failed";
+	++fit->gradient_calls;
+	if(!p->eval_grad_f(p->n,fit->point,A4SQP_FALSE,gradient,fit->user))return "objective gradient evaluation failed";
+	int movable = 0;
+	for(int j = 0; j < p->n; ++j){
+		fit->reduced[j] = -1;
+		if(!isfinite(gradient[j]))return "objective gradient evaluation failed";
+		if(p->x_l[j] >= p->x_u[j])continue;
+		++movable;
+		if(gradient[j] != 0)continue;
+		fit->reduced[j] = fit->q;
+		double scale = p->x_scale ? p->x_scale[j] : 1;
+		fit->nominal[j] = fit->scale_start ? a4sqp_start_nominal(fit->scale_start[j],scale) : scale;
+		lower[fit->q] = a4sqp_c_map_bound(p->x_l[j],p->opt.lower_inf,p->opt.upper_inf);
+		upper[fit->q] = a4sqp_c_map_bound(p->x_u[j],p->opt.lower_inf,p->opt.upper_inf);
+		if(!a4sqp_c_is_lower_inf(lower[fit->q]))lower[fit->q] /= fit->nominal[j];
+		if(!a4sqp_c_is_upper_inf(upper[fit->q]))upper[fit->q] /= fit->nominal[j];
+		z[fit->q++] = fit->point[j]/fit->nominal[j];
+	}
+	if(!fit->q || fit->q == movable)return "no eligible subset of variables";
+	double *r = A4SQP_NEW_ARRAY(double,p->m);
+	fit->rows = A4SQP_NEW_ARRAY(double,p->m);
+	const char *reason = "workspace unavailable";
+	if(!r || !fit->rows)goto done;
+	if(a4sqp_repair_residuals(fit,z,r)){reason = "constraint evaluation failed"; goto done;}
+	double initial = fit->violation;
+	if(initial <= p->opt.feas_tol){reason = "start already feasible"; goto done;}
+	fit->dense = A4SQP_NEW_ARRAY(double,(size_t)p->m*fit->q);
+	fit->irow = A4SQP_NEW_ARRAY_CLEAR(int,p->nele_jac);
+	fit->jcol = A4SQP_NEW_ARRAY_CLEAR(int,p->nele_jac);
+	fit->values = A4SQP_NEW_ARRAY_CLEAR(double,p->nele_jac);
+	if(!fit->dense || !fit->irow || !fit->jcol || !fit->values)goto done;
+	struct A4SqpLsqProblem lsq = {.n_var=fit->q,.n_res=p->m,.x_lower=lower,.x_upper=upper,
+		.userdata=fit,.eval_residuals=a4sqp_repair_residuals,.eval_jacobian_row=a4sqp_repair_row};
+	struct A4SqpLsqOptions opt = {.mode=A4SQP_LSQ_MODE_LM,.linear_solver=A4SQP_LSQ_LINEAR_DENSE_QR,
+		.max_iter=A4SQP_REPAIR_ITER,.max_backtrack=5,.grad_tol=1e-10,.step_tol=1e-12};
+	struct A4SqpLsqStats stats = {0};
+	enum A4SqpLsqStatus result = a4sqp_lsq_solve(&lsq,&opt,z,&stats);
+	reason = "least-squares repair failed";
+	if(result != A4SQP_LSQ_SOLVED && result != A4SQP_LSQ_MAX_ITER)goto done;
+	if(a4sqp_repair_residuals(fit,z,r))goto done;
+	reason = "constraint violation did not halve";
+	if(fit->violation >= 0.5*initial)goto done;
+	reason = "objective evaluation failed";
+	++fit->f_calls;
+	if(!p->eval_f(p->n,fit->point,A4SQP_FALSE,&f1,fit->user) || !isfinite(f1))goto done;
+	/* Objective scaling can reverse the sense of optimization. */
+	double delta = p->obj_scaling < 0 ? f0-f1 : f1-f0;
+	reason = delta <= 16*DBL_EPSILON*(1+fabs(f0)) ? NULL : "objective increased";
+done:
+	A4SQP_FREE(r);
+	A4SQP_FREE(fit->rows);
+	A4SQP_FREE(fit->dense);
+	A4SQP_FREE(fit->irow);
+	A4SQP_FREE(fit->jcol);
+	A4SQP_FREE(fit->values);
+	return reason;
+}
+
+static int a4sqp_c_try_repaired_solve(struct A4SqpCSolve *solve, const double *start,
+		double *x, double *g, double *obj, double *mult_g, enum A4SqpApplicationReturnStatus *status, int spent){
+	struct A4SqpProblemInfo *p = solve->problem;
+	int budget = p->opt.max_iter - spent - A4SQP_REPAIR_ITER;
+	if(!solve->has_objective || p->n < 2 || p->n > A4SQP_REPAIR_VARS || !p->m || p->m > A4SQP_REPAIR_ROWS
+		|| !p->nele_jac || p->nele_jac > A4SQP_REPAIR_ROWS*A4SQP_REPAIR_VARS || budget < 1)return 0;
+	double point[A4SQP_REPAIR_VARS];
+	memcpy(point,start,(size_t)p->n*sizeof(*point));
+	a4sqp_c_project_x_to_bounds(p,point);
+	struct A4SqpRepair fit = {.p=p,.user=solve->user_data,.point=point,.scale_start=solve->scale_start};
+	const char *reason = a4sqp_repair_start(&fit);
+	int used = 0, iterations = 0;
+	if(!reason){
+		struct A4SqpCSolve trial;
+		struct A4SqpCOptions options = p->opt;
+		struct A4SqpSolveStats incumbent = p->stats;
+		int previous = p->returned_attempt;
+		p->opt.max_iter = budget < 50 ? budget : 50;
+		strcpy(p->opt.hessian,"BFGS_LAGRANGIAN");
+		p->opt.second_order_correction = 1;
+		p->opt.kkt_convergence = 1;
+		memset(&p->stats,0,sizeof(p->stats));
+		a4sqp_c_solve_state_init(&trial,p,solve->user_data,solve->scale_start);
+		enum A4SqpApplicationReturnStatus res = a4sqp_c_run_attempt(&trial,point,A4SQP_ORDINARY_ATTEMPT);
+		iterations = p->stats.iterations;
+		if(res == A4SqpSolveSucceeded || res == A4SqpSolvedToAcceptableLevel || res == A4SqpUserRequestedStop){
+			memcpy(x,point,(size_t)p->n*sizeof(*x));
+			*status = res;
+			a4sqp_c_store_result(&trial,g,obj,mult_g);
+			reason = res == A4SqpUserRequestedStop ? "stopped by caller" : "converged";
+			used = 1;
+		}else{
+			p->stats = incumbent;
+			p->returned_attempt = previous;
+			reason = "SQP from the repaired point did not converge";
+		}
+		a4sqp_c_solve_state_destroy(&trial);
+		p->opt = options;
+	}
+	/* A discarded fallback can be the last evaluation in the solve. Restore
+	 * the callback point just as an ordinary new major iteration would. */
+	if(!used && spent && fit.g_calls > 1){
+		double restored_objective;
+		++fit.f_calls;
+		if(!p->eval_f(p->n,x,A4SQP_TRUE,&restored_objective,solve->user_data) || !isfinite(restored_objective)){
+			*status = A4SqpInvalidNumberDetected;
+			struct A4SqpTermination *t = &p->attempts[p->returned_attempt-1];
+			t->status = *status;
+			t->reason = "objective_value";
+			t->metrics_valid = 0;
+			a4sqp_c_store_result(solve,g,obj,mult_g);
+			reason = "objective evaluation failed when restoring the original point";
+			used = 1;
+		}
+	}
+	const char *hint = "";
+	if(!used){
+		hint = spent ? " Set feasibility_start=OFF to skip this check on repeat solves."
+			: " Ordinary SQP follows. Use feasibility_start=FALLBACK to defer this work or feasibility_start=OFF to skip it.";
+	}
+	snprintf(p->repair_message,sizeof(p->repair_message),
+		"Feasibility start (%s) %s. Repair calls: objective %d, gradient %d, constraints %d, "
+		"Jacobian structure %d, Jacobian values %d. SQP iterations from the repaired start: %d.%s",
+		p->opt.feasibility_start,reason,fit.f_calls,fit.gradient_calls,fit.g_calls,fit.structure,
+		fit.jac_calls,iterations,hint);
+	return used;
+}
+
+const char *GetA4SqpFeasibilityStartMessage(A4SqpProblem p){
+	return p && p->repair_message[0] ? p->repair_message : NULL;
+}
+
 enum A4SqpApplicationReturnStatus A4SqpSolve(
 	A4SqpProblem problem,
 	A4SqpNumber *x,
@@ -3988,7 +4219,10 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 	char original_scaleopt[32];
 	int exact_restart_allowed;
 	int i;
-	if(p) p->attempt_count = 0;
+	if(p){
+		p->attempt_count = p->returned_attempt = 0;
+		p->repair_message[0] = '\0';
+	}
 	if(p == NULL || (p->n > 0 && x == NULL)){
 		return A4SqpInvalidProblemDefinition;
 	}
@@ -4015,7 +4249,15 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		&& a4sqp_c_streq(original_hessian,"EXACT_OBJ") && a4sqp_c_streq(original_scaleopt,"AUTO")
 		&& exact_restart_allowed && p->opt.hess_fallback_ratio > 0;
 	solve.monitor_exact_progress = partial_recovery && p->opt.kkt_convergence;
+	if(a4sqp_c_streq(p->opt.feasibility_start,"FIRST") &&
+		a4sqp_c_try_repaired_solve(&solve,x_initial,x,g,obj_val,mult_g,&status,0))goto finished;
 	status = a4sqp_c_run_attempt(&solve,x,A4SQP_ORDINARY_ATTEMPT);
+	if(a4sqp_c_streq(p->opt.feasibility_start,"FALLBACK") && p->opt.restoration && p->opt.kkt_convergence
+		&& status == A4SqpErrorInStepComputation && solve.terminal_step == A4SQP_CORE_STEP_LINE_SEARCH_ERROR
+		&& solve.view_valid && !solve.callback_error && !solve.accepted_step_count && p->stats.iterations == 1
+		&& (!exact_restart_allowed || p->opt.hess_fallback_ratio > 0)
+		&& p->stats.max_constraint_violation > fmax(p->opt.feas_tol,p->opt.acceptable_tol)
+		&& a4sqp_c_try_repaired_solve(&solve,x_initial,x,g,obj_val,mult_g,&status,1))goto finished;
 	if(
 		a4sqp_c_should_retry_auto_scaling(&solve,original_scaleopt,status)
 		&& x_initial != NULL
@@ -4104,6 +4346,7 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		}
 		strcpy(p->opt.hessian,original_hessian);
 	}
+finished:
 	strcpy(p->opt.scaleopt,original_scaleopt);
 	if(mult_x_L != NULL){
 		for(i = 0; i < p->n; ++i){

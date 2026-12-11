@@ -269,6 +269,9 @@ A4SQP_EXPORT(enum A4SqpApplicationReturnStatus) A4SqpSolve(
 	A4SqpUserDataPtr user_data
 );
 
+/* Borrowed until the next solve or destruction. NULL when no repair was tried. */
+A4SQP_EXPORT(const char *) GetA4SqpFeasibilityStartMessage(A4SqpProblem problem);
+
 A4SQP_EXPORT(A4SqpBool) GetA4SqpSolveStatistics(
 	A4SqpProblem problem,
 	struct A4SqpSolveStats *stats

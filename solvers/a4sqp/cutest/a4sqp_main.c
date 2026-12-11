@@ -119,6 +119,8 @@ static void a4sqp_cutest_print_termination(A4SqpProblem p, int used_lsq,
 		enum A4SqpApplicationReturnStatus status){
 	struct A4SqpTermination t;
 	const char *reason = NULL;
+	const char *repair = GetA4SqpFeasibilityStartMessage(p);
+	if(repair)fprintf(stderr,"A4SQP-CUTEst info: %s\n",repair);
 	if(GetA4SqpTermination(p,0,&t)){
 		reason = t.reason;
 	}else if(used_lsq){
