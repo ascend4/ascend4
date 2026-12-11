@@ -1,8 +1,8 @@
 # CUTEst progress on 160 problems
 
-A4SQP verifies **147/160 with the exact objective Hessian**, **145/160 with the exact Lagrangian Hessian** and **129/160 with Lagrangian BFGS**. The exact-objective profile now covers all 147 problems verified by any of the three profiles. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
+A4SQP verifies **150/160 with the exact objective Hessian**, **148/160 with the exact Lagrangian Hessian** and **132/160 with Lagrangian BFGS**. The exact-objective profile now covers all 150 problems verified by any of the three profiles. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
 
-Automatic constraint-curvature recovery adds 16 verified passes to the exact-objective column, including all five ACOP cases, six BT cases, DISC2, CB2 and GIGOMEZ2. All 131 previous passes still verify. [Recovery settings and costs](cutest/README.md#constrained-exact-objective-recovery) · [Per-case audit results](cutest/results/current_160.tsv)
+CRESC4, CRESC50 and CRESC100 now reach verified strict success in all three A4SQP profiles. The default feasibility fallback activates after the first line search fails at an infeasible start. Every previously verified case still passes in its respective profile. [Crescent recovery results](CUTEST_QO_OO.md#restricted-feasibility-recovery-after-a-failed-first-line-search) · [Per-case audit results](cutest/results/current_160.tsv)
 
 ## What derivative information does the solver use?
 
@@ -10,9 +10,9 @@ All three A4SQP columns use analytical first derivatives and the same automatic 
 
 | Hessian information used | A4SQP classified / verified | IPOPT classified |
 | --- | ---: | ---: |
-| First derivatives only, quasi-Newton curvature | 131 / **129** | **130** (limited-memory) |
-| Objective and constraint Hessians available | 146 / **145** | **138** (exact) |
-| Objective Hessian only | 149 / **147** | — |
+| First derivatives only, quasi-Newton curvature | 134 / **132** | **130** (limited-memory) |
+| Objective and constraint Hessians available | 149 / **148** | **138** (exact) |
+| Objective Hessian only | 152 / **150** | — |
 
 SLSQP classified 96 passes and CONOPT 99. *Classified* means the benchmark accepted the solver’s outcome. *Verified* also requires original-unit violation and a sign-constrained stationarity residual both at most 1e-5, with activity tolerance 1e-6. The comparator runs have their own stopping rules and used a 30-second limit including setup. Current A4SQP runs allow 30 seconds per prebuilt problem, 200 major iterations per attempt and 2,000 iterations per QP. [Benchmark contract](CUTEST_PROFILE_MATRIX_160.md#benchmark-contract) · [Audit method](CUTEST_QO.md#regression-and-cost-checks)
 
@@ -20,7 +20,7 @@ SLSQP classified 96 passes and CONOPT 99. *Classified* means the benchmark accep
 
 - **A4SQP, approximate versus exact.** Exact Lagrangian curvature adds 16 verified cases over Lagrangian BFGS, including SPANHYD and six CUTEst diffraction cases. [Network results](CUTEST_NETWORK_CONSTRAINTS.md#spanhyd-terminal-newton-step)
 - **A4SQP, choice of approximation.** In the matched row-retry runs, objective BFGS verified 108, with 107 in common with Lagrangian BFGS. Switching to Lagrangian BFGS gained fourteen and lost BT12. All 84 verified passes with KKT convergence disabled also pass with it enabled in objective BFGS. [BFGS study](CUTEST_BFGS_SECANT_EXPERIMENT.md)
-- **A4SQP, partial Hessian.** The two exact profiles share 145 verified passes. CSFI1 and DIXCHLNG also verify with the objective Hessian alone. ELATTAR reports strict success with exact objective curvature, but its returned point violates the original MF51 constraint by 198.87.
+- **A4SQP, partial Hessian.** The two exact profiles share 148 verified passes. CSFI1 and DIXCHLNG also verify with the objective Hessian alone. Earlier constraint-curvature recovery added 16 verified passes to that profile, including all five ACOP cases. ELATTAR reports strict success with exact objective curvature, but its returned point violates the original MF51 constraint by 198.87. [Exact-objective recovery](cutest/README.md#constrained-exact-objective-recovery)
 - **IPOPT.** The two modes share 124 classified passes. Exact adds fourteen. Only limited-memory passes CERI651BLS, CRESC4, DISCS, DJTL, ELATTAR and EQC. Together the modes cover 144 distinct problems. [Per-problem outcomes](CUTEST_PROFILE_MATRIX_160.md#problem-outcomes)
 
 Every problem with a classified pass in an earlier A4SQP profile also has a classified pass in at least one current profile. The historical columns remain useful for tracing when a particular solver configuration gained or lost a case. [Profile history](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
@@ -39,7 +39,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 
 | Cat | Meaning | Problems | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Total | All categories | 160 | 131/160 | 149/160 | 146/160 | 130/160 | 138/160 | 96/160 | 99/160 |
+| Total | All categories | 160 | 134/160 | 152/160 | 149/160 | 130/160 | 138/160 | 96/160 | 99/160 |
 | SU | sum-of-squares objective; unconstrained | 51 | 39/51 | 48/51 | 48/51 | 34/51 | 39/51 | 21/51 | 37/51 |
 | OU | other objective; unconstrained | 6 | 6/6 | 6/6 | 6/6 | 6/6 | 5/6 | 2/6 | 5/6 |
 | SX | sum-of-squares objective; fixed variables only | 5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 |
@@ -58,7 +58,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | ON | other objective; network constraints | 5 | 3/5 | 5/5 | 5/5 | 4/5 | 5/5 | 3/5 | 1/5 |
 | LN | linear objective; network constraints | 1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
 | SO | sum-of-squares objective; other constraints | 1 | 0/1 | 1/1 | 0/1 | 1/1 | 1/1 | 0/1 | 1/1 |
-| OO | other objective; other constraints | 10 | 6/10 | 7/10 | 7/10 | 8/10 | 8/10 | 7/10 | 3/10 |
+| OO | other objective; other constraints | 10 | 9/10 | 10/10 | 10/10 | 8/10 | 8/10 | 7/10 | 3/10 |
 | QO | quadratic objective; other constraints | 10 | 7/10 | 8/10 | 8/10 | 7/10 | 8/10 | 7/10 | 0/10 |
 | LO | linear objective; other constraints | 14 | 11/14 | 13/14 | 11/14 | 14/14 | 13/14 | 13/14 | 9/14 |
 
@@ -200,9 +200,9 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | [BATCH](https://github.com/ralna/SIF/blob/master/BATCH.SIF) | OO | OOR2-AN-46-73 | 48 | 73 | 🔴10 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴18 | 🔴8 |
 | [BT11](https://github.com/ralna/SIF/blob/master/BT11.SIF) | OO | OOR2-AY-5-3 | 5 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
 | [BT6](https://github.com/ralna/SIF/blob/master/BT6.SIF) | OO | OOR2-AY-5-2 | 5 | 2 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
-| [CRESC100](https://github.com/ralna/SIF/blob/master/CRESC100.SIF) | OO | OOR2-MY-6-200 | 6 | 200 | 🔴7P | 🔴9 | 🔴7P | 🔴8 | 🟠3 | 🔴16 | 🔴11 |
-| [CRESC4](https://github.com/ralna/SIF/blob/master/CRESC4.SIF) | OO | OOR2-MY-6-8 | 6 | 8 | 🔴7P | 🔴9 | 🔴7P | 🟢1 | 🟠3 | 🟢1 | 🔴7 |
-| [CRESC50](https://github.com/ralna/SIF/blob/master/CRESC50.SIF) | OO | OOR2-MY-6-100 | 6 | 100 | 🔴7P | 🔴9 | 🔴7P | 🔴8 | 🟢1 | 🔴21 | 🔴11 |
+| [CRESC100](https://github.com/ralna/SIF/blob/master/CRESC100.SIF) | OO | OOR2-MY-6-200 | 6 | 200 | 🟢1 | 🟢1 | 🟢1 | 🔴8 | 🟠3 | 🔴16 | 🔴11 |
+| [CRESC4](https://github.com/ralna/SIF/blob/master/CRESC4.SIF) | OO | OOR2-MY-6-8 | 6 | 8 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟠3 | 🟢1 | 🔴7 |
+| [CRESC50](https://github.com/ralna/SIF/blob/master/CRESC50.SIF) | OO | OOR2-MY-6-100 | 6 | 100 | 🟢1 | 🟢1 | 🟢1 | 🔴8 | 🟢1 | 🔴21 | 🔴11 |
 | [DIPIGRI](https://github.com/ralna/SIF/blob/master/DIPIGRI.SIF) | OO | OOR2-AN-7-4 | 7 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPP14](https://github.com/ralna/SIF/blob/master/ACOPP14.SIF) [(a4c)](../../models/test/a4sqp/acopp14.a4c) | QO | QOR2-AY-38-68 | 38 | 68 | 🟢2P | 🟢2P | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPP30](https://github.com/ralna/SIF/blob/master/ACOPP30.SIF) [(a4c)](../../models/test/a4sqp/acopp30.a4c) | QO | QOR2-AY-72-142 | 72 | 142 | 🟢2 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
