@@ -250,7 +250,8 @@ typedef struct IntegratorInternalsStruct{
 
 /** Ordered, borrowed instance lists for one forward sensitivity solve.
     The first columns are fixed real parameters. The remaining columns are
-    independently prescribed initial values of differential states. */
+    independently prescribed initial values of differential states. Outputs
+    may be active states, algebraic variables or real event memory. */
 typedef struct IntegratorSensitivityRequest{
   int n_parameters, n_initial, n_outputs;
   struct Instance *const *parameters;
@@ -258,9 +259,16 @@ typedef struct IntegratorSensitivityRequest{
   struct Instance *const *outputs;
 } IntegratorSensitivityRequest;
 
+/** An applied REINIT or SWITCH TO, in execution order. */
+typedef struct IntegratorSensitivityAction{
+  char *target;
+  int iteration; /**< Zero-based action batch at this event time. */
+} IntegratorSensitivityAction;
+
 /** One isolated crossing. Matrices have the same row and column order as
     the samples. Limits compare at fixed time, event matrices follow the
-    moving root. All arrays and the copied root name belong to the result. */
+    moving root. All arrays and copied root and action names belong to
+    the result. */
 typedef struct IntegratorSensitivityEvent{
   char *name;
   int direction; /**< Sign of the crossing of the signed residual. */
@@ -268,6 +276,8 @@ typedef struct IntegratorSensitivityEvent{
   double *dt; /**< One event time derivative per input. */
   double *limit_before, *limit_after;
   double *event_before, *event_after;
+  int n_actions;
+  IntegratorSensitivityAction *actions;
   int ambiguous_sample; /**< No common fixed-time derivative at this crossing. */
 } IntegratorSensitivityEvent;
 
@@ -401,17 +411,22 @@ ASC_DLLSPEC int integrator_debug(const IntegratorSystem *blsys, FILE *fp);
 ASC_DLLSPEC int integrator_apply_reinits(IntegratorSystem *blsys);
 ASC_DLLSPEC int integrator_apply_reinits_tracked(IntegratorSystem *blsys,
 	struct gl_list_t *applied_reinits);
-/** Called once just before writing each real target, in primal action order.
+/** Called before each applied action. The RHS is NULL for non-real targets.
     A nonzero return aborts the event. */
 typedef int IntegratorReinitFn(IntegratorSystem *sys, struct Instance *target,
     struct Instance *context, const struct Expr *rhs);
+/** Check a direct comparison when it is evaluated, after earlier actions
+    in this batch. A nonzero return aborts the event. */
+typedef int IntegratorGuardCheckFn(IntegratorSystem *sys, struct Instance *context,
+    const struct Expr *guard);
 typedef struct IntegratorGuardCrossing{
   const struct when_reinit *action;
   int direction;
   double residual;
 } IntegratorGuardCrossing;
 typedef struct IntegratorReinitHooks{
-  IntegratorReinitFn *before_real;
+  IntegratorReinitFn *before_action;
+  IntegratorGuardCheckFn *check_guard;
   int n_crossings;
   IntegratorGuardCrossing *crossings;
 } IntegratorReinitHooks;

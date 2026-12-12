@@ -1333,6 +1333,12 @@ int ida_reinit_integrator(IntegratorSystem *integ, void *ida_mem,
 	flag = ida_setup_IC(integ, ida_mem, tout1, t0, y0, yp0);
 	if(flag != 0) goto cleanup;
 
+#ifdef ASC_IDA_USE_IDAS
+	if(integrator_ida_enginedata(integ)->sens && ida_sens_project_event(integ)){
+		flag = 1;
+		goto cleanup;
+	}
+#endif
 	flag = ida_root_init(integ, ida_mem);
 
 cleanup:
@@ -1437,8 +1443,11 @@ static int ida_handle_root(IntegratorSystem *integ, void *mem, realtype t, realt
 		goto cleanup;
 	}
 #ifdef ASC_IDA_USE_IDAS
-	if(data->sens && ida_sens_enter(integ, mem, t, roots)) goto cleanup;
-	if(data->sens) hooks.before_real = ida_sens_reset;
+	if(data->sens){
+		if(ida_sens_enter(integ, mem, t, roots)) goto cleanup;
+		hooks.before_action = ida_sens_reset;
+		hooks.check_guard = ida_sens_check_direct_guard;
+	}
 #endif
 #ifdef SOLVE_DEBUG
 	for(int i = 0; i < data->nbnds; ++i){
@@ -1588,7 +1597,7 @@ static int integrator_ida_solve(IntegratorSystem *integ,
 	}
 #ifdef ASC_IDA_USE_IDAS
 	if(enginedata->sens && (ida_sens_sample(integ, ida_mem, 0, integrator_get_t(integ))
-			|| ida_sens_check_endpoint(integ, 1))){
+			|| ida_sens_check_guards(integ, ida_mem, IDA_SENS_START))){
 		statuscode = 1;
 		goto ida_cleanup;
 	}
@@ -1639,7 +1648,7 @@ static int integrator_ida_solve(IntegratorSystem *integ,
 	}
 
 #ifdef ASC_IDA_USE_IDAS
-	if(enginedata->sens && ida_sens_check_endpoint(integ, 0)) statuscode = 1;
+	if(enginedata->sens && ida_sens_check_guards(integ, ida_mem, IDA_SENS_END)) statuscode = 1;
 #endif
 ida_cleanup:
 	if(enginedata->allocated_n) ida_report_stats(integ, ida_mem, "finish");

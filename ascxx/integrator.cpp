@@ -268,6 +268,20 @@ int ForwardSensitivities::getEventDirection(long event) const{
 	return eventAt(event).direction;
 }
 
+vector<string> ForwardSensitivities::getEventActions(long event) const{
+	const auto &e = eventAt(event);
+	vector<string> targets;
+	for(int j = 0; j < e.n_actions; ++j) targets.emplace_back(e.actions[j].target);
+	return targets;
+}
+
+vector<int> ForwardSensitivities::getEventActionIterations(long event) const{
+	const auto &e = eventAt(event);
+	vector<int> iterations;
+	for(int j = 0; j < e.n_actions; ++j) iterations.push_back(e.actions[j].iteration);
+	return iterations;
+}
+
 vector<double> ForwardSensitivities::getEventTimeDerivatives(long event) const{
 	const double *dt = eventAt(event).dt;
 	return vector<double>(dt, dt + result->n_inputs);

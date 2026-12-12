@@ -30,6 +30,17 @@ static int state_index(IntegratorSystem *sys, struct Instance *inst){
 	return -1;
 }
 
+int ida_sens_check_outputs(struct IdaSensitivity *s){
+	for(int i = 0; i < s->result->n_outputs; ++i){
+		enum Kind kind = s->columns[s->outputs[i]].kind;
+		if(kind != STATE && kind != MEMORY){
+			ERROR_REPORTER_HERE(ASC_USER_ERROR,"Sensitivity output %d is absent in the active mode", i);
+			return 1;
+		}
+	}
+	return 0;
+}
+
 double ida_sens_scale(struct var_variable *v){
 	double a = fabs(var_nominal(v));
 	if(!isfinite(a) || a == 0) a = fabs(var_value(v));
@@ -101,6 +112,9 @@ static int prepare(IntegratorSystem *sys, struct IdaSensitivity *s, long i0, lon
 	s->outputs = ASC_NEW_ARRAY(int, q->n_outputs);
 	s->columns = ASC_NEW_ARRAY_CLEAR(struct Column, s->n_vars);
 	if(!s->vars || !s->partials || !s->scale || !s->outputs || !s->columns) return 1;
+	for(int m = 0; m < s->n_vars; ++m){
+		if(var_flags(s->variables[m]) & VAR_DISCRETE) s->columns[m].kind = MEMORY;
+	}
 
 	for(int k = 0; k < q->n_parameters; ++k){
 		int j = ida_sens_find(s, q->parameters[k]);
@@ -133,10 +147,12 @@ static int prepare(IntegratorSystem *sys, struct IdaSensitivity *s, long i0, lon
 		s->scale[q->n_parameters + k] = ida_sens_scale(sys->y[i]);
 	}
 	for(int i = 0; i < q->n_outputs; ++i){
-		if(state_index(sys, q->outputs[i]) < 0){
-			ERROR_REPORTER_HERE(ASC_USER_ERROR,"Sensitivity output %d must be an active state or algebraic variable", i);
+		int m = ida_sens_find(s, q->outputs[i]);
+		if(m < 0 || (s->columns[m].kind != MEMORY && state_index(sys, q->outputs[i]) < 0)){
+			ERROR_REPORTER_HERE(ASC_USER_ERROR,"Sensitivity output %d must be an active state, algebraic variable or real event memory", i);
 			return 1;
 		}
+		s->outputs[i] = m;
 	}
 	return 0;
 }
@@ -157,6 +173,12 @@ int ida_sens_solve(IntegratorSystem *sys, long i0, long i1,
 cleanup:
 	if(s.y) N_VDestroyVectorArray(s.y, r->n_inputs);
 	if(s.yp) N_VDestroyVectorArray(s.yp, r->n_inputs);
+	if(s.pre){
+		for(int m = 0; m < s.n_vars; ++m) ASC_FREE(s.pre[m]);
+	}
+	ASC_FREE(s.pre);
+	ASC_FREE(s.pairs);
+	ASC_FREE(s.guard_peak);
 	ASC_FREE(s.variables);
 	ASC_FREE(s.tangent);
 	ASC_FREE(s.before);
@@ -352,10 +374,7 @@ int ida_sens_start(IntegratorSystem *sys, void *mem, N_Vector y0){
 		if(i < 0 || !sys->ydot[i]) return 1;
 		NV_Ith_S(s->y[q->n_parameters + k], i) = 1;
 	}
-	for(int j = 0; j < q->n_outputs; ++j){
-		s->outputs[j] = state_index(sys, q->outputs[j]);
-		if(s->outputs[j] < 0) return 1;
-	}
+	if(ida_sens_check_outputs(s)) return 1;
 	/* Analytic residuals need no mutable IDAS parameter array. The scales
 	   enter only the sensitivity error weights, never the returned values. */
 	if(IDASensInit(mem, ns, IDA_STAGGERED, residual, s->y, s->yp)
@@ -392,8 +411,13 @@ int ida_sens_sample(IntegratorSystem *sys, void *mem, unsigned long sample, real
 	r->times[sample] = t;
 	double *value = r->values + (size_t)sample * r->n_outputs * r->n_inputs;
 	for(int j = 0; j < r->n_outputs; ++j){
+		int m = s->outputs[j];
+		struct Column c = s->columns[m];
 		for(int k = 0; k < r->n_inputs; ++k){
-			double a = NV_Ith_S(s->y[k], s->outputs[j]);
+			/* Real memory is held constant between crossings and starts
+			   independent of the selected inputs. */
+			double a = c.kind == MEMORY ? (s->tangent ? ida_sens_row(s, m)[k] : 0)
+				: NV_Ith_S(s->y[k], c.index);
 			if(!isfinite(a)){
 				ERROR_REPORTER_HERE(ASC_USER_ERROR,"Non-finite forward sensitivity at t = %g", t);
 				return 1;

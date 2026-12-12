@@ -58,6 +58,10 @@ public:
 	double getEventTime(long event) const;
 	double getEventRate(long event) const;
 	int getEventDirection(long event) const;
+	/** Applied action targets in execution order, including selector changes. */
+	std::vector<std::string> getEventActions(long event) const;
+	/** Zero-based event iteration for each target in getEventActions. */
+	std::vector<int> getEventActionIterations(long event) const;
 	std::vector<double> getEventTimeDerivatives(long event) const;
 	/** Follow the moving event, before or after the complete transition. */
 	std::vector<std::vector<double> > getEventMatrix(long event, bool after) const;

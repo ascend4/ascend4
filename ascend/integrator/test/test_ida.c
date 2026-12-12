@@ -2344,33 +2344,175 @@ static void test_forward_probe(void){
 }
 
 static void test_forward_event_errors(void){
-	const char *models[] = {"ida_sensitivity_tie", "ida_sensitivity_flat"};
-	for(int i = 0; i < 2; ++i){
+	const char *models[] = {"ida_sensitivity_tie", "ida_sensitivity_flat", "ida_sensitivity_flat_direct"};
+	for(int i = 0; i < 3; ++i){
 		IdaTestSystem test;
 		CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity_events.a4c", models[i], 1, &test));
 		IntegratorSystem *sys = test.integ;
 		struct Instance *x = ida_child(GetSimulationRoot(test.siminst), "x");
 		IntegratorSensitivityRequest q = {0, 1, 1, NULL, &x, &x};
 		forward_setup(sys);
-		CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+		IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 4, &q);
+		CU_ASSERT_PTR_NULL(r);
+		integrator_free_sensitivities(r);
 		CU_ASSERT(!sys->initial_mode_prepared);
-		CU_ASSERT_DOUBLE_EQUAL(integrator_get_t(sys), 0.5, 1e-9);
+		CU_ASSERT_DOUBLE_EQUAL(integrator_get_t(sys), i == 2 ? 0.5167 : 0.5, 1e-9);
 		ida_free_runtime(sys);
 		ida_cleanup(&test);
 	}
-	/* A second real reset would need an ordered derivative of event memory. */
+}
+
+static void test_forward_transfer_errors(void){
+	/* A resize, a replacement differential coordinate at the same size,
+	   and a reset evaluated at a kink all lack a valid tangent restart. */
+	const char *models[] = {"ida_sparse_resize", "ida_sensitivity_pairs", "ida_sensitivity_hold"};
+	for(int i = 0; i < 3; ++i){
+		IdaTestSystem test;
+		CU_ASSERT_FATAL(!ida_test_load(i ? "test/ida/sensitivity_events.a4c" : "test/ida/sparse.a4c",
+				models[i], 1, &test));
+		IntegratorSystem *sys = test.integ;
+		struct Instance *root = GetSimulationRoot(test.siminst);
+		struct Instance *x = ida_child(root, i ? "x" : "y");
+		struct Instance *p = i ? ida_child(root, "a") : NULL;
+		if(i == 2) SetRealAtomValue(p, 0, 0);
+		IntegratorSensitivityRequest q = {i != 0, 1, 1, &p, &x, &x};
+		forward_setup(sys);
+		IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 4, &q);
+		CU_ASSERT_PTR_NULL(r);
+		integrator_free_sensitivities(r);
+		CU_ASSERT_DOUBLE_EQUAL(integrator_get_t(sys), 0.5, 1e-8);
+		CU_ASSERT_PTR_NULL(integrator_ida_enginedata(sys)->sens);
+		ida_free_runtime(sys);
+		ida_cleanup(&test);
+	}
+}
+
+static void test_forward_memory(void){
 	IdaTestSystem test;
 	CU_ASSERT_FATAL(!ida_test_load("test/ida/reinit.a4c", "ida_reinit_reflect", 1, &test));
 	IntegratorSystem *sys = test.integ;
 	struct Instance *root = GetSimulationRoot(test.siminst);
-	struct Instance *y = ida_child(root, "y"), *m = ida_child(root, "m");
-	IntegratorSensitivityRequest q = {1, 0, 1, &m, NULL, &y};
+	struct Instance *out[] = {ida_child(root, "y"), ida_child(root, "v"), ida_child(root, "t_last_event")};
+	struct Instance *p[] = {out[2], ida_child(root, "r")};
+	IntegratorSensitivityRequest q = {2, 1, 3, p, out, out};
 	CU_ASSERT_FATAL(0 == integrator_analyse(sys));
 	ida_configure_runtime(sys, 0, 3, 60);
+	/* Memory is a valid output, but is updated during the solve. */
 	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 60, &q));
-	CU_ASSERT_DOUBLE_EQUAL(integrator_get_t(sys), 1, 1e-6);
+	p[0] = ida_child(root, "e");
+	IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 60, &q);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	CU_ASSERT_FATAL(r->n_events == 1);
+	CU_ASSERT_DOUBLE_EQUAL(r->events[0].time, 1, 1e-8);
+	CU_ASSERT_FATAL(r->events[0].n_actions == 2);
+	CU_ASSERT_STRING_EQUAL(r->events[0].actions[1].target, "t_last_event");
+	const double expected[] = {2, 2, -1, 1, 0, 0, 0, -1, 1};
+	for(int j = 0; j < 9; ++j) CU_ASSERT_DOUBLE_EQUAL(r->values[60*9+j], expected[j], 1e-6);
+	integrator_free_sensitivities(r);
 	ida_free_runtime(sys);
 	ida_cleanup(&test);
+}
+
+static void test_forward_rebound(void){
+	IdaTestSystem test;
+	CU_ASSERT_FATAL(!ida_test_load("johnpye/dyn/ideal_rebound.a4c", "ideal_rebound", 1, &test));
+	IntegratorSystem *sys = test.integ;
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	struct Instance *out[] = {ida_child(root, "y"), ida_child(root, "v"), ida_child(root, "t_last_event")};
+	struct Instance *p = ida_child(root, "e");
+	IntegratorSensitivityRequest q = {1, 1, 3, &p, out, out};
+	SLV_PARAM_REAL(&sys->params, IDA_PARAM_RTOL) = 1e-10;
+	SLV_PARAM_REAL(&sys->params, IDA_PARAM_ATOL) = 1e-12;
+	SLV_PARAM_BOOL(&sys->params, IDA_PARAM_ATOLVECT) = FALSE;
+	CU_ASSERT_FATAL(0 == integrator_analyse(sys));
+	ida_configure_runtime(sys, 0, 3, 60);
+	integrator_set_stepzero(sys, 0);
+	IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 60, &q);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	double g = 9.81, e = 0.8, first = sqrt(3/g), t = first, dt = 0;
+	CU_ASSERT_FATAL(r->n_events == 8);
+	for(int n = 1; n <= 4; ++n){
+		IntegratorSensitivityEvent *hit = &r->events[2*n-2], *top = hit+1;
+		double v = g*first*pow(e,n), dv = n*v/e;
+		CU_ASSERT_STRING_EQUAL(hit->name, "floor_contact");
+		CU_ASSERT_STRING_EQUAL(top->name, "falling");
+		CU_ASSERT_FATAL(hit->n_actions == 4);
+		CU_ASSERT_STRING_EQUAL(hit->actions[0].target, "mode");
+		CU_ASSERT_STRING_EQUAL(hit->actions[1].target, "v");
+		CU_ASSERT(hit->actions[0].iteration < hit->actions[1].iteration);
+		CU_ASSERT(top->n_actions == 0);
+		CU_ASSERT_DOUBLE_EQUAL(hit->time, t, 1e-8);
+		CU_ASSERT_DOUBLE_EQUAL(hit->dt[0], dt, 2e-6);
+		CU_ASSERT_DOUBLE_EQUAL(hit->dt[1], t/3, 2e-6);
+		CU_ASSERT_DOUBLE_EQUAL(hit->event_after[2], dv, 2e-6);
+		CU_ASSERT_DOUBLE_EQUAL(hit->event_after[3], v/3, 2e-6);
+		CU_ASSERT_DOUBLE_EQUAL(hit->event_after[4], dt, 2e-6);
+		CU_ASSERT_DOUBLE_EQUAL(hit->event_after[5], t/3, 2e-6);
+		CU_ASSERT_DOUBLE_EQUAL(top->time, t+v/g, 1e-8);
+		CU_ASSERT_DOUBLE_EQUAL(top->dt[0], dt+dv/g, 2e-6);
+		if(n == 4){
+			CU_ASSERT_DOUBLE_EQUAL(r->values[60*6+2], dv+g*dt, 2e-6);
+			CU_ASSERT_DOUBLE_EQUAL(r->values[60*6+4], dt, 2e-6);
+		}
+		t += 2*v/g;
+		dt += 2*dv/g;
+	}
+	integrator_free_sensitivities(r);
+	ida_free_runtime(sys);
+	ida_cleanup(&test);
+}
+
+static void test_forward_cascade(void){
+	IdaTestSystem test;
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity_events.a4c", "ida_sensitivity_cascade", 1, &test));
+	IntegratorSystem *sys = test.integ;
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	struct Instance *p[] = {ida_child(root, "c"), ida_child(root, "r")};
+	struct Instance *out[] = {ida_child(root, "x"), ida_child(root, "seen"), ida_child(root, "old")};
+	IntegratorSensitivityRequest q = {2, 0, 3, p, NULL, out};
+	forward_setup(sys);
+	IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 4, &q);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	CU_ASSERT_FATAL(r->n_events == 1 && r->events[0].n_actions == 6);
+	CU_ASSERT_DOUBLE_EQUAL(RealAtomValue(out[1]), 7.0625, 1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(RealAtomValue(out[2]), 1.5, 1e-9);
+	ida_free_runtime(sys);
+	ida_cleanup(&test);
+	/* The event record owns the names as well as the numerical data. */
+	CU_ASSERT_STRING_EQUAL(r->events[0].name, "trip");
+	CU_ASSERT_STRING_EQUAL(r->events[0].actions[0].target, "held");
+	CU_ASSERT_STRING_EQUAL(r->events[0].actions[4].target, "seen");
+	CU_ASSERT_EQUAL(r->events[0].actions[4].iteration, 1);
+	const double expected[] = {11, 7, 11.5, 3.75, 0, 2};
+	for(int k = 0; k < 6; ++k) CU_ASSERT_DOUBLE_EQUAL(r->values[24+k], expected[k], 1e-8);
+	integrator_free_sensitivities(r);
+}
+
+static void test_forward_incidence(void){
+	for(int absent = 0; absent <= 1; ++absent){
+		IdaTestSystem test;
+		CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity_events.a4c", "ida_sensitivity_incidence", 1, &test));
+		IntegratorSystem *sys = test.integ;
+		struct Instance *root = GetSimulationRoot(test.siminst);
+		struct Instance *p = ida_child(root, "a"), *x = ida_child(root, "x");
+		struct Instance *out = ida_child(root, absent ? "left" : "sample");
+		IntegratorSensitivityRequest q = {1, 1, 1, &p, &x, &out};
+		forward_setup(sys);
+		IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 4, &q);
+		if(absent){
+			CU_ASSERT_PTR_NULL(r);
+			CU_ASSERT_DOUBLE_EQUAL(integrator_get_t(sys), 0.5, 1e-10);
+		}else{
+			CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+			CU_ASSERT_DOUBLE_EQUAL(r->values[2], 2.5, 1e-8);
+			CU_ASSERT_DOUBLE_EQUAL(r->values[3], 2, 1e-8);
+			CU_ASSERT_DOUBLE_EQUAL(r->values[8], 4.5, 1e-8);
+			CU_ASSERT_DOUBLE_EQUAL(r->values[9], 4.5, 1e-8);
+		}
+		integrator_free_sensitivities(r);
+		ida_free_runtime(sys);
+		ida_cleanup(&test);
+	}
 }
 
 static void test_forward_initial_retry(void){
@@ -2465,6 +2607,7 @@ static void test_forward_forcing(void){
 
 #define FORWARD_TESTS(T) T(forward_prescribed) T(forward_initial) T(forward_rejections) \
 		T(forward_boundary) T(forward_probe) T(forward_event_errors) \
+		T(forward_transfer_errors) T(forward_memory) T(forward_rebound) T(forward_cascade) T(forward_incidence) \
 		T(forward_initial_retry) T(forward_oscillator) T(forward_forcing)
 #else
 #define FORWARD_TESTS(T)

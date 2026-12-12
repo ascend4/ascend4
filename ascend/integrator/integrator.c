@@ -519,60 +519,9 @@ typedef struct IntegratorPreValueEntry{
 } IntegratorPreValueEntry;
 
 typedef struct IntegratorPreSnapshot{
-	IntegratorSystem *sys;
 	IntegratorPreValueEntry *entries;
-	unsigned long nentries;
+	size_t nentries, capacity;
 } IntegratorPreSnapshot;
-
-static void integrator_pre_snapshot_destroy(IntegratorPreSnapshot *snapshot){
-	if(snapshot->entries != NULL){
-		ASC_FREE(snapshot->entries);
-		snapshot->entries = NULL;
-	}
-	snapshot->nentries = 0;
-}
-
-static int integrator_pre_snapshot_contains(const IntegratorPreSnapshot *snapshot, const struct Instance *inst){
-	unsigned long i;
-	for(i = 0; i < snapshot->nentries; ++i){
-		if(snapshot->entries[i].inst == inst){
-			return 1;
-		}
-	}
-	return 0;
-}
-
-static int integrator_pre_snapshot_build(IntegratorPreSnapshot *snapshot, IntegratorSystem *sys){
-	struct var_variable **vars;
-	unsigned long i, nvars, capacity;
-	const struct Instance *xinst = NULL;
-
-	snapshot->sys = sys;
-	snapshot->entries = NULL;
-	snapshot->nentries = 0;
-
-	nvars = (unsigned long)slv_get_num_master_vars(sys->system);
-	capacity = nvars + 1;
-	snapshot->entries = ASC_NEW_ARRAY(IntegratorPreValueEntry, capacity);
-	vars = slv_get_master_var_list(sys->system);
-	for(i = 0; i < nvars; ++i){
-		const struct Instance *inst = (const struct Instance *)var_instance(vars[i]);
-		snapshot->entries[snapshot->nentries].inst = inst;
-		snapshot->entries[snapshot->nentries].value = var_value(vars[i]);
-		snapshot->entries[snapshot->nentries].dims = RealAtomDims((struct Instance *)inst);
-		++snapshot->nentries;
-	}
-	if(sys->x != NULL){
-		xinst = (const struct Instance *)var_instance(sys->x);
-		if(xinst != NULL && !integrator_pre_snapshot_contains(snapshot, xinst)){
-			snapshot->entries[snapshot->nentries].inst = xinst;
-			snapshot->entries[snapshot->nentries].value = var_value(sys->x);
-			snapshot->entries[snapshot->nentries].dims = RealAtomDims((struct Instance *)xinst);
-			++snapshot->nentries;
-		}
-	}
-	return 0;
-}
 
 static const IntegratorPreValueEntry *integrator_pre_snapshot_lookup(const IntegratorPreSnapshot *snapshot, const struct Instance *inst){
 	unsigned long i;
@@ -582,6 +531,25 @@ static const IntegratorPreValueEntry *integrator_pre_snapshot_lookup(const Integ
 		}
 	}
 	return NULL;
+}
+
+/* Save the original atom on its first write in this action batch. This
+   includes unattached event memory. Every other real still has its pre
+   value until a consistency solve starts the next batch. */
+static int integrator_pre_capture(IntegratorPreSnapshot *snapshot, struct Instance *target){
+	if(integrator_pre_snapshot_lookup(snapshot, target)) return 0;
+	if(snapshot->nentries == snapshot->capacity){
+		if(snapshot->capacity > SIZE_MAX / sizeof(*snapshot->entries) / 2) return 1;
+		size_t n = snapshot->capacity ? 2 * snapshot->capacity : 4;
+		IntegratorPreValueEntry *entries = ASC_REALLOC(snapshot->entries, n * sizeof(*entries));
+		if(!entries) return 1;
+		snapshot->entries = entries;
+		snapshot->capacity = n;
+	}
+	snapshot->entries[snapshot->nentries++] = (IntegratorPreValueEntry){
+		target, RealAtomValue(target), RealAtomDims(target)
+	};
+	return 0;
 }
 
 static struct value_t integrator_evaluate_pre_name(const struct Name *nptr, void *userdata){
@@ -738,6 +706,8 @@ static int integrator_apply_case_reinits(IntegratorSystem *sys, struct Instance 
 		if(guard != NULL){
 			struct value_t guard_value;
 			int guard_true;
+			if(hooks && hooks->check_guard && integrator_direct_guard_rootable(guard)
+					&& hooks->check_guard(sys, context, guard)) return 1;
 			asc_assert(GetEvaluationContext() == NULL);
 			SetEvaluationContext(context);
 			SetEvaluationPreNameFn(integrator_evaluate_pre_name, snapshot);
@@ -806,12 +776,14 @@ static int integrator_apply_case_reinits(IntegratorSystem *sys, struct Instance 
 		SetEvaluationPreNameFn(NULL, NULL);
 		SetEvaluationContext(NULL);
 
-		if(target_is_diff_state || target_is_discrete_real){
-			if(hooks && hooks->before_real && (value.t == real_value || value.t == integer_value)
-					&& hooks->before_real(sys, target, context, when_reinit_rhs(wr))){
-				DestroyValue(&value);
-				return 1;
-			}
+		int real_target = target_is_diff_state || target_is_discrete_real;
+		if((real_target && integrator_pre_capture(snapshot, target))
+				|| (hooks && hooks->before_action && hooks->before_action(sys, target, context,
+					real_target ? when_reinit_rhs(wr) : NULL))){
+			DestroyValue(&value);
+			return 1;
+		}
+		if(real_target){
 			switch(value.t){
 			case real_value:
 				SetRealAtomValue(target, RealValue(value), 0);
@@ -2173,6 +2145,8 @@ void integrator_free_sensitivities(IntegratorSensitivityResult *r){
 	if(!r) return;
 	for(int i = 0; i < r->n_events; ++i){
 		IntegratorSensitivityEvent *e = &r->events[i];
+		for(int j = 0; j < e->n_actions; ++j) ASC_FREE(e->actions[j].target);
+		ASC_FREE(e->actions);
 		ASC_FREE(e->name);
 		ASC_FREE(e->dt);
 		ASC_FREE(e->limit_before);
@@ -2573,14 +2547,13 @@ int integrator_apply_reinits_with_hooks(IntegratorSystem *sys, struct gl_list_t 
 		const IntegratorReinitHooks *hooks){
 	struct w_when **whens;
 	int32 nwhens, w;
-	IntegratorPreSnapshot snapshot;
+	IntegratorPreSnapshot snapshot = {0};
 	int applied = 0;
 
 	if(sys == NULL || sys->system == NULL){
 		return 0;
 	}
 
-	integrator_pre_snapshot_build(&snapshot, sys);
 	whens = slv_get_solvers_when_list(sys->system);
 	nwhens = slv_get_num_solvers_whens(sys->system);
 
@@ -2617,14 +2590,14 @@ int integrator_apply_reinits_with_hooks(IntegratorSystem *sys, struct gl_list_t 
 				struct gl_list_t *reinit_list = when_case_reinits_list(solver_case);
 				if(integrator_apply_case_reinits(sys, context,
 						reinit_list, &snapshot, applied_reinits, &applied, hooks) != 0){
-					integrator_pre_snapshot_destroy(&snapshot);
+					ASC_FREE(snapshot.entries);
 					return -1;
 				}
 			}
 		}
 	}
 
-	integrator_pre_snapshot_destroy(&snapshot);
+	ASC_FREE(snapshot.entries);
 	return applied;
 }
 

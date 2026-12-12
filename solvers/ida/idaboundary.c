@@ -6,6 +6,9 @@
 #include "idacalc.h"
 #include "idaio.h"
 #include "idaboundary.h"
+#ifdef ASC_IDA_USE_IDAS
+# include "idasens.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <float.h>
@@ -603,6 +606,14 @@ int ida_bnd_event_iterate(IntegratorSystem *integ, void *ida_mem, realtype tout1
 			need_logical_solve = 0;
 		}
 
+#ifdef ASC_IDA_USE_IDAS
+		/* Check real boundary ties after logical reconfiguration.
+		   Direct comparisons are checked at evaluation in the batch. */
+		if(integrator_ida_enginedata(integ)->sens && ida_sens_check_guards(integ, ida_mem, IDA_SENS_EVENT)){
+			gl_destroy(applied_reinits);
+			return 1;
+		}
+#endif
 		nreinits = integrator_apply_reinits_with_hooks(integ, applied_reinits, hooks);
 		if(nreinits < 0){
 			gl_destroy(applied_reinits);

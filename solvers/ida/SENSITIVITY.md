@@ -1,10 +1,12 @@
 # Forward sensitivities for ASCEND IDA
 
 The `design/ida-sensitivities` branch starts at `python3` commit `6c02e98f`.
-Stages 1 to 3 provide **forward sensitivities for regular index-one DAEs
-and ODEs**, including ASCEND `INITIAL`, isolated switches and a single
-differential reset per crossing. The result contains sampled Jacobians and
-[event derivatives](#boundary-events). [Adjoints](#backward-propagation)
+Stages 1 to 4 provide **forward sensitivities for regular index-one DAEs
+and ODEs**, including ASCEND `INITIAL`, isolated crossings, same-time
+action sequences, real event memory and changes of active equations.
+Each differential state must keep its corresponding derivative.
+The result contains sampled Jacobians and [event derivatives](#boundary-events).
+[Adjoints](#backward-propagation)
 remain future work. The [standalone experiment](benchmarks/sensitivity.c)
 tests the forward and reverse mathematics separately.
 
@@ -68,8 +70,9 @@ for i, t in enumerate(result.getTimes()):
 * No grammar change is needed. Select fixed real `solver_var` instances
   explicitly. An input may occur only in `INITIAL`, a guard or a reset. Constants,
   time, discrete memory and duplicate input aliases are excluded. Outputs
-  must be active differential states or algebraic variables. Output
-  selection is independent of the reporter and `OBSERVE`.
+  can be active differential states, algebraic variables or real event
+  memory such as `t_last_event`. Output selection is independent of the
+  reporter and `OBSERVE`.
 * Use the default `calcic=YA_YDP`, finite increasing sample times and a
   model clock set to the first requested time. For event models
   keep the event sequence locally stable and check for ambiguous samples.
@@ -193,7 +196,8 @@ differential starting value. Then request `initial(x)` instead of $u$.
 | Prescribed initial differential state | Allow as an independent initial direction. Seed the corresponding $S_0$ column. |
 | Solved initial state, algebraic variable or derivative | Normally an output. Select the independent quantity driving it. If a derivative is prescribed under `calcic=Y`, that is a separate input role. |
 | Independent real coefficients of a forcing profile | Allow the coefficients. The varying signal follows by the chain rule. A moving switch time needs event handling. |
-| Time, event memory, selectors and discrete choices | Exclude from automatic discovery. A prescribed initial memory value could be supported explicitly. |
+| Real event memory | Output only. Its initial value is independent of the selected inputs. A reset can give it nonzero derivatives. |
+| Time, selectors and discrete choices | Excluded as inputs. Real guards and actions can depend on the clock and the selected mode. |
 | Literal or compiled `real_constant` | No runtime derivative column. Expose the value as a fixed real variable in the model if it should vary. |
 
 Make the ordered input selection explicit per analysis. A GUI can suggest
@@ -218,8 +222,8 @@ and endpoint terms. Selecting columns still matters for ordering and cost.
 
 Model authors could later choose inputs inside an ASCEND method via an
 external method or a new statement. A language extension only becomes useful
-for that convenience. Hybrid support needs derivative evaluation for existing
-guard and reset expressions, including `pre`, even if syntax stays unchanged.
+for that convenience. The integrator differentiates existing numeric
+guard and reset expressions, including `pre`.
 For example, [`ideal_rebound`](../../models/johnpye/dyn/ideal_rebound.a4c)
 already fixes `g`, `r` and `e`. They enter the flow, contact guard and reset
 respectively. Selecting just those three and the initial height is meaningful.
@@ -302,7 +306,7 @@ $I_u^T \eta=b$ and add $-I_p^T\eta$. This avoids building $u_p$.
 
 ### Backward propagation
 
-This section describes a possible future adjoint, outside stages 1 and 2.
+This section describes a possible future adjoint, outside stages 1 to 4.
 
 Take one scalar objective with terminal, running and interior sample costs
 
@@ -373,9 +377,10 @@ conditions.
 ## Boundary events
 
 Stage 3 handles isolated, transversal real roots of `SATISFIED` conditions
-and direct `SWITCH TO` comparisons. The equations may switch and a single
-`REINIT` can reset a differential state. The active coordinates must remain
-unchanged. For the [probe model](../../models/test/ida/sensitivity_events.a4c)
+and direct `SWITCH TO` comparisons, including switches and a single
+differential reset. Stage 4 follows all action batches at that crossing
+and reprojects the derivatives after each consistency solve. For the
+[probe model](../../models/test/ida/sensitivity_events.a4c)
 use the Python setup above with `ida_sensitivity_probe` from that file and
 run the following after `analyse()`.
 
@@ -385,6 +390,7 @@ for j in range(result.getNumEvents()):
     print(result.getEventName(j), result.getEventTime(j))
     print(result.getEventDirection(j), result.getEventRate(j))
     print(result.getEventTimeDerivatives(j))
+    print(list(zip(result.getEventActionIterations(j), result.getEventActions(j))))
     for after in (False, True):
         print(result.getEventLimit(j, after))   # fixed-time limit
         print(result.getEventMatrix(j, after))  # moving event
@@ -394,6 +400,11 @@ The event index is chronological and zero-based. `False` selects the
 incoming trace and `True` the settled outgoing trace. A guard name or
 comparison, signed direction, incoming rate $D$ and time gradient identify
 each crossing. Row and column order agree with the sample matrices.
+`getEventActions(j)` lists the actual target names, including discrete
+assignments and selector changes. `getEventActionIterations(j)` gives the
+zero-based batch of each action. A target may occur more than once.
+An informational crossing can have an empty action list.
+
 `getSampleEvent(i)` gives the matching event index or $-1$. Coincidence
 uses a floating-point roundoff band around the computed root. To observe
 a particular event, look it up in the event list. A time calculated from
@@ -405,18 +416,45 @@ derivatives makes the coincident sample ambiguous. `getMatrix(i)` then
 raises an error and C stores NaNs for that matrix. The other samples
 and both event traces remain available. A fixed schedule has zero time
 gradient for every selected input and uses the ordinary reporter side at
-the crossing. If the solver stops within roundoff of a guard without
-returning a root, extend the interval slightly to resolve the transition.
+the crossing. If the solver stops just short of a guard without returning
+a root, extend the interval slightly to resolve the transition.
 
-A request fails on a detected tie, a non-transverse or ill-conditioned
-crossing, an initial zero displaced by a selected input, a singular
-projection or an unsupported action. Real actions can use numeric
-variables, `pre`, time, arithmetic, powers and differentiable scalar
-functions. Stage 4 will handle event memory, ordered action cascades and
-changes of coordinates. A successful result assumes smooth expressions,
-regular constraints and a locally fixed sequence of modes and actions.
-A tangency that never changes sign can go unseen by the root finder.
-Check the sequence on perturbed runs when those assumptions are in doubt.
+### What can change at an event?
+
+* **Equations and algebraics** can change, including their incidence and
+  IDA ordering. Outputs must exist on the incoming and settled outgoing
+  modes. The system dimension and the identities of all differential
+  state and derivative pairs must survive every restart. Changing them
+  would require an explicit transfer map.
+* **Real actions** can use variables, `pre`, time, arithmetic, powers and
+  differentiable scalar functions. A plain reference sees earlier writes
+  in the batch. `pre(x)` sees the value at the beginning of that batch.
+  The next batch uses the newly consistent state, including algebraics.
+* **Real event memory** keeps its value and derivative between events and
+  can enter later guards and actions. ASCEND infers such memory for real
+  `REINIT` targets outside the continuous equations. To use a held input
+  in the DAE itself, give it a differential state with `der(rate) = 0`
+  and reset it at the event. See `ida_sensitivity_hold` in the probe file.
+* **Discrete labels** choose a local sequence of equations and actions.
+  They have no real derivative. The result assumes smooth expressions,
+  regular constraints and the same sequence under small perturbations.
+
+The solver rejects multiple roots reported together, an unresolved
+terminal crossing, a detected tangency or ill-conditioned crossing, an
+initial zero displaced by an input, a singular projection and unsupported
+resets. During event iteration it checks whether a second equality moves
+off the common event time to first order. For example, if one scheduled
+switch at $c$ enables a second at $d=c$, varying $c$ and $d$ independently
+can change the order. Varying only an unrelated initial state can preserve
+the tie. In `ida_sensitivity_delayed_tie` the terminal gradients with
+respect to $(c,d)$ are $(-2,0)$ for $d<c$ and $(-1,-1)$ for $d>c$.
+
+These checks cannot prove that the sequence is locally stable. A tangency
+with no sign change can escape root detection. A higher-order separation
+of two surfaces can escape a first-derivative check. Compare event names,
+directions and actions on nearby runs when the sequence is in doubt.
+
+### One isolated crossing
 
 Use the [ASCEND hybrid semantics](../../HYBRID.md). For the mathematical
 background see [Serban and Recuero on hybrid DAEs and memory](https://arxiv.org/abs/1904.08734)
@@ -424,8 +462,6 @@ and [Kong et al. on saltation matrices](https://arxiv.org/abs/2306.06862).
 The formulas here apply on one locally stable event sequence. Differentiate
 the ideal smooth crossing, treating numerical truth tolerances as numerical
 devices unless the model specifies a physical dead band.
-
-### One isolated crossing
 
 Work in independent coordinates. Reduce a smooth scalar guard to
 $h(t,x,p)=0$ on the incoming mode, and reduce the entire settled transition
@@ -457,9 +493,38 @@ P &= R_x-B h_x/D,\qquad Q=R_p-B h_p/D .
 $$
 
 $P$ is the **saltation matrix**. $Q$ accounts for direct input effects.
-Recover $W^+,\dot S^+$ using the new mode's $K$ system. Algebraic quantities
-may jump even with continuous $x$. Reverse the same map, using the incoming
-backward seed on the right of the event
+Algebraic quantities may jump even with continuous $x$.
+
+### Multiple actions at one crossing
+
+The forward code carries $U_x=S^-+f^-\tau_p$ and $U_t=\tau_p$ through
+the entire event. For an action $a\gets r(t,x,v,z,m,p)$, where $m$ is
+real event memory and $v=\dot x$, replace just the target row by
+
+$$
+U_a=r_t\tau_p+r_x U_x+r_v U_v+r_z U_z+r_m U_m+r_p .
+$$
+
+Each `pre` argument uses the corresponding saved value and row. Preserve
+the other rows. After each consistency solve use the new equations and
+new ordering to solve
+
+$$
+[F_v\ F_z]\begin{bmatrix}U_v\\ U_z\end{bmatrix}
+=-(F_x U_x+F_t\tau_p+F_p).
+$$
+
+Inferred memory stays outside the continuous residual. Its time direction
+is zero. For example, `REINIT(t_last_event,t)` sets $U_m=\tau_p$ and
+the next sample still has that derivative. Only at the end of the cascade
+convert back to fixed time. Subtract $f^+\tau_p$ from $U_x$, and apply
+the same correction using the consistent outgoing rates of $v$ and $z$.
+This amounts to one timing correction for the entire transition.
+
+### Reverse map for a future adjoint
+
+Reverse the same map, using the incoming backward seed on the right of
+the event
 
 $$
 g^- = g^+ + Q^T\lambda^+,\qquad
@@ -480,7 +545,7 @@ timing and algebraic consistency.
 | Fixed scheduled switch | $\tau_p=0$. Apply only $R_x,R_p$. For a schedule $\tau=s(p)$ include $B s_p$. |
 | State-triggered mode change, continuous state | $R=x$, so $B=f^- - f^+$. Sensitivity can jump even when the state does not. |
 | State reset, possibly also a mode change | Use both $P$ and $Q$. A constant reset can retain timing sensitivity. |
-| Real event memory, e.g. `REINIT(t_last_event,t)` | Add a state $m$ with $\dot m=0$ between events. The update $m^+=\tau$ gives $m_p^+=\tau_p$. Carry its influence through subsequent flows and guards. |
+| Real event memory, e.g. `REINIT(t_last_event,t)` | Carry the row $m_p^+=\tau_p$ to later guards and resets. For a quantity in the flow equations use an explicit state with $\dot m=0$. |
 | Selector, Boolean, integer or symbol | Hold the selected branch fixed locally. Differentiate the real trigger and real consequences. Exclude discrete labels from real output gradients. |
 | One root causes a same-time cascade | Compose microstep derivatives at the same moving time, including each `pre` snapshot and projection. Apply one timing correction to the composite map. |
 | Independent simultaneous roots, grazing, changing event order/count, chatter or Zeno | No generally valid single Jacobian. Flag unsupported or ill-conditioned results. One-sided studies need branch labels. |
@@ -559,6 +624,68 @@ finding, a three-variable backward DAE and a scalar backward quadrature for
 $k$. It hardcodes the model, consistent data and jump derivatives. It tests
 neither ASCEND expression differentiation nor general event iteration.
 
+### Repeated impacts in ASCEND
+
+The existing [ideal rebound](../../models/johnpye/dyn/ideal_rebound.a4c)
+uses a selector, a velocity reset and a timestamp. The following example
+needs LRSlv as well as QRSlv and IDAS. Run it with `./a4 script` as above.
+Its `on_load` would perform an ordinary integration, so call the two
+setup methods directly.
+
+```python
+#!/usr/bin/env python3
+import ascpy
+
+lib = ascpy.Library()
+lib.load("johnpye/dyn/ideal_rebound.a4c")
+typ = lib.findType("ideal_rebound")
+sim = typ.getSimulation("drop", False)
+sim.run(typ.getMethod("ode_init"))
+sim.run(typ.getMethod("values"))
+sim.setSolver(ascpy.Solver("QRSlv"))
+m = sim.getModel()
+integ = ascpy.Integrator(sim)
+integ.setEngine("IDA")
+integ.setTimesteps(ascpy.Units("s"), [0, 0.2, 0.75, 1.2, 1.5, 2, 2.25, 2.8, 3])
+integ.setMaxSubSteps(5000)
+integ.setParameter("atolvect", False)
+integ.setParameter("rtol", 1e-11)
+integ.setParameter("atol", 1e-13)
+reporter = ascpy.IntegratorReporterNull(integ)
+integ.setReporter(reporter)
+integ.analyse()
+result = integ.solveWithSensitivities([m.e, m.r, m.g], [m.y, m.v, m.t_last_event], [m.y])
+for j in range(result.getNumEvents()):
+    if result.getEventName(j) == "floor_contact":
+        print(result.getEventTime(j), list(result.getEventTimeDerivatives(j)))
+        print(list(zip(result.getEventActionIterations(j), result.getEventActions(j))))
+print(result.getMatrix(8)[1][0])  # dv(3)/de
+```
+
+The columns are $(e,r,g,y_0)$. Gravity enters the equations, $r$ sets
+the contact surface, restitution $e$ enters the reset and $y_0$ sets the
+initial height. For a drop from rest, the first impact time $T$, the
+time $\tau_n$ of impact $n$ and the outgoing velocity $v_n$ satisfy
+
+$$
+T=\sqrt{2(y_0-r)/g},\qquad
+\tau_n=T\left(1+2\sum_{j=1}^{n-1} e^j\right),\qquad
+v_n=gT e^n .
+$$
+
+The first event occurs at $0.553001264$ s, with
+$\partial T/\partial y_0=1/(gT)=0.184333755$ s/m. Batch zero switches
+`mode`. Batch one resets `v`, writes `t_last_event` and switches `mode`
+again. At the moving impact, $y=r$ has row $(0,1,0,0)$ and the timestamp
+has row $\partial\tau_n/\partial p$. The intermediate apex at
+$\tau_n+v_n/g$ has no actions.
+
+At a fixed time $t$ after impact $n$, write $s=t-\tau_n$. Then
+$y=r+v_n s-gs^2/2$ and $v=v_n-gs$. Include $s_p=-(\tau_n)_p$.
+By 3 s there have been four impacts and four apexes. The last line
+prints $\partial v(3)/\partial e\approx 60.1517613$. The large value
+includes the change in time since the fourth impact.
+
 ## Build and deployment plan
 
 ### Why one plugin
@@ -634,15 +761,16 @@ explicitly to clear a previous preference.
 [`SConscript`](SConscript) checks the SUNDIALS version, then tries to
 compile and link the selected headers and symbols. A link against
 `IDACreate` alone cannot distinguish these libraries. The IDAS check
-also requires the sensitivity functions used by [`idasens.c`](idasens.c).
+also requires the sensitivity functions used by [`idasens.c`](idasens.c)
+and [`idasensevent.c`](idasensevent.c).
 A failed probe restores the link list and preprocessor definitions.
 An explicit `sundials_ida` or `sundials_idas` in `SUNDIALS_LIBS` pins
 `AUTO` to that library. Conflicting choices fail configuration.
 
 [`ida.h`](ida.h) selects one family of headers. The plugin and focused
 test runner share those settings. Only the IDAS build compiles `idasens.c`
-and defines `ASC_IDA_USE_IDAS`. The core ASCEND library and language
-bindings have no SUNDIALS dependency. The version string reports the
+and `idasensevent.c` and defines `ASC_IDA_USE_IDAS`. The core ASCEND library
+and language bindings have no SUNDIALS dependency. The version string reports the
 resolved backend. Use the capability query in application code.
 
 From a configured development tree with CUnit, Python and SWIG, run
@@ -710,7 +838,7 @@ then skips IDAS-only numerical tests.
 | 6.4.1, plain header masked, KLU off | Explicit `IDAS` built and ran with only IDAS headers. |
 | 5.8.0, both libraries in a local prefix | IDAS and plain IDA passed without KLU. |
 | 7.6.0, independent IDA-only and IDAS-only prefixes | Each selected the one available backend and passed without KLU. The host also had 6.4.1 installed. |
-| 7.6.0, both libraries with SuiteSparse | IDAS passed with dense and KLU solves. |
+| 7.6.0, both libraries with SuiteSparse | Both IDA and IDAS passed with dense and KLU solves. |
 | Mixed or contradictory library names, missing explicit backend | Configuration rejected. A single provider in `SUNDIALS_LIBS` pinned `AUTO`. |
 
 **Numerical checks.** For $m\dot x=-z$, $z=kx$ the tests compare every
@@ -724,6 +852,36 @@ solves at steps $10^{-3}$ and $2\times10^{-4}$. Other tests cover a strict
 descending comparison, an identity reset, explicit time in an algebraic
 guard, a scheduled nonlinear reset, coincident and nearby reports,
 a terminal root, tied crossings and a flat guard.
+
+**Stage 4 checks.** The [rebound example](#repeated-impacts-in-ascend)
+has 124 entries across four impact times and three outputs at nine
+samples, each with four inputs. On 6.4.1 the maximum absolute error
+against the closed form was $3.52\times10^{-12}$. Independent ordinary
+runs with relative and absolute tolerances $10^{-12}$ and $10^{-14}$
+gave central differences within $1.33\times10^{-5}$ for step
+$2\times10^{-4}$ and $1.31\times10^{-7}$ for step $2\times10^{-5}$.
+Each run found its own impact times.
+
+* [Resting rebound](../../models/johnpye/dyn/resting_rebound.a4c) reaches
+  $y=r$, $v=0$ with the corresponding sensitivities and retains the last
+  impact time. SUNDIALS can warn about identically zero root functions
+  while the ball is at rest. In ideal rebound the configured event
+  accumulation limit stops the solve with no sensitivity result.
+* [Overflowing weir](../../models/johnpye/dyn/overflowing_weir.a4c)
+  switches at $t=7/12$. Its reverse comparison stays on the same surface
+  at the moving crossing. The fixed-time derivative of overflow jumps,
+  while its value and moving derivative remain zero at the event.
+* In the [sawtooth](../../models/test/ida/reinit_discrete.a4c), real
+  memory enters the next guard. The first three event times are 1, 2.5
+  and 4.5, with derivatives 0, 1 and 3 with respect to `dperiod`.
+* The [event fixtures](../../models/test/ida/sensitivity_events.a4c)
+  cover a reset followed by a guard in the same batch, `pre` within and
+  across batches, intermediate consistency, changed algebraic coordinates,
+  a disappearing output, a replaced differential pair and a reset kink.
+  The independent schedules test repeats with guard factors $10^{-15}$,
+  1 and $10^{14}$. With a fixed threshold the two terms of
+  $U_z=S_z+\dot z\tau_p$ can cancel down to roundoff. The guard check
+  accounts for the size of the terms before cancellation.
 
 The nonlinear case has $(1+ax)\dot x=-z$, $z=kx+b$ and
 $x_0^2+ax_0=u$ on the positive branch. It tests a variable mass,
@@ -803,6 +961,14 @@ For a larger check, use the current build with a separate copy of the
 needs no experimental data. These runs used `fboard2` at `502007d3`,
 SUNDIALS 6.4.1, QRSlv, IDAS and KLU on Ubuntu. Append `--ordinary` to
 check just the state trajectory and reporting grid on either backend.
+
+The `fboard2` copies of `ideal_rebound`, `resting_rebound`,
+`overflowing_weir` and [`lengthening_sawtooth`](../../models/johnpye/dyn/lengthening_sawtooth.a4c)
+are identical to those here. Extending the sawtooth to 64 events gives
+$\tau_n=n+n(n-1)\,\mathrm{dperiod}/2$ at the default initial state.
+At `dperiod = 0.5` the 64th event occurred at 1072 s, within
+$2.6\times10^{-10}$ s. Its derivatives with respect to `dperiod` and
+$y_0$ were $(2016,-1)$.
 
 The checker follows the setup order of `tga_fit_a4sqp.py`. It selects
 QRSlv first, then runs the model methods. IDA now refreshes the cached
@@ -957,9 +1123,11 @@ with `integrator_free_sensitivities`.
 For a sample offset `s`, output `i` and input `j`, read
 `values[(s * n_outputs + i) * n_inputs + j]`. The result owns its numbers
 and times, including `events` and the `sample_events` index. Each event
-stores four output-by-input matrices and an input-length `dt` vector.
+stores four output-by-input matrices, an input-length `dt` vector, a
+copied root name and a list of action targets and iteration numbers.
 The caller keeps the variable labels and model units. Result storage is
-$O((n_\mathrm{samples} + 4 n_\mathrm{events}) n_\mathrm{outputs} n_\mathrm{inputs})$. Select only
+$O((n_\mathrm{samples} + 4 n_\mathrm{events}) n_\mathrm{outputs} n_\mathrm{inputs})$
+for the matrices, plus the names and action log. Select only
 the inputs and outputs needed. Streaming can be added separately.
 
 The [C++ wrapper](../../ascxx/integrator.h) and `ascpy` expose this as
@@ -1040,15 +1208,30 @@ and suppress reporter writes and side effects during replay.
    relation gradient. For direct comparisons, the [expression evaluator](../../ascend/integrator/integrator.c)
    propagates the directions through the same signed residual used by
    IDA. Check the guard rate against the crossing direction, cancellation
-   scale and, for a boundary relation, its nominal divided by the time
-   scale. Compute the moving derivatives before changing the mode.
+   scale and the relation nominal divided by the time scale. A direct
+   guard has no relation nominal. Use the peak absolute residual observed
+   over the interval divided by the larger of the time scale and the
+   elapsed time. Compute moving derivatives before changing the mode.
 3. `IDASensToggleOff` keeps the old tangent equations out of intermediate
-   consistency solves. The real assignment hook runs only on actions
-   actually applied by [event iteration](idaboundary.c), before writing
-   the target. Convert the transported differential rows to fixed time
-   with the settled flow, project the dependent rows again and restart
-   with `IDASensReInit`. An informational root needs no restart.
-4. For adjoints retain **one checkpoint history per smooth interval**. The
+   consistency solves. [Event iteration](idaboundary.c) checks real
+   boundaries after logical reconfiguration. A guard hook checks direct
+   comparisons at evaluation, since a previous action in the same batch
+   can change the result. The action hook records applied targets and
+   differentiates each real assignment before its primal write. Save
+   each original value and row on the first write in that batch.
+4. Rebuild the active mapping by master variable identity and project
+   the moving rows after every consistency solve. Keep real memory rows
+   separately from IDAS vectors. Convert to fixed time with the settled
+   flow and restart using `IDASensReInit`. An informational root needs
+   no restart.
+5. A rebound can produce a numerical release a few units of roundoff
+   after impact. Combine it with the preceding event only after a real
+   reset on the same retained boundary, with opposite direction and
+   matching independently computed time gradients. A settled contact
+   can keep the guard identically zero. At the endpoint accept this
+   case only if every evaluation since restart was zero and the
+   selected perturbations preserve the equality.
+6. For adjoints retain **one checkpoint history per smooth interval**. The
    first implementation can keep separate IDAS objects, each with its own
    matrices, solver, mappings and frozen mode data. Never integrate or
    interpolate through a reset. Restore the matching ASCEND mode for every
@@ -1067,13 +1250,13 @@ and suppress reporter writes and side effects during replay.
 | 1, implemented | Smooth forward matrices with prescribed differential initial values and `YA_YDP` | Closed-form derivatives for states and algebraic outputs at every sample, oscillator transition matrix, parameter order and alias rejection. |
 | 2, implemented | Forward differentiation of `INITIAL` and consistent DAE startup | Compare to the analytic solution and fresh ordinary solves, including parameter-only initialization, a variable mass, zero-valued inputs, singular startup and retry. |
 | 3, implemented | Isolated switches and single resets in forward mode | ASCEND probe, fixed schedule, identity reset, algebraic guard, pure reset, $\tau_p$, both event sides and terminal derivatives. |
-| 4, planned | Same-time cascades, real memory and changed incidence | In [ideal_rebound](../../models/johnpye/dyn/ideal_rebound.a4c), for a drop from rest with constant $g$, test $\tau=\sqrt{2(y_0-r)/g}$, $\tau_{y_0}=1/(g\tau)$, $v^+=e g\tau$ and `t_last_event`. Then check multiple impacts before accumulation. |
+| 4, implemented | Same-time cascades, real memory and changed incidence with fixed differential pairs and dimension | [Repeated impacts](#repeated-impacts-in-ascend), settling, accumulation stop, weir, sawtooth, action order, `pre`, guard ties and changes of algebraic coordinates. |
 | Separate future work | Adjoints for smooth systems, then hybrid systems | Test the transpose of initialization, terminal and sampled losses, integrals and replay. Compare $w^T(Jd)$ and $d^T(J^Tw)$ for random seeds. |
 
 For new cases sweep the central-difference step and tighten integration and
 initialization tolerances. Reinitialize from the same model data. For events
 compare identities, directions and action order while letting perturbed roots
-move. Add failure cases for grazing, tied roots, lost events, singular data,
-changing dimension and Zeno stops. For reverse solves test jump and projection
+move. Include failure cases for grazing, tied roots, lost events, singular
+data, changing dimension and Zeno stops. For reverse solves test jump and projection
 transpose identities separately, run long enough to cross several checkpoints
 and confirm the published final state and event log remain unchanged.
