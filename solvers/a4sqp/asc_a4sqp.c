@@ -541,7 +541,7 @@ static A4SqpBool asc_a4sqp_eval_h(
 ){
 	struct A4SqpAscendProblemCtx *ctx = (struct A4SqpAscendProblemCtx *)user_data;
 	(void)new_lambda;
-	if(ctx == NULL || ctx->sys == NULL || n < 0 || nele_hess != a4sqp_hessian_lower_triangle_nnz(n)){
+	if(ctx == NULL || ctx->sys == NULL || nele_hess < 0 || nele_hess != a4sqp_hessian_lower_triangle_nnz(n)){
 		return A4SQP_FALSE;
 	}
 	if(values == NULL){
@@ -1387,6 +1387,11 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 	}
 
 	hess_nnz = sys->view.obj != NULL ? a4sqp_hessian_lower_triangle_nnz(sys->view.n_var) : 0;
+	if(hess_nnz < 0){
+		sys->status.ok = FALSE;
+		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP cannot index a dense Hessian for %d variables.",sys->view.n_var);
+		return 1;
+	}
 	if(sys->view.n_rel > 0){
 		g = ASC_NEW_ARRAY_OR_NULL(real64,sys->view.n_rel);
 		if(g == NULL){

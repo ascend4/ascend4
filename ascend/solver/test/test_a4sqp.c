@@ -639,6 +639,106 @@ static A4SqpBool balance_jacobian(A4SqpIndex n, double *x, A4SqpBool new_x, A4Sq
 	return A4SQP_TRUE;
 }
 
+static void test_a4sqp_hessian_dimensions(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	typedef int (*count_fn)(int);
+	typedef int (*structure_fn)(int,int *,int *);
+	count_fn count = (count_fn)Asc_DynamicFunction(lib,"a4sqp_hessian_lower_triangle_nnz");
+	structure_fn structure = (structure_fn)Asc_DynamicFunction(lib,"a4sqp_hessian_lower_triangle_structure");
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	CU_ASSERT_FATAL(count && structure && create);
+	CU_ASSERT_EQUAL(count(-1),-1);
+	CU_ASSERT_EQUAL(count(0),0);
+	CU_ASSERT_EQUAL(count(46340),1073720970);
+	CU_ASSERT_EQUAL(count(46341),1073767311);
+	CU_ASSERT_EQUAL(count(65535),2147450880);
+	CU_ASSERT_EQUAL(count(65536),-1);
+	CU_ASSERT_EQUAL(count(INT_MAX),-1);
+	int row[6], col[6];
+	CU_ASSERT_EQUAL(structure(0,NULL,NULL),0);
+	CU_ASSERT_EQUAL(structure(3,row,col),0);
+	int k = 0;
+	for(int j = 0; j < 3; ++j){
+		for(int i = j; i < 3; ++i, ++k){
+			CU_ASSERT_EQUAL(row[k],i);
+			CU_ASSERT_EQUAL(col[k],j);
+		}
+	}
+	/* Reject unrepresentable problems before reading any bound arrays. */
+	double bound = 0;
+	CU_ASSERT_PTR_NULL(create(65536,&bound,&bound,0,NULL,NULL,0,0,0,NULL,NULL,NULL,NULL,NULL));
+	CU_ASSERT_PTR_NULL(create(1,&bound,&bound,INT_MAX/2,&bound,&bound,0,0,0,
+		NULL,balance_value,NULL,balance_jacobian,NULL));
+	CU_ASSERT_PTR_NULL(create(1,&bound,&bound,1,&bound,&bound,INT_MAX,0,0,
+		NULL,balance_value,NULL,balance_jacobian,NULL));
+	(void)Asc_DynamicUnLoad(lib);
+}
+
+enum jacobian_case {
+	JAC_VALID, JAC_ZERO, JAC_BAD_ROW, JAC_BAD_COL, JAC_BAD_BASE, JAC_CHANGED_COL,
+	JAC_MISSING_COL, JAC_MISSING_VALUE, JAC_NONFINITE
+};
+
+struct jacobian_test_data {
+	struct balance_test_data balance;
+	int base;
+	enum jacobian_case kind;
+};
+
+static A4SqpBool check_jacobian_data(int n, double *x, A4SqpBool new_x, int m,
+		int nnz, int *row, int *col, double *values, void *data){
+	struct jacobian_test_data *test = data;
+	(void)n; (void)x; (void)new_x; (void)m; (void)nnz;
+	if(!values){
+		row[0] = test->base + (test->kind == JAC_BAD_ROW);
+		if(test->kind != JAC_MISSING_COL) col[0] = test->base + (test->kind == JAC_BAD_COL);
+		if(test->kind == JAC_BAD_BASE) col[0] = INT_MIN;
+	}else{
+		if(test->kind == JAC_CHANGED_COL) col[0] = test->base + 1;
+		if(test->kind != JAC_MISSING_VALUE) values[0] = test->kind == JAC_VALID ? 1.0 : 0.0;
+		if(test->kind == JAC_NONFINITE) values[0] = NAN;
+	}
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_jacobian_validation(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	a4sqp_termination_fn termination = (a4sqp_termination_fn)Asc_DynamicFunction(lib,"GetA4SqpTermination");
+	CU_ASSERT_FATAL(create && release && solve && termination);
+	for(int base = 0; base <= 1; ++base){
+		for(int kind = JAC_VALID; kind <= JAC_NONFINITE; ++kind){
+			struct jacobian_test_data data = {{FEASIBILITY_ONLY,0},base,kind};
+			double x = 1, lo = 0, hi = 2, target = 1, g;
+			A4SqpProblem p = create(1,&lo,&hi,1,&target,&target,1,0,base,
+				NULL,balance_value,NULL,check_jacobian_data,NULL);
+			CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+			enum A4SqpApplicationReturnStatus status = solve(p,&x,&g,NULL,NULL,NULL,NULL,&data);
+			if(kind == JAC_VALID || kind == JAC_ZERO){
+				CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
+			}else{
+				struct A4SqpTermination stop;
+				CU_ASSERT_EQUAL(status,A4SqpInvalidNumberDetected);
+				CU_ASSERT_FATAL(termination(p,0,&stop));
+				CU_ASSERT_STRING_EQUAL(stop.reason,"constraint_jacobian");
+				CU_ASSERT(!stop.metrics_valid);
+			}
+			release(p);
+		}
+	}
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 static void test_a4sqp_feasible_restart(void){
 	const char *lib = A4SQP_CORE_LIBRARY;
 	if(Asc_DynamicLoad(lib,NULL) != 0){
@@ -2365,6 +2465,13 @@ static void test_a4sqp_lsq_workspace_dimensions(void){
 	ctx.problem.n_var = 1;
 	ctx.problem.n_res = INT_MAX;
 	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_INVALID_PROBLEM);
+	/* An oversized projected LM workspace must fail before fitting a point. */
+	int linear = 0;
+	struct A4SqpLsqProjection projection = {1,&linear,&newton_affine};
+	ctx.problem.projection = &projection;
+	ctx.problem.n_var = INT_MAX;
+	opt.mode = A4SQP_LSQ_MODE_LM;
+	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_INVALID_PROBLEM);
 	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
 }
 
@@ -2847,6 +2954,8 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 #define TESTS(T) \
 	T(a4sqp_register) \
 	T(a4sqp_qp_highs_spike) \
+	T(a4sqp_hessian_dimensions) \
+	T(a4sqp_jacobian_validation) \
 	T(a4sqp_feasible_restart) \
 	T(a4sqp_constraint_curvature) \
 	T(a4sqp_supplied_scale_continuation) \

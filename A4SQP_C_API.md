@@ -259,6 +259,10 @@ The following semantics are intended to match IPOPT where practical:
 - `index_style == 1` means Fortran-style one-based sparse indices.
 - `eval_jac_g(..., values == NULL)` requests Jacobian sparsity structure.
 - `eval_jac_g(..., values != NULL)` requests Jacobian values.
+  Supply all `nele_jac` coordinates in the structure call and a finite value
+  for every slot in the values call, including explicit zeros. Both calls
+  must leave the coordinates in range for the selected index style.
+  Missing entries and invalid coordinates cause a Jacobian evaluation error.
 - `eval_h(..., values == NULL)` requests lower-triangle Hessian sparsity.
 - `eval_h(..., values != NULL)` requests Hessian values for `x`,
   `obj_factor`, and `lambda`.
@@ -272,6 +276,11 @@ The following semantics are intended to match IPOPT where practical:
 - Callback failure returns `A4SQP_FALSE` and maps to an A4SQP failure status.
 - Warm-start input multipliers are not yet a supported input path, but output
   multipliers are written when available.
+
+`CreateA4SqpProblem` returns `NULL` if the dense SQP Hessian triangle or
+the elastic QP dimensions exceed the solver's index range. With 32-bit
+indices, the triangle can hold at most 65,535 variables. Available memory
+can impose a much lower practical limit.
 
 The numeric return-code values intentionally mirror IPOPT's
 `ApplicationReturnStatus` where meanings overlap.

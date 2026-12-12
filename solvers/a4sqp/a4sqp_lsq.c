@@ -971,8 +971,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 	}
 
 	const int32 m = problem->n_res;
-	if((size_t)n > SIZE_MAX / sizeof(real64) / (size_t)n
-		|| (size_t)m > SIZE_MAX / sizeof(real64)){
+	if(!a4sqp_dense_square_fits(n) || (size_t)m > SIZE_MAX / sizeof(real64)){
 		return A4SQP_LSQ_INVALID_PROBLEM;
 	}
 	if(opt.linear_solver == A4SQP_LSQ_LINEAR_DENSE_QR
@@ -1702,12 +1701,14 @@ enum A4SqpLsqStatus a4sqp_lsq_solve(
 		snapshot.projection = &projection;
 	}
 	const struct A4SqpLsqProblem *problem = &snapshot;
+	if(problem->projection && problem->projection->n_linear > 0){
+		if(problem->n_var <= 0 || problem->n_res <= 0 || !a4sqp_dense_square_fits(problem->n_var)
+			|| (size_t)problem->n_res > SIZE_MAX / sizeof(real64) / (size_t)problem->n_var)
+			return A4SQP_LSQ_INVALID_PROBLEM;
+	}
 	if(options && (options->mode == A4SQP_LSQ_MODE_PROJECTED_NEWTON || options->mode == A4SQP_LSQ_MODE_CONTINUATION)){
 		if(!x || !problem->projection || problem->projection->n_linear <= 0
-			|| !problem->eval_objective_hessian || !problem->eval_residuals || !problem->eval_jacobian_row
-			|| problem->n_var <= 0 || problem->n_res <= 0)return A4SQP_LSQ_INVALID_PROBLEM;
-		size_t n = (size_t)problem->n_var;
-		if(n > SIZE_MAX / sizeof(real64) / n || (size_t)problem->n_res > SIZE_MAX / sizeof(real64) / n)
+			|| !problem->eval_objective_hessian || !problem->eval_residuals || !problem->eval_jacobian_row)
 			return A4SQP_LSQ_INVALID_PROBLEM;
 		for(int j = 0; j < problem->n_var; ++j){
 			if((problem->x_lower && !a4sqp_lsq_is_no_lower(problem->x_lower[j]))

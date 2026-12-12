@@ -107,7 +107,7 @@ real64 a4sqp_core_projected_gradient_inf_for_view(
 		return 0.0;
 	}
 	n = view->n_var;
-	if(n <= 0){
+	if(n <= 0 || !a4sqp_dense_square_fits(n)){
 		return 0.0;
 	}
 
@@ -132,7 +132,7 @@ real64 a4sqp_core_projected_gradient_inf_for_view(
 		int at_lower = !a4sqp_core_is_lower_inf(lower) && value <= lower + active_tol;
 		int at_upper = !a4sqp_core_is_upper_inf(upper) && value >= upper - active_tol;
 		if((at_lower || at_upper) && basis_count < n){
-			basis[basis_count * n + i] = 1.0;
+			basis[(size_t)basis_count * n + i] = 1.0;
 			++basis_count;
 		}
 	}
@@ -170,10 +170,10 @@ real64 a4sqp_core_projected_gradient_inf_for_view(
 			int32 j;
 			real64 dot = 0.0;
 			for(j = 0; j < n; ++j){
-				dot += basis[i * n + j] * normal[j];
+				dot += basis[(size_t)i * n + j] * normal[j];
 			}
 			for(j = 0; j < n; ++j){
-				normal[j] -= dot * basis[i * n + j];
+				normal[j] -= dot * basis[(size_t)i * n + j];
 			}
 		}
 		{
@@ -185,7 +185,7 @@ real64 a4sqp_core_projected_gradient_inf_for_view(
 			if(norm2 > eps && basis_count < n){
 				real64 inv_norm = 1.0 / sqrt(norm2);
 				for(j = 0; j < n; ++j){
-					basis[basis_count * n + j] = normal[j] * inv_norm;
+					basis[(size_t)basis_count * n + j] = normal[j] * inv_norm;
 				}
 				++basis_count;
 			}
@@ -196,10 +196,10 @@ real64 a4sqp_core_projected_gradient_inf_for_view(
 		int32 j;
 		real64 dot = 0.0;
 		for(j = 0; j < n; ++j){
-			dot += basis[i * n + j] * proj[j];
+			dot += basis[(size_t)i * n + j] * proj[j];
 		}
 		for(j = 0; j < n; ++j){
-			proj[j] -= dot * basis[i * n + j];
+			proj[j] -= dot * basis[(size_t)i * n + j];
 		}
 	}
 

@@ -504,7 +504,8 @@ A4SqpProblem CreateA4SqpProblem(
 ){
 	struct A4SqpProblemInfo *p;
 	int i;
-	if(n < 0 || m < 0 || nele_jac < 0 || nele_hess < 0){
+	if(!a4sqp_qp_dimensions_fit(n,m,nele_jac) || nele_hess < 0
+		|| !a4sqp_dense_square_fits(n) || a4sqp_hessian_lower_triangle_nnz(n) < 0){
 		return NULL;
 	}
 	if(index_style != 0 && index_style != 1){
@@ -1098,6 +1099,28 @@ static int a4sqp_c_view_alloc(struct A4SqpView *view){
 	return 0;
 }
 
+/* Check the base before subtracting it, including for INT_MIN. */
+static int a4sqp_c_valid_index(int index, int base, int count){
+	return index >= base && index - base < count;
+}
+
+/* A callback may rewrite coordinates on a values request. Check both
+ * passes before using the coordinates to count or fill sparse rows. */
+static int a4sqp_c_eval_jacobian(struct A4SqpProblemInfo *p, double *x, A4SqpBool new_x,
+		A4SqpIndex *row, A4SqpIndex *col, double *values, void *user){
+	for(int k = 0; k < p->nele_jac; ++k){
+		if(values) values[k] = NAN;
+		else row[k] = col[k] = -1;
+	}
+	if(!p->eval_jac_g(p->n,x,new_x,p->m,p->nele_jac,row,col,values,user)) return 0;
+	for(int k = 0; k < p->nele_jac; ++k){
+		if(!a4sqp_c_valid_index(row[k],p->index_style,p->m)
+			|| !a4sqp_c_valid_index(col[k],p->index_style,p->n)
+			|| (values && !isfinite(values[k]))) return 0;
+	}
+	return 1;
+}
+
 static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int new_x){
 	struct A4SqpProblemInfo *p = solve->problem;
 	struct A4SqpView *view = &solve->view;
@@ -1222,8 +1245,8 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 			A4SQP_FREE(jac);
 			return 1;
 		}
-		if(!p->eval_jac_g(p->n,(double *)x,A4SQP_FALSE,p->m,p->nele_jac,irow,jcol,NULL,solve->user_data)
-			|| !p->eval_jac_g(p->n,(double *)x,A4SQP_FALSE,p->m,p->nele_jac,irow,jcol,jac,solve->user_data)
+		if(!a4sqp_c_eval_jacobian(p,(double *)x,A4SQP_FALSE,irow,jcol,NULL,solve->user_data)
+			|| !a4sqp_c_eval_jacobian(p,(double *)x,A4SQP_FALSE,irow,jcol,jac,solve->user_data)
 		){
 			++view->derivative_errors;
 			solve->callback_error = 1;
@@ -1236,10 +1259,8 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 			view->jac_row_start[i] = 0;
 		}
 		for(k = 0; k < p->nele_jac; ++k){
-			int row = irow[k] - (p->index_style == 1 ? 1 : 0);
-			if(row >= 0 && row < p->m){
-				++view->jac_row_start[row + 1];
-			}
+			int row = irow[k] - p->index_style;
+			++view->jac_row_start[row + 1];
 		}
 		for(i = 0; i < p->m; ++i){
 			view->jac_row_start[i + 1] += view->jac_row_start[i];
@@ -1256,23 +1277,12 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 				next[i] = view->jac_row_start[i];
 			}
 			for(k = 0; k < p->nele_jac; ++k){
-				int row = irow[k] - (p->index_style == 1 ? 1 : 0);
-				int col = jcol[k] - (p->index_style == 1 ? 1 : 0);
-				if(!isfinite(jac[k])){
-					++view->derivative_errors;
-					solve->callback_error = 1;
-					A4SQP_FREE(next);
-					A4SQP_FREE(irow);
-					A4SQP_FREE(jcol);
-					A4SQP_FREE(jac);
-					return 0;
-				}
-				if(row >= 0 && row < p->m && col >= 0 && col < p->n){
-					int pos = next[row]++;
-					view->jac_col_index[pos] = col;
-					view->jac_value[pos] = jac[k];
-					view->scaled_jac_value[pos] = view->rel_scale[row] * jac[k] * view->var_scale[col];
-				}
+				int row = irow[k] - p->index_style;
+				int col = jcol[k] - p->index_style;
+				int pos = next[row]++;
+				view->jac_col_index[pos] = col;
+				view->jac_value[pos] = jac[k];
+				view->scaled_jac_value[pos] = view->rel_scale[row] * jac[k] * view->var_scale[col];
 			}
 			A4SQP_FREE(next);
 		}
@@ -1493,8 +1503,8 @@ static double a4sqp_c_hess_regularize_equality_normal(struct A4SqpCSolve *solve,
 	if(!isfinite(min_diag) || min_diag < 0.0){
 		min_diag = 1e-8;
 	}
-	for(i = 0; i < n * n; ++i){
-		double value = solve->hess.dense[i];
+	for(size_t k = 0; k < (size_t)n * n; ++k){
+		double value = solve->hess.dense[k];
 		if(!isfinite(value)){
 			value = 0.0;
 		}
@@ -1671,25 +1681,26 @@ static int a4sqp_c_hess_fill_objective_fd(
 				solve->callback_error = 1;
 				goto cleanup;
 			}
-			dense[i * p->n + j] = value;
+			dense[(size_t)i * p->n + j] = value;
 		}
 		xp[j] = old;
 		xm[j] = old;
 	}
 	for(i = 0; i < p->n; ++i){
 		for(j = i + 1; j < p->n; ++j){
-			double sym = 0.5 * (dense[i * p->n + j] + dense[j * p->n + i]);
-			dense[i * p->n + j] = sym;
-			dense[j * p->n + i] = sym;
+			double sym = 0.5 * (dense[(size_t)i * p->n + j] + dense[(size_t)j * p->n + i]);
+			dense[(size_t)i * p->n + j] = sym;
+			dense[(size_t)j * p->n + i] = sym;
 		}
 	}
 	for(k = 0; k < p->nele_hess; ++k){
-		int row = irow[k] - (p->index_style == 1 ? 1 : 0);
-		int col = jcol[k] - (p->index_style == 1 ? 1 : 0);
-		if(row < 0 || row >= p->n || col < 0 || col >= p->n){
+		if(!a4sqp_c_valid_index(irow[k],p->index_style,p->n)
+			|| !a4sqp_c_valid_index(jcol[k],p->index_style,p->n)){
 			values[k] = 0.0;
 		}else{
-			values[k] = dense[row * p->n + col];
+			int row = irow[k] - p->index_style;
+			int col = jcol[k] - p->index_style;
+			values[k] = dense[(size_t)row * p->n + col];
 		}
 	}
 	(void)p->eval_grad_f(p->n,(double *)x,A4SQP_TRUE,g0,solve->user_data);
@@ -1713,16 +1724,11 @@ static int a4sqp_c_probe_jacobian(struct A4SqpCSolve *solve, double *point,
 		A4SqpIndex *row, A4SqpIndex *col, double *values, double *dense){
 	struct A4SqpProblemInfo *p = solve->problem;
 	--solve->probe_calls_left;
-	if(!p->eval_jac_g(p->n,point,A4SQP_TRUE,p->m,p->nele_jac,row,col,values,solve->user_data)){
-		return 0;
-	}
-	if(!values) return 1;
-	if(dense) memset(dense,0,(size_t)p->m*p->n*sizeof(double));
+	if(!a4sqp_c_eval_jacobian(p,point,A4SQP_TRUE,row,col,values,solve->user_data)) return 0;
+	if(!values || !dense) return 1;
+	memset(dense,0,(size_t)p->m*p->n*sizeof(double));
 	for(int k = 0; k < p->nele_jac; ++k){
-		if(row[k] < p->index_style || row[k] - p->index_style >= p->m
-			|| col[k] < p->index_style || col[k] - p->index_style >= p->n
-			|| !isfinite(values[k])) return 0;
-		if(dense) dense[(row[k]-p->index_style)*p->n + col[k]-p->index_style] += values[k];
+		dense[(size_t)(row[k]-p->index_style)*p->n + (col[k]-p->index_style)] += values[k];
 	}
 	return 1;
 }
@@ -1942,20 +1948,21 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x)
 		}
 	}
 	for(k = 0; k < p->nele_hess; ++k){
-		int row = irow[k] - (p->index_style == 1 ? 1 : 0);
-		int col = jcol[k] - (p->index_style == 1 ? 1 : 0);
-		double value = values[k];
-		if(row < 0 || row >= n || col < 0 || col >= n){
+		if(!a4sqp_c_valid_index(irow[k],p->index_style,n)
+			|| !a4sqp_c_valid_index(jcol[k],p->index_style,n)){
 			continue;
 		}
+		int row = irow[k] - p->index_style;
+		int col = jcol[k] - p->index_style;
+		double value = values[k];
 		if(!isfinite(value)){
 			solve->callback_error = 1;
 			continue;
 		}
 		value *= solve->view.var_scale[row] * solve->view.var_scale[col];
-		solve->hess.dense[row * n + col] += value;
+		solve->hess.dense[(size_t)row * n + col] += value;
 		if(row != col){
-			solve->hess.dense[col * n + row] += value;
+			solve->hess.dense[(size_t)col * n + row] += value;
 		}
 	}
 	a4sqp_c_add_constraint_curvature(solve,x);
@@ -2162,7 +2169,7 @@ static int a4sqp_c_try_stationarity_correction(
 		return 0;
 	}
 	dim = n + nactive;
-	if((size_t)dim > SIZE_MAX / sizeof(*system) / (size_t)dim){
+	if(!a4sqp_dense_square_fits(dim)){
 		return 0;
 	}
 	const double old_obj = solve->view.obj_value;
@@ -3909,24 +3916,20 @@ static int a4sqp_repair_residuals(void *data, const double *z, double *r){
 static int a4sqp_repair_jacobian(struct A4SqpRepair *fit){
 	struct A4SqpProblemInfo *p = fit->p;
 	if(!fit->structure){
-		if(!p->eval_jac_g(p->n,fit->point,A4SQP_FALSE,p->m,p->nele_jac,
+		if(!a4sqp_c_eval_jacobian(p,fit->point,A4SQP_FALSE,
 			fit->irow,fit->jcol,NULL,fit->user))return 1;
 		fit->structure = 1;
 	}
 	++fit->jac_calls;
-	memset(fit->values,0,(size_t)p->nele_jac*sizeof(*fit->values));
-	if(!p->eval_jac_g(p->n,fit->point,A4SQP_FALSE,p->m,p->nele_jac,
+	if(!a4sqp_c_eval_jacobian(p,fit->point,A4SQP_FALSE,
 		fit->irow,fit->jcol,fit->values,fit->user))return 1;
 	memset(fit->dense,0,(size_t)p->m*fit->q*sizeof(double));
 	for(int k = 0; k < p->nele_jac; ++k){
-		/* Some sparse adapters pad the unused end of their callback buffer. */
 		if(fit->values[k] == 0)continue;
-		int row = fit->irow[k], col = fit->jcol[k];
-		if(row < p->index_style || row >= p->m+p->index_style ||
-			col < p->index_style || col >= p->n+p->index_style || !isfinite(fit->values[k]))return 1;
-		row -= p->index_style;
-		int j = fit->reduced[col-p->index_style];
-		if(j >= 0)fit->dense[(size_t)row*fit->q+j] += fit->values[k]*fit->nominal[col-p->index_style]*(p->g_scale ? p->g_scale[row] : 1.0);
+		int row = fit->irow[k] - p->index_style;
+		int col = fit->jcol[k] - p->index_style;
+		int j = fit->reduced[col];
+		if(j >= 0)fit->dense[(size_t)row*fit->q+j] += fit->values[k]*fit->nominal[col]*(p->g_scale ? p->g_scale[row] : 1.0);
 	}
 	fit->cached = 1;
 	return 0;
@@ -3983,6 +3986,7 @@ static const char *a4sqp_repair_start(struct A4SqpRepair *fit){
 	if(a4sqp_repair_residuals(fit,z,r)){reason = "constraint evaluation failed"; goto done;}
 	double initial = fit->violation;
 	if(initial <= p->opt.feas_tol){reason = "start already feasible"; goto done;}
+	if((size_t)p->m > SIZE_MAX / sizeof(*fit->dense) / (size_t)fit->q)goto done;
 	fit->dense = A4SQP_NEW_ARRAY(double,(size_t)p->m*fit->q);
 	fit->irow = A4SQP_NEW_ARRAY_CLEAR(int,p->nele_jac);
 	fit->jcol = A4SQP_NEW_ARRAY_CLEAR(int,p->nele_jac);

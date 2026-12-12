@@ -7,6 +7,7 @@
 #include "a4sqp_qp_highs.h"
 
 #include "a4sqp_view.h"
+#include "a4sqp_hessian.h"
 
 #include <limits.h>
 #include <math.h>
@@ -228,6 +229,17 @@ static void a4sqp_qp_init_col_metadata(struct A4SqpQp *qp){
 	}
 }
 
+/* Both the row-compressed Jacobian and column-compressed Hessian must
+ * describe exactly the storage reserved for them. */
+static int a4sqp_qp_valid_offsets(const int32 *start, int32 count, int32 nnz){
+	if(count == 0) return nnz == 0;
+	if(!start || start[0] != 0 || start[count] != nnz) return 0;
+	for(int32 i = 0; i < count; ++i){
+		if(start[i] > start[i+1]) return 0;
+	}
+	return 1;
+}
+
 static int a4sqp_qp_fill_matrix(const struct A4SqpCoreView *view, struct A4SqpQp *qp){
 	int32 r;
 	int32 k;
@@ -235,6 +247,10 @@ static int a4sqp_qp_fill_matrix(const struct A4SqpCoreView *view, struct A4SqpQp
 	int32 *counts;
 	int32 *next;
 
+	if(!a4sqp_qp_valid_offsets(view->jac_row_start,view->n_rel,view->jac_nnz)
+		|| (view->jac_nnz && (!view->jac_col_index || !view->scaled_jac_value))){
+		return 1;
+	}
 	counts = A4SQP_NEW_ARRAY_OR_NULL(int32,qp->num_col);
 	next = A4SQP_NEW_ARRAY_OR_NULL(int32,qp->num_col);
 	if(counts == NULL || next == NULL){
@@ -245,13 +261,16 @@ static int a4sqp_qp_fill_matrix(const struct A4SqpCoreView *view, struct A4SqpQp
 	for(c = 0; c < qp->num_col; ++c){
 		counts[c] = 0;
 	}
-	for(r = 0; r < view->n_rel; ++r){
-		for(k = view->jac_row_start[r]; k < view->jac_row_start[r + 1]; ++k){
-			c = view->jac_col_index != NULL ? view->jac_col_index[k] : -1;
-			if(c >= 0){
-				++counts[c];
-			}
+	for(k = 0; k < view->jac_nnz; ++k){
+		c = view->jac_col_index[k];
+		if(c < 0 || c >= view->n_var || !isfinite(view->scaled_jac_value[k])){
+			A4SQP_FREE(counts);
+			A4SQP_FREE(next);
+			return 1;
 		}
+		++counts[c];
+	}
+	for(r = 0; r < view->n_rel; ++r){
 		++counts[view->n_var + 2 * r];
 		++counts[view->n_var + 2 * r + 1];
 	}
@@ -264,12 +283,10 @@ static int a4sqp_qp_fill_matrix(const struct A4SqpCoreView *view, struct A4SqpQp
 
 	for(r = 0; r < view->n_rel; ++r){
 		for(k = view->jac_row_start[r]; k < view->jac_row_start[r + 1]; ++k){
-			c = view->jac_col_index != NULL ? view->jac_col_index[k] : -1;
-			if(c >= 0){
-				int32 pos = next[c]++;
-				qp->a_index[pos] = r;
-				qp->a_value[pos] = view->scaled_jac_value[k];
-			}
+			c = view->jac_col_index[k];
+			int32 pos = next[c]++;
+			qp->a_index[pos] = r;
+			qp->a_value[pos] = view->scaled_jac_value[k];
 		}
 		c = view->n_var + 2 * r;
 		qp->a_index[next[c]] = r;
@@ -290,23 +307,21 @@ static int32 a4sqp_qp_count_hessian_nz(const struct A4SqpCoreView *view, const s
 	int32 col;
 	int32 row;
 	int32 nnz = 0;
-	if(view == NULL){
-		return 0;
-	}
-	if(
-		step_hess != NULL
-		&& step_hess->is_sparse
-		&& step_hess->start != NULL
-		&& step_hess->index != NULL
-		&& step_hess->value != NULL
-	){
+	if(step_hess && step_hess->is_sparse){
+		if(!a4sqp_qp_valid_offsets(step_hess->start,view->n_var,step_hess->nnz)
+			|| (step_hess->nnz && (!step_hess->index || !step_hess->value))) return -1;
+		for(int32 k = 0; k < step_hess->nnz; ++k){
+			if(step_hess->index[k] < 0 || step_hess->index[k] >= view->n_var
+				|| !isfinite(step_hess->value[k])) return -1;
+		}
 		return step_hess->nnz;
 	}
 	for(col = 0; col < view->n_var; ++col){
 		for(row = col; row < view->n_var; ++row){
 			real64 value = (step_hess != NULL && step_hess->dense != NULL)
-				? step_hess->dense[row * view->n_var + col]
+				? step_hess->dense[(size_t)row * view->n_var + col]
 				: (row == col ? 1.0 : 0.0);
+			if(!isfinite(value)) return -1;
 			if(fabs(value) > 1e-14){
 				++nnz;
 			}
@@ -326,13 +341,7 @@ static void a4sqp_qp_fill_hessian(
 	for(col = 0; col < qp->num_col; ++col){
 		qp->q_start[col] = nnz;
 		if(col < view->n_var){
-			if(
-				step_hess != NULL
-				&& step_hess->is_sparse
-				&& step_hess->start != NULL
-				&& step_hess->index != NULL
-				&& step_hess->value != NULL
-			){
+			if(step_hess && step_hess->is_sparse){
 				int32 k;
 				for(k = step_hess->start[col]; k < step_hess->start[col + 1]; ++k){
 					qp->q_index[nnz] = step_hess->index[k];
@@ -342,7 +351,7 @@ static void a4sqp_qp_fill_hessian(
 			}else{
 				for(row = col; row < view->n_var; ++row){
 					real64 value = (step_hess != NULL && step_hess->dense != NULL)
-						? step_hess->dense[row * view->n_var + col]
+						? step_hess->dense[(size_t)row * view->n_var + col]
 						: (row == col ? 1.0 : 0.0);
 					if(fabs(value) <= 1e-14){
 						continue;
@@ -357,6 +366,12 @@ static void a4sqp_qp_fill_hessian(
 	qp->q_start[qp->num_col] = nnz;
 }
 
+int a4sqp_qp_dimensions_fit(int32 n, int32 m, int32 jac_nnz){
+	return n >= 0 && m >= 0 && jac_nnz >= 0
+		&& (int64_t)n + 2LL*m < INT_MAX
+		&& (int64_t)jac_nnz + 2LL*m <= INT_MAX;
+}
+
 int a4sqp_qp_build_from_core_view_options(
 	struct A4SqpQp *qp,
 	const struct A4SqpCoreView *view,
@@ -368,7 +383,13 @@ int a4sqp_qp_build_from_core_view_options(
 	real64 elastic_penalty;
 	real64 feas_tol;
 	real64 objective_weight;
-	if(qp == NULL || view == NULL){
+	if(qp == NULL || view == NULL
+		|| !a4sqp_qp_dimensions_fit(view->n_var,view->n_rel,view->jac_nnz)){
+		return 1;
+	}
+	if(step_hess && step_hess->n != view->n_var) return 1;
+	if(step_hess && step_hess->dense && (!a4sqp_dense_square_fits(view->n_var)
+		|| a4sqp_hessian_lower_triangle_nnz(view->n_var) < 0)){
 		return 1;
 	}
 	trust_radius = options != NULL ? options->trust_radius : 0.0;
@@ -383,7 +404,7 @@ int a4sqp_qp_build_from_core_view_options(
 	qp->num_row = view->n_rel;
 	qp->num_nz = view->jac_nnz + 2 * view->n_rel;
 	qp->q_num_nz = a4sqp_qp_count_hessian_nz(view,step_hess);
-	if(a4sqp_qp_alloc(qp)){
+	if(qp->q_num_nz < 0 || a4sqp_qp_alloc(qp)){
 		a4sqp_qp_destroy(qp);
 		return 1;
 	}
@@ -593,7 +614,7 @@ static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 			break;
 		}
 	}
-	if(!has_finite_bound || qp->q_num_nz <= 0){
+	if(!has_finite_bound || qp->q_num_nz <= 0 || !a4sqp_dense_square_fits(n)){
 		return 1;
 	}
 	h = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)n * (size_t)n);
@@ -610,38 +631,38 @@ static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 			if(row < 0 || row >= n || !isfinite(value)){
 				goto fail;
 			}
-			h[row * n + i] += value;
+			h[(size_t)row * n + i] += value;
 			if(row != i){
-				h[i * n + row] += value;
+				h[(size_t)i * n + row] += value;
 			}
 		}
 	}
 	for(i = 0; i < n; ++i){
 		for(j = 0; j <= i; ++j){
-			real64 sum = h[i * n + j];
+			real64 sum = h[(size_t)i * n + j];
 			int32 p;
 			for(p = 0; p < j; ++p){
-				sum -= l[i * n + p] * l[j * n + p];
+				sum -= l[(size_t)i * n + p] * l[(size_t)j * n + p];
 			}
 			if(i == j){
 				if(sum <= fmax(tol,1e-14) || !isfinite(sum)){
 					goto fail;
 				}
-				l[i * n + j] = sqrt(sum);
+				l[(size_t)i * n + j] = sqrt(sum);
 			}else{
-				if(l[j * n + j] <= 0.0){
+				if(l[(size_t)j * n + j] <= 0.0){
 					goto fail;
 				}
-				l[i * n + j] = sum / l[j * n + j];
+				l[(size_t)i * n + j] = sum / l[(size_t)j * n + j];
 			}
 		}
 	}
 	for(i = 0; i < n; ++i){
 		real64 sum = -qp->col_cost[i];
 		for(j = 0; j < i; ++j){
-			sum -= l[i * n + j] * y[j];
+			sum -= l[(size_t)i * n + j] * y[j];
 		}
-		y[i] = sum / l[i * n + i];
+		y[i] = sum / l[(size_t)i * n + i];
 		if(!isfinite(y[i])){
 			goto fail;
 		}
@@ -649,9 +670,9 @@ static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 	for(i = n - 1; i >= 0; --i){
 		real64 sum = y[i];
 		for(j = i + 1; j < n; ++j){
-			sum -= l[j * n + i] * d[j];
+			sum -= l[(size_t)j * n + i] * d[j];
 		}
-		d[i] = sum / l[i * n + i];
+		d[i] = sum / l[(size_t)i * n + i];
 		if(!isfinite(d[i])){
 			goto fail;
 		}

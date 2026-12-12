@@ -9,6 +9,7 @@
 #include "asc_a4sqp_adapter.h"
 #include "asc_a4sqp_internal.h"
 
+#include <limits.h>
 #include <math.h>
 
 #include <ascend/system/relman.h>
@@ -102,7 +103,7 @@ static int a4sqp_view_alloc(struct A4SqpView *view){
 		view->scaled_rel_residual = A4SQP_NEW_ARRAY_OR_NULL(real64,view->n_rel);
 		view->scaled_rel_lower = A4SQP_NEW_ARRAY_OR_NULL(real64,view->n_rel);
 		view->scaled_rel_upper = A4SQP_NEW_ARRAY_OR_NULL(real64,view->n_rel);
-		view->jac_row_start = A4SQP_NEW_ARRAY_OR_NULL(int32,view->n_rel + 1);
+		view->jac_row_start = A4SQP_NEW_ARRAY_OR_NULL(int32,(size_t)view->n_rel + 1);
 		if(view->rel_sindex == NULL || view->relop == NULL || view->rel_kind == NULL
 			|| view->rel_residual == NULL || view->rel_lower == NULL
 			|| view->rel_upper == NULL || view->rel_nominal == NULL || view->rel_scale == NULL
@@ -232,6 +233,11 @@ static int a4sqp_view_capture_jacobian(struct A4SqpView *view, int safe, struct 
 		}
 		if(mapped_count > view->jac_max_row_nnz){
 			view->jac_max_row_nnz = mapped_count;
+		}
+		if(mapped_count > INT_MAX - nnz){
+			A4SQP_FREE(row_derivs);
+			A4SQP_FREE(row_vars);
+			return 1;
 		}
 		nnz += mapped_count;
 		view->jac_row_start[i + 1] = nnz;

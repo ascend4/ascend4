@@ -62,6 +62,9 @@ typedef A4SqpBool (*A4SqpEvalGCB)(
 	A4SqpUserDataPtr user_data
 );
 
+/* Fill all nele_jac coordinates when values is NULL. Otherwise write a
+ * finite value for every slot, including structural entries that are zero.
+ * Coordinates must be in range for the problem's index_style. */
 typedef A4SqpBool (*A4SqpEvalJacGCB)(
 	A4SqpIndex n,
 	A4SqpNumber *x,

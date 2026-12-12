@@ -23,6 +23,7 @@ extern "C" {
 #include "cutest.h"
 #include "cutest_routines.h"
 #include "solvers/a4sqp/a4sqp_c.h"
+#include "solvers/a4sqp/a4sqp_hessian.h"
 #include "solvers/a4sqp/a4sqp_lsq.h"
 
 void a4sqp_cutest_lsq_dim(int n, int *nres, int *max_row_nnz, int *status);
@@ -1162,7 +1163,7 @@ static A4SqpBool a4sqp_cutest_eval_jac_g(
 			&grad
 		);
 	}
-	if(status != 0 || nnzj > ctx->nele_jac){
+	if(status != 0 || nnzj != ctx->nele_jac){
 		return A4SQP_FALSE;
 	}
 	return A4SQP_TRUE;
@@ -1342,7 +1343,7 @@ static A4SqpBool a4sqp_cutest_recovery_curvature(
 ){
 	struct A4SqpCutestContext *ctx = userdata;
 	(void)new_x; (void)m; (void)lambda; (void)new_lambda;
-	if(nnz != n*(n+1)/2) return A4SQP_FALSE;
+	if(nnz < 0 || nnz != a4sqp_hessian_lower_triangle_nnz(n)) return A4SQP_FALSE;
 	if(values && factor != 0.0){
 		if(ctx->recovery_jacobian_calls >= A4SQP_RECOVERY_LIMIT) return A4SQP_FALSE;
 		int status = 0;
@@ -1393,7 +1394,7 @@ static A4SqpProblem a4sqp_cutest_recover_fit(struct A4SqpCutestContext *ctx,
 	if(!ctx->lsq_weights || !ctx->lsq_jac_dense) return NULL;
 	a4sqp_cutest_lsq_weights(count,ctx->lsq_weights,&err);
 	if(err) return NULL;
-	A4SqpProblem retry = CreateA4SqpProblem(ctx->n,xl,xu,ctx->m,gl,gu,ctx->nele_jac,ctx->n*(ctx->n+1)/2,1,
+	A4SqpProblem retry = CreateA4SqpProblem(ctx->n,xl,xu,ctx->m,gl,gu,ctx->nele_jac,a4sqp_hessian_lower_triangle_nnz(ctx->n),1,
 		a4sqp_cutest_eval_f,a4sqp_cutest_eval_g,a4sqp_cutest_eval_grad_f,a4sqp_cutest_eval_jac_g,
 		a4sqp_cutest_recovery_curvature);
 	if(!retry) return NULL;

@@ -94,6 +94,9 @@ A4SQP_CORE_EXPORT int a4sqp_qp_highs_spike(struct A4SqpQpSpikeResult *result);
 
 A4SQP_CORE_EXPORT void a4sqp_qp_init(struct A4SqpQp *qp);
 A4SQP_CORE_EXPORT void a4sqp_qp_destroy(struct A4SqpQp *qp);
+/* Include the two elastic columns per row and the final column offset. */
+int a4sqp_qp_dimensions_fit(int32 n, int32 m, int32 jac_nnz);
+
 int a4sqp_qp_build_from_core_view_options(
 	struct A4SqpQp *qp,
 	const struct A4SqpCoreView *view,
