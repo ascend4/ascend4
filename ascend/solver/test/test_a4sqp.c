@@ -1297,6 +1297,55 @@ static void test_a4sqp_view_reuse(void){
 	(void)Asc_DynamicUnLoad(lib);
 }
 
+static void test_a4sqp_option_table(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	typedef A4SqpIndex (*count_fn)(void);
+	typedef A4SqpBool (*info_fn)(A4SqpIndex,struct A4SqpOptionInfo *);
+	count_fn count = (count_fn)Asc_DynamicFunction(lib,"GetA4SqpOptionCount");
+	info_fn info = (info_fn)Asc_DynamicFunction(lib,"GetA4SqpOptionInfo");
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	a4sqp_add_num_option_fn set_num = (a4sqp_add_num_option_fn)Asc_DynamicFunction(lib,"AddA4SqpNumOption");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	CU_ASSERT_FATAL(count && info && create && release && set_int && set_num && set_str);
+	double lower = 0, upper = 2;
+	A4SqpProblem p = create(1,&lower,&upper,0,NULL,NULL,0,0,0,
+		&a4sqp_c_smoke_eval_f,NULL,&a4sqp_c_smoke_eval_grad_f,NULL,NULL);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+	CU_ASSERT_EQUAL(count(),A4SQP_PARAM_COUNT - A4SQP_PARAM_CORE_BASE);
+	for(int i = 0; i < count(); ++i){
+		struct A4SqpOptionInfo opt;
+		CU_ASSERT_FATAL(info(i,&opt));
+		if(!opt.problem_option)continue;
+		char *key = (char *)opt.keyword;
+		if(opt.type == A4SqpOptionString){
+			CU_ASSERT(set_str(p,key,(char *)opt.default_string));
+			CU_ASSERT(!set_str(p,key,"INVALID"));
+		}else if(opt.type == A4SqpOptionNumber){
+			CU_ASSERT(set_num(p,key,opt.default_number));
+			CU_ASSERT(!set_num(p,key,NAN));
+		}else{
+			CU_ASSERT(set_int(p,key,(int)opt.default_number));
+			CU_ASSERT(!set_num(p,key,1.0));
+		}
+	}
+	CU_ASSERT(set_str(p,"hessian_approximation","limited-memory"));
+	CU_ASSERT(!set_str(p,"hessian","exact"));
+	CU_ASSERT(set_str(p,"exact_lagrangian_multipliers","SIGNED_ROW_DUAL"));
+	CU_ASSERT(set_str(p,"reduced_gradient_polish_mode","AUTO"));
+	CU_ASSERT(set_int(p,"print_level",0));
+	CU_ASSERT(set_num(p,"constr_viol_tol",1e-8));
+	CU_ASSERT(set_num(p,"filter_margin",0.9999999));
+	CU_ASSERT(!set_num(p,"filter_margin",1));
+	CU_ASSERT(set_num(p,"elastic_penalty",500));
+	CU_ASSERT(!set_num(p,"elastic_penalty_max",499));
+	CU_ASSERT(set_num(p,"elastic_penalty_max",500));
+	release(p);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 static void test_a4sqp_register(void){
 	const SlvFunctionsT *solver;
 	int solver_index;
@@ -3123,6 +3172,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 #define TESTS(T) \
 	T(a4sqp_register) \
 	T(a4sqp_view_reuse) \
+	T(a4sqp_option_table) \
 	T(a4sqp_qp_highs_spike) \
 	T(a4sqp_hessian_dimensions) \
 	T(a4sqp_jacobian_validation) \
