@@ -460,6 +460,26 @@ The IDA wrapper now has a lightweight opt-in event trace:
 This is still developer-oriented rather than polished user-facing output, but
 it is already useful for diagnosing event-iteration and reconfiguration bugs.
 
+### 5. IDA reporting and event times
+
+The IDA driver advances with `IDA_ONE_STEP` toward the final time of the
+run. A step can span several requested reports. `IDAGetDky` supplies the
+state and its derivative at each of those times. The first requested
+report after the start no longer sets the scale for consistent initial
+conditions or the starting step.
+
+On a root return, the driver emits scheduled samples up to and including
+the root using the incoming trajectory. It then installs the returned
+root state and runs the existing event iteration. The reporter can see
+additional microstates at that same time, including the consistent state
+after restart. A later sample always uses the outgoing trajectory, even
+if it is less than `1e-4` time units away. A root at the final time still
+settles the model without requiring a further sample.
+
+These event rules apply to ordinary integration with either backend.
+[Forward sensitivity requests](solvers/ida/SENSITIVITY.md) currently
+require a smooth model with no boundary or guard roots.
+
 ## Current Polish Gaps
 
 - event/microstate output is now available through the CLI path, but `all`

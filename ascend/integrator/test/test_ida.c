@@ -2105,6 +2105,298 @@ static void test_sparse_incidence_switch(void){
 extern int ida_load_rellist(IntegratorSystem *);
 extern int ida_reinit_integrator(IntegratorSystem *, void *, realtype);
 
+/* A single accepted step can supply several reports. Check the budget
+ * between samples and the ordinal within a nonzero-index subrange. */
+typedef struct {
+	long first, count;
+	struct Instance *x;
+} IdaReports;
+
+static int ida_check_report(IntegratorSystem *sys){
+	IdaReports *r = sys->clientdata;
+	double t = integrator_get_t(sys);
+	CU_ASSERT(integrator_getcurrentstep(sys) == r->count);
+	CU_ASSERT(t == samplelist_get(sys->samples, r->first + r->count));
+	CU_ASSERT_DOUBLE_EQUAL(RealAtomValue(r->x), t, 1e-12);
+	++r->count;
+	return 0;
+}
+
+static void test_report_times(void){
+	IdaTestSystem test;
+	IntegratorReporter reporter = test_ida_reporter;
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity.a4c", "ida_sensitivity_forcing", 0, &test));
+	IntegratorSystem *sys = test.integ;
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	IdaReports reports = {1, 0, ida_child(root, "x")};
+	SetRealAtomValue(ida_child(root, "d"), 0, 0); /* x' = 1 */
+	CU_ASSERT_FATAL(!integrator_analyse(sys));
+	ida_configure_runtime(sys, -0.125, 0.625, 6);
+	const double grid[] = {-0.125, 0, 1e-9, 2e-9, 0.125, 0.25, 0.5};
+	for(int i = 0; i < 7; ++i) samplelist_set(sys->samples, i, grid[i]);
+	integrator_set_stepzero(sys, 0.125);
+	integrator_set_maxstep(sys, 0.125);
+	integrator_set_maxsubsteps(sys, 1);
+	reporter.write_obs = ida_check_report;
+	integrator_set_reporter(sys, &reporter);
+	sys->clientdata = &reports;
+	CU_ASSERT(0 == integrator_solve(sys, 1, 5));
+	CU_ASSERT(reports.count == 5);
+
+	/* The remaining interval needs two steps. No final row on failure. */
+	reports.first = 5;
+	reports.count = 0;
+	CU_ASSERT(0 != integrator_solve(sys, 5, 6));
+	CU_ASSERT(reports.count == 1);
+	sys->clientdata = NULL;
+	ida_free_runtime(sys);
+	ida_cleanup(&test);
+}
+
+static void test_forward_backend(void){
+	IdaTestSystem test;
+	char version[160];
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity.a4c", "ida_sensitivity", 0, &test));
+	CU_ASSERT_FATAL(0 == integrator_get_version("IDA", version, sizeof(version)));
+	CU_ASSERT(!SLV_PARAM_BOOL(&test.integ->params, IDA_PARAM_DIAGNOSTICS));
+	SLV_PARAM_BOOL(&test.integ->params, IDA_PARAM_DIAGNOSTICS) = TRUE;
+	CU_ASSERT(0 == integrator_analyse(test.integ));
+#ifdef ASC_IDA_USE_IDAS
+	CU_ASSERT_PTR_NOT_NULL(strstr(version, "backend IDAS;"));
+	CU_ASSERT(integrator_has_forward_sensitivities(test.integ));
+#else
+	CU_ASSERT_PTR_NOT_NULL(strstr(version, "backend IDA;"));
+	CU_ASSERT(!integrator_has_forward_sensitivities(test.integ));
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(test.integ, 0, 4, NULL));
+#endif
+	ida_cleanup(&test);
+}
+
+#ifdef ASC_IDA_USE_IDAS
+static void forward_setup(IntegratorSystem *sys){
+	SLV_PARAM_REAL(&sys->params, IDA_PARAM_RTOL) = 1e-9;
+	SLV_PARAM_REAL(&sys->params, IDA_PARAM_ATOL) = 1e-11;
+	SLV_PARAM_BOOL(&sys->params, IDA_PARAM_ATOLVECT) = FALSE;
+	CU_ASSERT_FATAL(0 == integrator_analyse(sys));
+	ida_configure_runtime(sys, 0, 1, 4);
+	integrator_set_stepzero(sys, 0);
+}
+
+static void forward_decay(int initial){
+	IdaTestSystem test;
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity.a4c",
+			initial ? "ida_sensitivity_initial" : "ida_sensitivity", 0, &test));
+	IntegratorSystem *sys = test.integ;
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	struct Instance *x = ida_child(root, "x"), *z = ida_child(root, "z");
+	struct Instance *params[] = {ida_child(root, "rate"), ida_child(root, "m"),
+			initial ? ida_child(root, "u") : NULL};
+	struct Instance *out[] = {z, x};
+	IntegratorSensitivityRequest q = {initial ? 3 : 2, !initial, 2, params, &x, out};
+	forward_setup(sys);
+	IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 4, &q);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	CU_ASSERT_FATAL(r->n_samples == 5 && r->n_outputs == 2 && r->n_inputs == 3);
+	for(int i = 0; i < 5; ++i){
+		double t = 0.25 * i, e = exp(-2*t), y = 1.5625 * e;
+		double dxdk = -t * y / 1.5, dxdm = 2 * t * y / 1.5;
+		double dxdu = initial ? 2.5 * e : e;
+		double *a = r->values + 6 * i;
+		CU_ASSERT_DOUBLE_EQUAL(r->times[i], t, 1e-14);
+		CU_ASSERT_DOUBLE_EQUAL(a[0], y + 3 * dxdk, 2e-7);
+		CU_ASSERT_DOUBLE_EQUAL(a[1], 3 * dxdm, 2e-7);
+		CU_ASSERT_DOUBLE_EQUAL(a[2], 3 * dxdu, 2e-7);
+		CU_ASSERT_DOUBLE_EQUAL(a[3], dxdk, 2e-7);
+		CU_ASSERT_DOUBLE_EQUAL(a[4], dxdm, 2e-7);
+		CU_ASSERT_DOUBLE_EQUAL(a[5], dxdu, 2e-7);
+	}
+	CU_ASSERT_DOUBLE_EQUAL(RealAtomValue(x), 1.5625 * exp(-2), 2e-7);
+	CU_ASSERT_DOUBLE_EQUAL(RealAtomValue(z), 3 * 1.5625 * exp(-2), 2e-7);
+	integrator_free_sensitivities(r);
+	ida_free_runtime(sys);
+	ida_cleanup(&test);
+}
+
+static void test_forward_prescribed(void){ forward_decay(0); }
+static void test_forward_initial(void){ forward_decay(1); }
+
+static void test_forward_rejections(void){
+	IdaTestSystem test;
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity.a4c", "ida_sensitivity", 0, &test));
+	IntegratorSystem *sys = test.integ;
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	struct Instance *x = ida_child(root, "x"), *z = ida_child(root, "z");
+	struct Instance *k = ida_child(root, "k"), *t = ida_child(root, "t");
+	struct Instance *alias[] = {k, ida_child(root, "rate")};
+	IntegratorSensitivityRequest q = {1, 0, 1, &k, NULL, &x};
+	forward_setup(sys);
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, NULL));
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 5, &q));
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 1, 4, &q));
+	samplelist_set(sys->samples, 2, 0.25);
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	samplelist_set(sys->samples, 2, 0.5);
+	q.n_parameters = 0;
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	q.n_parameters = 2;
+	q.parameters = alias;
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	q.n_parameters = 1;
+	q.parameters = &x;
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	q.parameters = &t;
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	q.parameters = &k;
+	q.outputs = &k;
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	q.outputs = &x;
+	q.n_initial = 1;
+	q.initial_states = &z;
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	q.n_initial = 0;
+	ida_set_char_option(sys, "calcic", "Y");
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	ida_set_char_option(sys, "calcic", "NONE");
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	ida_set_char_option(sys, "calcic", "YA_YDP");
+	CU_ASSERT_DOUBLE_EQUAL(RealAtomValue(t), 0, 0);
+
+	/* Fail after IDAS has allocated its vectors, then retry on a subrange. */
+	integrator_set_maxsubsteps(sys, 1);
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	CU_ASSERT_PTR_NULL(integrator_ida_enginedata(sys)->sens);
+	integrator_set_maxsubsteps(sys, 1000);
+	SetRealAtomValue(t, 0.25, 0);
+	SetRealAtomValue(x, 1, 0);
+	IntegratorSensitivityResult *r = integrator_solve_forward(sys, 1, 3, &q);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	CU_ASSERT_FATAL(r->n_samples == 3);
+	CU_ASSERT_DOUBLE_EQUAL(r->times[0], 0.25, 1e-14);
+	CU_ASSERT_DOUBLE_EQUAL(r->times[2], 0.75, 1e-14);
+	CU_ASSERT_DOUBLE_EQUAL(r->values[2], -exp(-1) / 3, 2e-7);
+	integrator_free_sensitivities(r);
+	CU_ASSERT_PTR_NULL(integrator_ida_enginedata(sys)->sens);
+
+	/* Ordinary continuation must not reuse the previous request. */
+	CU_ASSERT(0 == integrator_solve(sys, 3, 4));
+	CU_ASSERT_DOUBLE_EQUAL(RealAtomValue(x), exp(-1.5), 2e-7);
+	ida_free_runtime(sys);
+	ida_cleanup(&test);
+}
+
+static void test_forward_boundary(void){
+	IdaTestSystem test;
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/reinit.a4c", "ida_reinit_reflect", 1, &test));
+	IntegratorSystem *sys = test.integ;
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	struct Instance *y = ida_child(root, "y"), *m = ida_child(root, "m");
+	IntegratorSensitivityRequest q = {1, 0, 1, &m, NULL, &y};
+	CU_ASSERT_FATAL(0 == integrator_analyse(sys));
+	ida_configure_runtime(sys, 0, 3, 60);
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 60, &q));
+	CU_ASSERT_DOUBLE_EQUAL(integrator_get_t(sys), 0, 0);
+	CU_ASSERT(0 == integrator_solve(sys, 0, 60));
+	CU_ASSERT(RealAtomValue(ida_child(root, "t_last_event")) > 0);
+	ida_free_runtime(sys);
+	ida_cleanup(&test);
+}
+
+static void test_forward_initial_retry(void){
+	IdaTestSystem test;
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity.a4c", "ida_sensitivity_nonlinear", 0, &test));
+	IntegratorSystem *sys = test.integ;
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	struct Instance *x = ida_child(root, "x"), *u = ida_child(root, "u");
+	IntegratorSensitivityRequest q = {1, 1, 1, &u, &x, &x};
+	forward_setup(sys);
+	/* INITIAL determines x. It cannot also be a prescribed input. */
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	q.n_initial = 0;
+	/* x^2 = u at u = x = 0 has a solution but no finite derivative. */
+	SetRealAtomValue(ida_child(root, "a"), 0, 0);
+	SetRealAtomValue(u, 0, 0);
+	SetRealAtomValue(x, 0, 0);
+	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+	CU_ASSERT(!sys->initial_mode_prepared);
+	CU_ASSERT_PTR_NULL(integrator_ida_enginedata(sys)->sens);
+	SetRealAtomValue(u, 1, 0);
+	SetRealAtomValue(x, 1, 0);
+	IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 4, &q);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	CU_ASSERT_DOUBLE_EQUAL(r->values[0], 0.5, 2e-7);
+	CU_ASSERT_DOUBLE_EQUAL(r->values[4], 0.5 * exp(-0.7), 2e-7);
+	integrator_free_sensitivities(r);
+	ida_free_runtime(sys);
+	ida_cleanup(&test);
+}
+
+static void test_forward_oscillator(void){
+	IdaTestSystem test;
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/shm.a4c", "shm", 0, &test));
+	IntegratorSystem *sys = test.integ;
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	struct Instance *initial[] = {ida_child(root, "v"), ida_child(root, "x")};
+	struct Instance *out[] = {initial[1], initial[0]};
+	IntegratorSensitivityRequest q = {0, 2, 2, NULL, initial, out};
+	forward_setup(sys);
+	IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 4, &q);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	for(int i = 0; i < 5; ++i){
+		double t = 0.25 * i;
+		double *a = r->values + i * 4;
+		CU_ASSERT_DOUBLE_EQUAL(a[0], sin(t), 2e-7);
+		CU_ASSERT_DOUBLE_EQUAL(a[1], cos(t), 2e-7);
+		CU_ASSERT_DOUBLE_EQUAL(a[2], cos(t), 2e-7);
+		CU_ASSERT_DOUBLE_EQUAL(a[3], -sin(t), 2e-7);
+	}
+	integrator_free_sensitivities(r);
+	ida_free_runtime(sys);
+	ida_cleanup(&test);
+}
+
+static void test_forward_forcing(void){
+	IdaTestSystem test;
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity.a4c", "ida_sensitivity_forcing", 0, &test));
+	IntegratorSystem *sys = test.integ;
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	struct Instance *x = ida_child(root, "x");
+	struct Instance *params[] = {ida_child(root, "a"), ida_child(root, "b"),
+			ida_child(root, "c"), ida_child(root, "d")};
+	IntegratorSensitivityRequest q = {4, 0, 1, params, NULL, &x};
+	forward_setup(sys);
+	IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 4, &q);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	for(int i = 0; i < 5; ++i){
+		for(int j = 0; j < 4; ++j){
+			double expected = pow(i * 0.25, j + 1) / (j + 1);
+			CU_ASSERT_DOUBLE_EQUAL(r->values[i * 4 + j], expected, 2e-7);
+		}
+	}
+	integrator_free_sensitivities(r);
+	/* A linear nominal trajectory still has curved sensitivities. IDAS
+	   can remain at low order here, requiring more internal steps. */
+	SetRealAtomValue(params[3], 0, 0);
+	SetRealAtomValue(x, 0, 0);
+	integrator_set_t(sys, 0);
+	SLV_PARAM_REAL(&sys->params, IDA_PARAM_RTOL) = 1e-6;
+	SLV_PARAM_REAL(&sys->params, IDA_PARAM_ATOL) = 1e-8;
+	integrator_set_maxsubsteps(sys, 10000);
+	r = integrator_solve_forward(sys, 0, 4, &q);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	for(int j = 0; j < 4; ++j){
+		CU_ASSERT_DOUBLE_EQUAL(r->values[16 + j], 1.0 / (j + 1), 1.5e-4);
+	}
+	integrator_free_sensitivities(r);
+	ida_free_runtime(sys);
+	ida_cleanup(&test);
+}
+
+#define FORWARD_TESTS(T) T(forward_prescribed) T(forward_initial) T(forward_rejections) \
+		T(forward_boundary) T(forward_initial_retry) T(forward_oscillator) T(forward_forcing)
+#else
+#define FORWARD_TESTS(T)
+#endif
+
 static void test_auto_policy(void){
     CU_ASSERT(!ida_auto_use_klu(63, 63));
     CU_ASSERT(ida_auto_use_klu(64, 64));
@@ -2377,7 +2669,7 @@ static void test_sparse_entries(void){
 #else
 #define INTERNAL_KLU_TESTS(T)
 #endif
-#define INTERNAL_IDA_TESTS(T) T(resize_rejected) T(klu_unsupported) \
+#define INTERNAL_IDA_TESTS(T) T(forward_backend) T(report_times) FORWARD_TESTS(T) T(resize_rejected) T(klu_unsupported) \
     T(auto_policy) T(auto_small) T(auto_switch) T(auto_finite_difference) T(auto_dense_override) INTERNAL_KLU_TESTS(T)
 #else
 #define INTERNAL_IDA_TESTS(T)

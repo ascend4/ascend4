@@ -24,6 +24,7 @@
 
 #include <string>
 #include <map>
+#include <memory>
 #include <vector>
 
 #include "config.h"
@@ -39,6 +40,17 @@ const int IDA = INTEG_IDA;
 #include "units.h"
 #include "integratorreporter.h"
 #include "variable.h"
+
+/** Sampled Jacobians in base units. Copies share an immutable result whose
+    lifetime is independent of the model, reporter and integrator. */
+class ForwardSensitivities{
+	friend class Integrator;
+	std::shared_ptr<IntegratorSensitivityResult> result;
+	explicit ForwardSensitivities(IntegratorSensitivityResult *);
+public:
+	std::vector<double> getTimes() const;
+	std::vector<std::vector<double> > getMatrix(long sample) const;
+};
 
 class Integrator{
 	friend class IntegratorReporterCxx;
@@ -65,6 +77,8 @@ public:
 
 	void setLinearTimesteps(UnitsM units, double start, double end, unsigned long num);
 	void setLogTimesteps(UnitsM units, double start, double end, unsigned long num);
+	/** Explicit, strictly increasing sample times in base units. */
+	void setTimesteps(UnitsM units, const std::vector<double> &values);
 	void clearObservedInstances();
 	void addObservedInstance(const Instanc &inst);
 	long getNumObservedItems();
@@ -77,6 +91,12 @@ public:
 
 	void findIndependentVar(); /**< find the independent variable (must not presume a certain choice of integration engine) */
 	void analyse();
+	bool hasForwardSensitivities() const;
+	/** For each sample, rows are outputs and columns are parameters followed
+	    by independently prescribed initial states, all in caller order. */
+	ForwardSensitivities solveWithSensitivities(const std::vector<Instanc> &parameters,
+			const std::vector<Instanc> &outputs,
+			const std::vector<Instanc> &initialStates = std::vector<Instanc>());
 	void solve();
 
 	/** write out a named matrix associated with the integrator, if possible. type can be NULL for the default matrix. */
@@ -92,6 +112,7 @@ public:
 protected:
 	IntegratorSystem *getInternalType();
 private:
+	void prepareSolve();
 	Simulation &simulation;
 	SampleList *samplelist;
 	IntegratorSystem *blsys;

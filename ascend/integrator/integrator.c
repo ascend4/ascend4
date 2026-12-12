@@ -24,6 +24,8 @@
 */
 #include <time.h>
 #include <string.h>
+#include <limits.h>
+#include <stdint.h>
 
 #include <ascend/general/panic.h>
 #include <ascend/general/ascMalloc.h>
@@ -993,6 +995,7 @@ const IntegratorInternals *integrator_get_engine(const IntegratorSystem *sys){
 	@TODO rename this, bad choice/confusing name.
 */
 void integrator_free_engine(IntegratorSystem *sys){
+	sys->solve_forward = NULL;
 	if(sys->engine==INTEG_UNKNOWN)return;
 	if(sys->enginedata){
 		if(sys->internals){
@@ -1278,6 +1281,11 @@ int integrator_has_initial_relations(IntegratorSystem *sys){
 }
 
 int integrator_initialise_with_solver(IntegratorSystem *sys, int solver_index){
+	return integrator_initialise_with_hook(sys, solver_index, NULL);
+}
+
+int integrator_initialise_with_hook(IntegratorSystem *sys, int solver_index,
+		IntegratorInitialiseFn *on_converged){
 	struct Instance *root;
 	slv_system_t system;
 	SlvClientToken saved_client;
@@ -1354,6 +1362,8 @@ int integrator_initialise_with_solver(IntegratorSystem *sys, int solver_index){
 		if(result || !status.ok || !status.converged){
 			integrator_report_initial_status_failure(&status, 0);
 			result = 6;
+		}else if(on_converged && on_converged(sys)){
+			result = 7;
 		}
 	}
 
@@ -2134,6 +2144,54 @@ int integrator_solve(IntegratorSystem *sys, long i0, long i1){
 	}
 
 	return (sys->internals->solvefn)(sys,start_index,finish_index);
+}
+
+int integrator_has_forward_sensitivities(const IntegratorSystem *sys){
+	return sys && sys->solve_forward != NULL;
+}
+
+void integrator_free_sensitivities(IntegratorSensitivityResult *r){
+	if(!r) return;
+	ASC_FREE(r->values);
+	ASC_FREE(r->times);
+	ASC_FREE(r);
+}
+
+IntegratorSensitivityResult *integrator_solve_forward(IntegratorSystem *sys,
+		long i0, long i1, const IntegratorSensitivityRequest *q){
+	IntegratorSensitivityResult *r;
+	size_t samples, inputs;
+	if(!integrator_has_forward_sensitivities(sys)){
+		ERROR_REPORTER_HERE(ASC_USER_ERROR,"This integrator does not support forward sensitivities");
+		return NULL;
+	}
+	if(!q || q->n_parameters < 0 || q->n_initial < 0 || q->n_outputs <= 0
+			|| q->n_parameters > INT_MAX - q->n_initial
+			|| q->n_parameters + q->n_initial == 0
+			|| (q->n_parameters && !q->parameters) || (q->n_initial && !q->initial_states)
+			|| !q->outputs || sys->n_y <= 0 || !sys->samples || !sys->reporter
+			|| i0 < 0 || i1 <= i0 || i1 >= INT_MAX || i1 >= integrator_getnsamples(sys)){
+		ERROR_REPORTER_HERE(ASC_USER_ERROR,"Invalid forward sensitivity request, analysis or sample range");
+		return NULL;
+	}
+	samples = (size_t)(i1 - i0) + 1;
+	inputs = q->n_parameters + q->n_initial;
+	if(samples > SIZE_MAX / sizeof(double) / inputs / q->n_outputs){
+		ERROR_REPORTER_HERE(ASC_USER_ERROR,"Sensitivity result is too large");
+		return NULL;
+	}
+	r = ASC_NEW_CLEAR(IntegratorSensitivityResult);
+	if(!r) return NULL;
+	r->n_samples = samples;
+	r->n_inputs = (int)inputs;
+	r->n_outputs = q->n_outputs;
+	r->times = ASC_NEW_ARRAY(double, samples);
+	r->values = ASC_NEW_ARRAY(double, samples * inputs * q->n_outputs);
+	if(!r->times || !r->values || sys->solve_forward(sys, i0, i1, q, r)){
+		integrator_free_sensitivities(r);
+		return NULL;
+	}
+	return r;
 }
 
 /*---------------------------------------------------------------

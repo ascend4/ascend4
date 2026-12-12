@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <sstream>
 #include <cmath>
+#include <climits>
 using namespace std;
 
 // #define DESTROY_DEBUG
@@ -152,42 +153,82 @@ Integrator::analyse(){
 	}
 }
 
-/**
-	@TODO what about root detection?
-
-	Integrate the function for the timesteps specified.
-
-	Method will throw a runtime_error if integrator_solve returns error (non zero)
-
-	@TODO does simulation.processVarStatus work for integrators like IDA???
-*/
 void
-Integrator::solve(){
-	// clear previous values and reserve space for new ones in order to avoid memory reallocation
-	obs.clear();
-	obs.reserve((unsigned long) getNumSteps());
-
-	// check the integration limits
-	// trigger of the solution process
-	// report errors?
-
-	assert(samplelist!=NULL);
-	assert(samplelist->ns>0);
-
+Integrator::prepareSolve(){
+	if(!samplelist || samplelist_length(samplelist) < 2){
+		throw runtime_error("Integration requires at least two sample times");
+	}
 	if(blsys->reporter==NULL){
 		throw runtime_error("No reporter has been assigned to the integrator");
 	}
-
 	assert(blsys->clientdata!=NULL);
+	obs.clear();
+	obs.reserve((unsigned long) getNumSteps());
+}
 
-	int res;
-	res = integrator_solve(blsys, 0, samplelist_length(samplelist)-1);
+void
+Integrator::solve(){
+	prepareSolve();
+	int res = integrator_solve(blsys, 0, samplelist_length(samplelist)-1);
 
 	if(res){
 		stringstream ss;
 		ss << "Failed integration (integrator_solve returned " << res << ")";
 		throw runtime_error(ss.str());
 	}
+}
+
+bool
+Integrator::hasForwardSensitivities() const{
+	return integrator_has_forward_sensitivities(blsys);
+}
+
+static vector<Instance *> sensitivityInstances(const vector<Instanc> &instances){
+	if(instances.size() > INT_MAX) throw range_error("Too many sensitivity instances");
+	vector<Instance *> raw;
+	raw.reserve(instances.size());
+	for(const auto &inst : instances) raw.push_back(inst.getInternalType());
+	return raw;
+}
+
+ForwardSensitivities
+Integrator::solveWithSensitivities(const vector<Instanc> &parameters,
+		const vector<Instanc> &outputs, const vector<Instanc> &initialStates){
+	if(!hasForwardSensitivities()){
+		throw runtime_error("Forward sensitivities require the IDA integrator built with IDAS");
+	}
+	prepareSolve();
+	auto p = sensitivityInstances(parameters);
+	auto x = sensitivityInstances(initialStates);
+	auto out = sensitivityInstances(outputs);
+	IntegratorSensitivityRequest request = {
+		(int)p.size(), (int)x.size(), (int)out.size(), p.data(), x.data(), out.data()
+	};
+	auto r = integrator_solve_forward(blsys, 0, samplelist_length(samplelist)-1, &request);
+	if(!r) throw runtime_error("Forward sensitivity integration failed");
+	return ForwardSensitivities(r);
+}
+
+ForwardSensitivities::ForwardSensitivities(IntegratorSensitivityResult *r)
+		: result(r, integrator_free_sensitivities){}
+
+vector<double>
+ForwardSensitivities::getTimes() const{
+	return vector<double>(result->times, result->times + result->n_samples);
+}
+
+vector<vector<double> >
+ForwardSensitivities::getMatrix(long sample) const{
+	if(sample < 0 || (unsigned long)sample >= result->n_samples){
+		throw range_error("Invalid sensitivity sample index");
+	}
+	vector<vector<double> > rows;
+	rows.reserve(result->n_outputs);
+	const double *row = result->values + (size_t)sample * result->n_outputs * result->n_inputs;
+	for(int i = 0; i < result->n_outputs; ++i, row += result->n_inputs){
+		rows.emplace_back(row, row + result->n_inputs);
+	}
+	return rows;
 }
 
 void
@@ -257,48 +298,51 @@ Integrator::getName() const{
 	return I->name;
 }
 
-/**
-	@TODO what about conversion factors? Is an allowance being made?
-*/
+/* Use the caller's exact endpoints. Accumulating increments can move
+ * the stop time and hence change the solver's initial step estimate. */
 void
 Integrator::setLinearTimesteps(UnitsM units, double start, double end, unsigned long num){
-	if(samplelist!=NULL){
-		ASC_FREE(samplelist);
+	if(num == 0 || num >= INT_MAX) throw runtime_error("Invalid number of intervals");
+	vector<double> values(num + 1);
+	values.front() = start;
+	for(unsigned long i = 1; i < num; ++i){
+		values[i] = start + (end - start) * (double(i) / num);
 	}
-	const dim_type *d = units.getDimensions().getInternalType();
-	samplelist = samplelist_new(num+1, d);
-	double val = start;
-	double inc = (end-start)/(num);
-	for(unsigned long i=0;i<=num;++i){
-		samplelist_set(samplelist,i,val);
-		val += inc;
-	}
-	integrator_set_samples(blsys,samplelist);
+	values.back() = end;
+	setTimesteps(units, values);
 }
 
-/**
-	@TODO what about conversion factors? Is an allowance being made?
-*/
 void
 Integrator::setLogTimesteps(UnitsM units, double start, double end, unsigned long num){
-	if(samplelist!=NULL){
-		ASC_FREE(samplelist);
+	if(num == 0 || num >= INT_MAX) throw runtime_error("Invalid number of intervals");
+	if(!(start > 0 && end > start)) throw runtime_error("Logarithmic times require 0 < start < end");
+	vector<double> values(num + 1);
+	values.front() = start;
+	const double base = log(start), span = log(end) - base;
+	for(unsigned long i = 1; i < num; ++i){
+		values[i] = exp(base + span * (double(i) / num));
 	}
-	const dim_type *d = units.getDimensions().getInternalType();
+	values.back() = end;
+	setTimesteps(units, values);
+}
 
-	if(start<=0)throw runtime_error("starting timestep needs to be > 0");
-	if(end<=0)throw runtime_error("end timestep needs to be > 0");
-	if(end <= start)throw runtime_error("end timestep needs to be > starting timestep");
-
-	samplelist = samplelist_new(num+1, d);
-	double val = start;
-	double inc = exp((log(end)-log(start))/num);
-	for(unsigned long i=0;i<=num;++i){
-		samplelist_set(samplelist,i,val);
-		// CONSOLE_DEBUG("samplelist[%lu] = %f",i,val);
-		val *= inc;
+void
+Integrator::setTimesteps(UnitsM units, const vector<double> &values){
+	if(values.size() < 2 || values.size() > INT_MAX){
+		throw runtime_error("Expected between two and INT_MAX sample times");
 	}
-	integrator_set_samples(blsys,samplelist);
+	for(size_t i = 0; i < values.size(); ++i){
+		if(!isfinite(values[i]) || (i && values[i] <= values[i-1])){
+			throw runtime_error("Sample times must be finite and strictly increasing");
+		}
+	}
+	/* Keep the previous list usable if the new grid is invalid. */
+	SampleList *next = samplelist_new(values.size(), units.getDimensions().getInternalType());
+	if(!next) throw runtime_error("Unable to allocate sample times");
+	for(size_t i = 0; i < values.size(); ++i) samplelist_set(next, i, values[i]);
+	integrator_set_samples(blsys, next);
+	if(samplelist) samplelist_free(samplelist);
+	samplelist = next;
 }
 
 vector<double>

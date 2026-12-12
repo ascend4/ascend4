@@ -238,6 +238,29 @@ typedef struct IntegratorInternalsStruct{
 	const char *name;
 } IntegratorInternals;
 
+/** Ordered, borrowed instance lists for one forward sensitivity solve.
+    The first columns are fixed real parameters. The remaining columns are
+    independently prescribed initial values of differential states. */
+typedef struct IntegratorSensitivityRequest{
+  int n_parameters, n_initial, n_outputs;
+  struct Instance *const *parameters;
+  struct Instance *const *initial_states;
+  struct Instance *const *outputs;
+} IntegratorSensitivityRequest;
+
+/** Each sample has an n_outputs by n_inputs row-major Jacobian, in ASCEND
+    base units. The first sample contains derivatives of the consistent
+    initial values. No pointers into the model or the engine are retained. */
+typedef struct IntegratorSensitivityResult{
+  unsigned long n_samples;
+  int n_inputs, n_outputs;
+  double *times;
+  double *values; /**< values[(sample * n_outputs + output) * n_inputs + input] */
+} IntegratorSensitivityResult;
+
+typedef int IntegratorSolveForwardFn(struct IntegratorSystemStruct *, long, long,
+    const IntegratorSensitivityRequest *, IntegratorSensitivityResult *);
+
 /*------------------------------------*/
 /**
 	Initial Value Problem description struct. Anyone making a copy of
@@ -293,6 +316,7 @@ struct IntegratorSystemStruct{
   double stepzero;            /**< initial step length, SI units. */
   double minstep;             /**< shortest step length, SI units. */
   double maxstep;             /**< longest step length, SI units. */
+  IntegratorSolveForwardFn *solve_forward; /**< optional engine capability */
 };
 
 typedef struct IntegratorSystemStruct IntegratorSystem;
@@ -324,6 +348,14 @@ ASC_DLLSPEC int integrator_solve(IntegratorSystem *blsys, long i0, long i1);
 
 	@return 0 on success, else error
 */
+
+ASC_DLLSPEC int integrator_has_forward_sensitivities(const IntegratorSystem *sys);
+/** Integrate once, with normal reporting, and return the requested sampled
+    Jacobians. Requires an analysed system. Returns NULL on error, including
+    an unsupported engine. Release a successful result with the function below. */
+ASC_DLLSPEC IntegratorSensitivityResult *integrator_solve_forward(
+    IntegratorSystem *sys, long i0, long i1, const IntegratorSensitivityRequest *request);
+ASC_DLLSPEC void integrator_free_sensitivities(IntegratorSensitivityResult *result);
 
 ASC_DLLSPEC int integrator_write_matrix(const IntegratorSystem *blsys
 		, FILE *fp, const char *type
@@ -644,6 +676,10 @@ ASC_DLLSPEC int integrator_has_initial_relations(IntegratorSystem *blsys);
     before resuming algebraic solving (ODE startup does this automatically).
     Rebuilds integrator analysis after the temporary INITIAL configuration. */
 ASC_DLLSPEC int integrator_initialise_with_solver(IntegratorSystem *blsys, int solver_index);
+/** Optional hook runs after convergence while the INITIAL equations are
+    still active. Normal-mode restoration also runs if the hook fails. */
+ASC_DLLSPEC int integrator_initialise_with_hook(IntegratorSystem *blsys, int solver_index,
+    IntegratorInitialiseFn *on_converged);
 ASC_DLLSPEC int integrator_initialise_ode(IntegratorSystem *blsys);
 
 /*----------------------------------
