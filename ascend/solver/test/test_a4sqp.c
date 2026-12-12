@@ -29,6 +29,7 @@
 
 #include <solvers/a4sqp/asc_a4sqp_internal.h>
 #include <solvers/a4sqp/a4sqp_c.h>
+#include <solvers/a4sqp/benchmarks/chain.h>
 #include <solvers/a4sqp/a4sqp_lsq.h>
 #include <solvers/a4sqp/a4sqp_qp_highs.h>
 
@@ -678,6 +679,79 @@ static void test_a4sqp_hessian_dimensions(void){
 		NULL,balance_value,NULL,balance_jacobian,NULL));
 	CU_ASSERT_PTR_NULL(create(1,&bound,&bound,1,&bound,&bound,INT_MAX,0,0,
 		NULL,balance_value,NULL,balance_jacobian,NULL));
+	(void)Asc_DynamicUnLoad(lib);
+}
+
+static void test_a4sqp_projection_basis(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	typedef int (*converged_fn)(const struct A4SqpView *, const struct A4SqpConvergencePolicy *,
+		double *, double *, int *);
+	converged_fn check = (converged_fn)Asc_DynamicFunction(lib,"a4sqp_core_has_converged");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(check);
+	/* Bound x0, two dependent rows and one row which fills on projection.
+	 * The component along x4-x5 is orthogonal to every active normal. */
+	double x[6] = {0}, lo[] = {0,-1,-1,-1,-1,-1}, hi[] = {1,1,1,1,1,1};
+	double g[] = {99,2,2,0,1,-1}, zero[3] = {0};
+	int start[] = {0,3,5,9}, col[] = {0,1,2, 1,2, 2,3,4,5};
+	double jac[] = {1,1,1, 2,2, 1,1,1,1};
+	struct A4SqpView view = {
+		.n_var = 6, .scaled_var_lower = lo, .scaled_var_upper = hi, .scaled_var_value = x,
+		.scaled_obj_gradient = g, .scaled_rel_residual = zero, .scaled_rel_lower = zero,
+		.scaled_rel_upper = zero, .jac_nnz = 9, .jac_row_start = start,
+		.jac_col_index = col, .scaled_jac_value = jac
+	};
+	struct A4SqpConvergencePolicy policy = {.has_objective = 1, .feas_tol = 1e-8};
+	double pg;
+	CU_ASSERT(!check(&view,&policy,NULL,&pg,NULL));
+	CU_ASSERT_DOUBLE_EQUAL(pg,2,1e-12);
+	view.n_rel = 3;
+	CU_ASSERT(!check(&view,&policy,NULL,&pg,NULL));
+	CU_ASSERT_DOUBLE_EQUAL(pg,1,1e-12);
+	g[2] = 5;
+	g[3] = g[4] = g[5] = 3;
+	CU_ASSERT(check(&view,&policy,NULL,&pg,NULL));
+	CU_ASSERT_DOUBLE_EQUAL(pg,0,1e-12);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
+static void test_a4sqp_banded_exact(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_add_num_option_fn set_num = (a4sqp_add_num_option_fn)Asc_DynamicFunction(lib,"AddA4SqpNumOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	CU_ASSERT_FATAL(create && release && set_str && set_num && solve);
+	enum { N = 32 };
+	double lo[N], hi[N];
+	for(int i = 0; i < N; ++i){
+		lo[i] = -10;
+		hi[i] = 10;
+	}
+	for(int base = 0; base <= 1; ++base){
+		struct chain_test test = {.base = base, .inject_indefinite = base};
+		double x[N] = {0}, obj;
+		A4SqpProblem p = create(N,lo,hi,0,NULL,NULL,0,3*N-2,base,
+			&chain_value,NULL,&chain_gradient,NULL,&chain_hessian);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"hessian",base ? "EXACT_LAGRANGIAN" : "EXACT_OBJ"));
+		CU_ASSERT(set_num(p,"hess_fallback_ratio",0.001));
+		CU_ASSERT_EQUAL(solve(p,x,NULL,&obj,NULL,NULL,NULL,&test),A4SqpSolveSucceeded);
+		CU_ASSERT(test.calls >= 3);
+		CU_ASSERT_DOUBLE_EQUAL(test.second,0.5,1e-12);
+		/* The secant slope is 2.75, the exact curvature is 1.75. */
+		CU_ASSERT_DOUBLE_EQUAL(test.third,0.5 + 0.625/(base ? 2.75 : 1.75),1e-12);
+		for(int i = 0; i < N; ++i)CU_ASSERT_DOUBLE_EQUAL(x[i],1.0,1e-6);
+		release(p);
+	}
 	(void)Asc_DynamicUnLoad(lib);
 }
 
@@ -3174,6 +3248,8 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_view_reuse) \
 	T(a4sqp_option_table) \
 	T(a4sqp_qp_highs_spike) \
+	T(a4sqp_projection_basis) \
+	T(a4sqp_banded_exact) \
 	T(a4sqp_hessian_dimensions) \
 	T(a4sqp_jacobian_validation) \
 	T(a4sqp_feasible_restart) \

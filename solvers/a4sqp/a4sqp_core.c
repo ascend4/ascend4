@@ -89,139 +89,126 @@ real64 a4sqp_core_view_merit(
 	return a4sqp_core_merit(&core,penalty);
 }
 
+/* Modified Gram-Schmidt can fill a sparse row. Store just its nonzero
+ * coordinates while that saves space, otherwise keep the dense vector. */
+struct A4SqpNormal {
+	int32 count;
+	int32 *index;
+	real64 *value;
+};
+
+static int a4sqp_core_save_normal(struct A4SqpNormal *row, const real64 *normal,
+		int32 n, int32 nz, real64 inv_norm){
+	int sparse = (size_t)nz * (sizeof(real64) + sizeof(int32)) < (size_t)n * sizeof(real64);
+	row->count = sparse ? nz : n;
+	row->value = A4SQP_NEW_ARRAY(real64,row->count);
+	row->index = sparse ? A4SQP_NEW_ARRAY(int32,nz) : NULL;
+	if(!row->value || (sparse && !row->index)){
+		A4SQP_FREE(row->value);
+		A4SQP_FREE(row->index);
+		return 1;
+	}
+	int32 k = 0;
+	for(int32 j = 0; j < n; ++j){
+		if(sparse && normal[j] == 0.0)continue;
+		if(sparse)row->index[k] = j;
+		row->value[k++] = normal[j] * inv_norm;
+	}
+	return 0;
+}
+
+static void a4sqp_core_project_normal(const struct A4SqpNormal *row, real64 *x){
+	real64 dot = 0.0;
+	for(int32 k = 0; k < row->count; ++k){
+		dot += row->value[k] * x[row->index ? row->index[k] : k];
+	}
+	if(dot == 0.0)return;
+	for(int32 k = 0; k < row->count; ++k){
+		x[row->index ? row->index[k] : k] -= dot * row->value[k];
+	}
+}
+
+static int a4sqp_core_at_bound(const struct A4SqpCoreView *view, int32 i, real64 tol){
+	real64 value = view->scaled_var_value[i];
+	real64 lower = view->scaled_var_lower[i], upper = view->scaled_var_upper[i];
+	return (!a4sqp_core_is_lower_inf(lower) && value <= lower + tol)
+		|| (!a4sqp_core_is_upper_inf(upper) && value >= upper - tol);
+}
+
+static int a4sqp_core_project_row(const struct A4SqpCoreView *view, int32 row, real64 tol){
+	return (view->rel_kind && view->rel_kind[row] == A4SQP_REL_KIND_EQUALITY)
+		|| (!a4sqp_core_is_lower_inf(view->scaled_rel_lower[row])
+			&& view->scaled_rel_residual[row] <= view->scaled_rel_lower[row] + tol)
+		|| (!a4sqp_core_is_upper_inf(view->scaled_rel_upper[row])
+			&& view->scaled_rel_residual[row] >= view->scaled_rel_upper[row] - tol);
+}
+
 real64 a4sqp_core_projected_gradient_inf_for_view(
 	const struct A4SqpCoreView *view,
 	real64 active_tol
 ){
-	real64 *basis = NULL;
-	real64 *normal = NULL;
-	real64 *proj = NULL;
-	int32 basis_count = 0;
-	int32 n;
-	int32 i;
-	int32 row;
-	real64 proj_inf = 0.0;
-	const real64 eps = 1e-12;
-
-	if(view == NULL || !view->has_objective){
-		return 0.0;
+	if(!view || !view->has_objective || !view->scaled_obj_gradient || view->n_var <= 0)return 0.0;
+	int32 n = view->n_var;
+	int32 active = 0;
+	for(int32 row = 0; row < view->n_rel; ++row){
+		if(a4sqp_core_project_row(view,row,active_tol))++active;
 	}
-	n = view->n_var;
-	if(n <= 0 || !a4sqp_dense_square_fits(n)){
-		return 0.0;
-	}
-
-	basis = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)n * (size_t)n);
-	normal = A4SQP_NEW_ARRAY_CLEAR(real64,n);
-	proj = A4SQP_NEW_ARRAY_CLEAR(real64,n);
-	if(basis == NULL || normal == NULL || proj == NULL){
-		A4SQP_FREE(basis);
-		A4SQP_FREE(normal);
-		A4SQP_FREE(proj);
-		return 0.0;
-	}
-
-	for(i = 0; i < n; ++i){
-		proj[i] = view->scaled_obj_gradient != NULL ? view->scaled_obj_gradient[i] : 0.0;
-	}
-
-	for(i = 0; i < n; ++i){
-		real64 value = view->scaled_var_value[i];
-		real64 lower = view->scaled_var_lower[i];
-		real64 upper = view->scaled_var_upper[i];
-		int at_lower = !a4sqp_core_is_lower_inf(lower) && value <= lower + active_tol;
-		int at_upper = !a4sqp_core_is_upper_inf(upper) && value >= upper - active_tol;
-		if((at_lower || at_upper) && basis_count < n){
-			basis[(size_t)basis_count * n + i] = 1.0;
-			++basis_count;
+	/* The bound normals are coordinate vectors. Projecting them out is
+	 * exactly equivalent to zeroing these components of every vector. */
+	real64 result = 0.0;
+	if(!active){
+		for(int32 i = 0; i < n; ++i){
+			if(!a4sqp_core_at_bound(view,i,active_tol))
+				result = fmax(result,fabs(view->scaled_obj_gradient[i]));
 		}
+		return result;
 	}
 
-	for(row = 0; row < view->n_rel; ++row){
-		int include = 0;
-		int32 k;
+	int32 rank = 0, free_vars = 0;
+	struct A4SqpNormal *basis = A4SQP_NEW_ARRAY(struct A4SqpNormal,active < n ? active : n);
+	real64 *normal = A4SQP_NEW_ARRAY(real64,n);
+	real64 *proj = A4SQP_NEW_ARRAY(real64,n);
+	/* An unavailable projection must never report zero stationarity. */
+	result = HUGE_VAL;
+	if(!basis || !normal || !proj)goto cleanup;
+	for(int32 i = 0; i < n; ++i){
+		int fixed = a4sqp_core_at_bound(view,i,active_tol);
+		proj[i] = fixed ? 0.0 : view->scaled_obj_gradient[i];
+		if(!fixed)++free_vars;
+	}
+	for(int32 row = 0; row < view->n_rel && rank < free_vars; ++row){
+		if(!a4sqp_core_project_row(view,row,active_tol))continue;
 		memset(normal,0,sizeof(real64) * (size_t)n);
-		if(view->rel_kind != NULL && view->rel_kind[row] == A4SQP_REL_KIND_EQUALITY){
-			include = 1;
-		}else{
-			if(
-				!a4sqp_core_is_lower_inf(view->scaled_rel_lower[row])
-				&& view->scaled_rel_residual[row] <= view->scaled_rel_lower[row] + active_tol
-			){
-				include = 1;
-			}
-			if(
-				!a4sqp_core_is_upper_inf(view->scaled_rel_upper[row])
-				&& view->scaled_rel_residual[row] >= view->scaled_rel_upper[row] - active_tol
-			){
-				include = 1;
-			}
-		}
-		if(!include){
-			continue;
-		}
-		for(k = view->jac_row_start[row]; k < view->jac_row_start[row + 1]; ++k){
-			int32 col = view->jac_col_index != NULL ? view->jac_col_index[k] : -1;
-			if(col >= 0){
+		for(int32 k = view->jac_row_start[row]; k < view->jac_row_start[row + 1]; ++k){
+			int32 col = view->jac_col_index ? view->jac_col_index[k] : -1;
+			if(col >= 0 && col < n && !a4sqp_core_at_bound(view,col,active_tol)){
 				normal[col] = view->scaled_jac_value[k];
 			}
 		}
-		for(i = 0; i < basis_count; ++i){
-			int32 j;
-			real64 dot = 0.0;
-			for(j = 0; j < n; ++j){
-				dot += basis[(size_t)i * n + j] * normal[j];
-			}
-			for(j = 0; j < n; ++j){
-				normal[j] -= dot * basis[(size_t)i * n + j];
-			}
+		for(int32 i = 0; i < rank; ++i)a4sqp_core_project_normal(&basis[i],normal);
+		real64 norm2 = 0.0;
+		int32 nz = 0;
+		for(int32 j = 0; j < n; ++j){
+			norm2 += normal[j] * normal[j];
+			if(normal[j] != 0.0)++nz;
 		}
-		{
-			real64 norm2 = 0.0;
-			int32 j;
-			for(j = 0; j < n; ++j){
-				norm2 += normal[j] * normal[j];
-			}
-			if(norm2 > eps && basis_count < n){
-				real64 inv_norm = 1.0 / sqrt(norm2);
-				for(j = 0; j < n; ++j){
-					basis[(size_t)basis_count * n + j] = normal[j] * inv_norm;
-				}
-				++basis_count;
-			}
+		if(norm2 > 1e-12){
+			if(a4sqp_core_save_normal(&basis[rank],normal,n,nz,1.0/sqrt(norm2)))goto cleanup;
+			a4sqp_core_project_normal(&basis[rank],proj);
+			++rank;
 		}
 	}
-
-	for(i = 0; i < basis_count; ++i){
-		int32 j;
-		real64 dot = 0.0;
-		for(j = 0; j < n; ++j){
-			dot += basis[(size_t)i * n + j] * proj[j];
-		}
-		for(j = 0; j < n; ++j){
-			proj[j] -= dot * basis[(size_t)i * n + j];
-		}
+	result = 0.0;
+	for(int32 i = 0; i < n; ++i)result = fmax(result,fabs(proj[i]));
+cleanup:
+	for(int32 i = 0; i < rank; ++i){
+		A4SQP_FREE(basis[i].index);
+		A4SQP_FREE(basis[i].value);
 	}
-
-	for(i = 0; i < n; ++i){
-		real64 grad = proj[i];
-		real64 value = view->scaled_var_value[i];
-		real64 lower = view->scaled_var_lower[i];
-		real64 upper = view->scaled_var_upper[i];
-		int at_lower = !a4sqp_core_is_lower_inf(lower) && value <= lower + active_tol;
-		int at_upper = !a4sqp_core_is_upper_inf(upper) && value >= upper - active_tol;
-		if((at_lower && grad > 0.0) || (at_upper && grad < 0.0)){
-			grad = 0.0;
-		}
-		if(fabs(grad) > proj_inf){
-			proj_inf = fabs(grad);
-		}
-	}
-
 	A4SQP_FREE(basis);
 	A4SQP_FREE(normal);
 	A4SQP_FREE(proj);
-	return proj_inf;
+	return result;
 }
 
 real64 a4sqp_core_projected_gradient_inf(

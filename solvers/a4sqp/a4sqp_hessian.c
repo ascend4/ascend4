@@ -14,7 +14,7 @@
 struct A4SqpHessianDenseBuild {
 	int32 n;
 	real64 coeff;
-	real64 *dense;
+	real64 *lower;
 };
 
 int32 a4sqp_hessian_lower_triangle_nnz(int32 n){
@@ -53,7 +53,7 @@ static int a4sqp_hessian_dense_build_entry(void *ctx, int32 row, int32 col, real
 	real64 weighted;
 	if(
 		build == NULL
-		|| build->dense == NULL
+		|| build->lower == NULL
 		|| row < 0
 		|| col < 0
 		|| row >= build->n
@@ -66,10 +66,12 @@ static int a4sqp_hessian_dense_build_entry(void *ctx, int32 row, int32 col, real
 	if(!isfinite(weighted) || fabs(weighted) <= 1e-18){
 		return 0;
 	}
-	build->dense[(size_t)row * build->n + col] += weighted;
-	if(row != col){
-		build->dense[(size_t)col * build->n + row] += weighted;
-	}
+	/* Packed columns have lengths n, n-1, ... . Both orientations
+	 * contribute to the same location in the caller's lower triangle. */
+	int32 first = row < col ? row : col;
+	int32 last = row < col ? col : row;
+	size_t start = (size_t)first * (2*(size_t)build->n - first + 1) / 2;
+	build->lower[start + (last-first)] += weighted;
 	return 0;
 }
 
@@ -83,22 +85,16 @@ int a4sqp_hessian_build_dense_lower_from_relations(
 	real64 *values
 ){
 	struct A4SqpHessianDenseBuild build;
-	real64 *dense = NULL;
-	int32 row;
-	int32 col;
-	int32 pos = 0;
 	int32 rel;
 	int status = 0;
-	if(!a4sqp_dense_square_fits(n) || a4sqp_hessian_lower_triangle_nnz(n) < 0
+	int32 nnz = a4sqp_hessian_lower_triangle_nnz(n);
+	if(nnz < 0 || (size_t)nnz > SIZE_MAX / sizeof(*values)
 		|| m < 0 || eval_relation_hessian == NULL || (n > 0 && values == NULL)){
 		return 1;
 	}
-	dense = A4SQP_NEW_ARRAY_CLEAR(real64,n > 0 ? (size_t)n * (size_t)n : 1);
-	if(dense == NULL){
-		return 1;
-	}
+	if(nnz)memset(values,0,(size_t)nnz * sizeof(*values));
 	build.n = n;
-	build.dense = dense;
+	build.lower = values;
 	if(isfinite(obj_factor) && fabs(obj_factor) > 1e-18){
 		build.coeff = obj_factor;
 		status = eval_relation_hessian(ctx,-1,&build,a4sqp_hessian_dense_build_entry);
@@ -114,15 +110,89 @@ int a4sqp_hessian_build_dense_lower_from_relations(
 			}
 		}
 	}
-	if(!status){
-		for(col = 0; col < n; ++col){
-			for(row = col; row < n; ++row){
-				values[pos++] = dense[(size_t)row * n + col];
+	return status;
+}
+
+/* In-place Cholesky, row i stores H(i,i), H(i,i-1), ... . The factor
+ * stays in the same band; keep increasing k order as in the dense test. */
+int a4sqp_hessian_factor_band(real64 *band, int32 n, int32 width, real64 floor){
+	for(int32 i = 0; i < n; ++i){
+		int32 first = i >= width ? i-width+1 : 0;
+		real64 *li = band + (size_t)i*width;
+		for(int32 j = first; j <= i; ++j){
+			const real64 *lj = band + (size_t)j*width;
+			real64 sum = li[i-j];
+			for(int32 k = first; k < j; ++k)sum -= li[i-k] * lj[j-k];
+			if(!isfinite(sum))return 0;
+			if(i == j){
+				if(sum < floor)return 0;
+				li[0] = sqrt(sum);
+			}else{
+				li[i-j] = sum / lj[0];
 			}
 		}
 	}
-	A4SQP_FREE(dense);
-	return status;
+	return 1;
+}
+
+void a4sqp_sparse_hessian_destroy(struct A4SqpSparseHessian *h){
+	A4SQP_FREE(h->start);
+	A4SQP_FREE(h->index);
+	A4SQP_FREE(h->value);
+	memset(h,0,sizeof(*h));
+}
+
+int a4sqp_hessian_try_band(struct A4SqpSparseHessian *h, int32 n, int32 count,
+		const int32 *row, const int32 *col, const real64 *value, real64 min_diag){
+	int32 width = 1;
+	/* Re-evaluate bandwidth each time. A structural zero can become nonzero. */
+	for(int32 k = 0; k < count; ++k){
+		if(value[k] == 0.0)continue;
+		int32 span = row[k] - col[k] + 1;
+		if(span > width)width = span;
+	}
+	/* Even a completely filled band plus its compressed copy should be
+	 * smaller than the original dense matrix. */
+	if(width > n/4 || !a4sqp_dense_square_fits(n))return 0;
+	real64 *band = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)n*width);
+	if(!band)return -1;
+	for(int32 k = 0; k < count; ++k){
+		if(value[k] != 0.0)band[(size_t)row[k]*width + (row[k]-col[k])] += value[k];
+	}
+	/* The QP drops tiny entries, but the definiteness test must see them.
+	 * Preserve the dense path's symmetrisation and accumulation order. */
+	int32 nz = 0;
+	for(int32 i = 0; i < n; ++i){
+		real64 *line = band + (size_t)i*width;
+		for(int32 j = 0; j < width; ++j){
+			if(j)line[j] = 0.5 * (line[j] + line[j]);
+			if(fabs(line[j]) > 1e-14)++nz;
+		}
+	}
+	h->start = A4SQP_NEW_ARRAY(int32,n+1);
+	h->index = A4SQP_NEW_ARRAY_OR_NULL(int32,nz);
+	h->value = A4SQP_NEW_ARRAY_OR_NULL(real64,nz);
+	if(!h->start || (nz && (!h->index || !h->value))){
+		a4sqp_sparse_hessian_destroy(h);
+		A4SQP_FREE(band);
+		return -1;
+	}
+	nz = 0;
+	for(int32 j = 0; j < n; ++j){
+		h->start[j] = nz;
+		for(int32 i = j; i < n && i-j < width; ++i){
+			real64 v = band[(size_t)i*width + (i-j)];
+			if(fabs(v) > 1e-14){
+				h->index[nz] = i;
+				h->value[nz++] = v;
+			}
+		}
+	}
+	h->start[n] = nz;
+	int ok = a4sqp_hessian_factor_band(band,n,width,min_diag > 0.0 ? min_diag : 1e-12);
+	A4SQP_FREE(band);
+	if(!ok)a4sqp_sparse_hessian_destroy(h);
+	return ok;
 }
 
 int a4sqp_hessian_dense_try_cholesky(
@@ -363,17 +433,6 @@ int a4sqp_dense_hessian_bfgs_update_with_scaling(
 	real64 min_diag,
 	int scale_initial_model
 ){
-	const real64 eps = 1e-12;
-	int32 i;
-	int32 j;
-	int32 n;
-	real64 *s = NULL;
-	real64 *y = NULL;
-	real64 *bs = NULL;
-	real64 sy = 0.0;
-	real64 yy = 0.0;
-	real64 sbs = 0.0;
-	real64 theta = 1.0;
 	if(
 		model == NULL
 		|| model->n <= 0
@@ -385,19 +444,26 @@ int a4sqp_dense_hessian_bfgs_update_with_scaling(
 	){
 		return 0;
 	}
-	n = model->n;
-	s = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
-	y = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
-	bs = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
-	if(s == NULL || y == NULL || bs == NULL){
-		A4SQP_FREE(s);
-		A4SQP_FREE(y);
-		A4SQP_FREE(bs);
-		return 1;
+	int32 n = model->n;
+	real64 *pair = A4SQP_NEW_ARRAY(real64,2*(size_t)n);
+	if(!pair)return 1;
+	for(int32 i = 0; i < n; ++i){
+		pair[i] = new_scaled_x[i] - old_scaled_x[i];
+		pair[n+i] = new_scaled_grad[i] - old_scaled_grad[i];
 	}
+	int status = a4sqp_dense_hessian_apply_secant(model,pair,pair+n,min_diag,scale_initial_model);
+	A4SQP_FREE(pair);
+	return status;
+}
+
+int a4sqp_dense_hessian_apply_secant(struct A4SqpDenseHessian *model, const real64 *s,
+		real64 *y, real64 min_diag, int scale_initial_model){
+	const real64 eps = 1e-12;
+	int32 i, j, n = model->n;
+	real64 sy = 0.0, yy = 0.0, sbs = 0.0, theta = 1.0;
+	real64 *bs = A4SQP_NEW_ARRAY(real64,n);
+	if(!bs)return 1;
 	for(i = 0; i < n; ++i){
-		s[i] = new_scaled_x[i] - old_scaled_x[i];
-		y[i] = new_scaled_grad[i] - old_scaled_grad[i];
 		sy += s[i] * y[i];
 		yy += y[i] * y[i];
 	}
@@ -409,8 +475,6 @@ int a4sqp_dense_hessian_bfgs_update_with_scaling(
 			gamma = 1e8;
 		}
 		if(a4sqp_dense_hessian_reset_identity(model,n,gamma)){
-			A4SQP_FREE(s);
-			A4SQP_FREE(y);
 			A4SQP_FREE(bs);
 			return 1;
 		}
@@ -430,8 +494,6 @@ int a4sqp_dense_hessian_bfgs_update_with_scaling(
 		}
 	}
 	if(sy <= eps || sbs <= eps){
-		A4SQP_FREE(s);
-		A4SQP_FREE(y);
 		A4SQP_FREE(bs);
 		return 0;
 	}
@@ -442,8 +504,6 @@ int a4sqp_dense_hessian_bfgs_update_with_scaling(
 	}
 	(void)a4sqp_dense_hessian_regularize_psd(model,min_diag);
 	++model->updates;
-	A4SQP_FREE(s);
-	A4SQP_FREE(y);
 	A4SQP_FREE(bs);
 	return 0;
 }

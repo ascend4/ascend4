@@ -138,6 +138,12 @@ static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
 #undef A4SQP_OPT_NUM
 #undef A4SQP_OPT_STR
 
+/* Contiguous scaled secant pair s and y for replay of a backup BFGS update. */
+struct A4SqpPendingUpdate {
+	struct A4SqpPendingUpdate *next;
+	double data[];
+};
+
 struct A4SqpCSolve {
 	int monitor_exact_progress;
 	int stalled_exact_attempt;
@@ -154,6 +160,10 @@ struct A4SqpCSolve {
 	struct A4SqpQp qp;
 	struct A4SqpDenseHessian hess;
 	struct A4SqpDenseHessian bfgs_hess;
+	struct A4SqpSparseHessian sparse;
+	struct A4SqpPendingUpdate *first_update, *last_update;
+	int pending_updates;
+	int backup_error;
 	double *lambda;
 	double *secant_multiplier;
 	const double *scale_start; /* Borrowed from A4SqpSolve for this attempt. */
@@ -1277,7 +1287,56 @@ static void a4sqp_c_regularize_exact_model(struct A4SqpCSolve *solve){
 	}
 }
 
-static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x){
+static int a4sqp_c_assemble_exact(struct A4SqpCSolve *solve, const double *x,
+		struct A4SqpStepHessian *step, int *rows, int *cols, double *values){
+	struct A4SqpProblemInfo *p = solve->problem;
+	int n = p->n;
+	/* Normalise once for both representations. Preserve callback order
+	 * when summing duplicates, including entries from opposite triangles. */
+	int count = 0;
+	for(int k = 0; k < p->nele_hess; ++k){
+		if(!a4sqp_c_valid_index(rows[k],p->index_style,n)
+			|| !a4sqp_c_valid_index(cols[k],p->index_style,n))continue;
+		if(!isfinite(values[k])){
+			solve->callback_error = 1;
+			return 0;
+		}
+		int i = rows[k] - p->index_style;
+		int j = cols[k] - p->index_style;
+		rows[count] = i >= j ? i : j;
+		cols[count] = i >= j ? j : i;
+		values[count++] = values[k] * (solve->view.var_scale[i] * solve->view.var_scale[j]);
+	}
+	/* Correction solves and small constraint-curvature probes need dense
+	 * access. Leave all shifts and equality-normal regularization to them. */
+	if(step && (n > A4SQP_PROBE_MAX_VARIABLES || (!solve->probe_calls_left && !solve->row_hessians_valid))){
+		int ok = a4sqp_hessian_try_band(&solve->sparse,n,count,rows,cols,values,p->opt.hess_reg);
+		if(ok < 0)return 1;
+		if(ok){
+			step->is_sparse = 1;
+			step->start = solve->sparse.start;
+			step->index = solve->sparse.index;
+			step->value = solve->sparse.value;
+			step->nnz = step->start[n];
+			solve->hess.last_reg = solve->exact_hess_reg_ratio = p->stats.regularization_size = 0.0;
+			return 0;
+		}
+	}
+	if(!solve->hess.dense && a4sqp_c_hess_reset_identity(solve,1.0))return 1;
+	double *dense = solve->hess.dense;
+	memset(dense,0,(size_t)n * n * sizeof(*dense));
+	for(int k = 0; k < count; ++k){
+		int i = rows[k], j = cols[k];
+		dense[(size_t)i*n+j] += values[k];
+		if(i != j)dense[(size_t)j*n+i] += values[k];
+	}
+	a4sqp_c_add_constraint_curvature(solve,x);
+	a4sqp_c_regularize_exact_model(solve);
+	return 0;
+}
+
+static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x,
+		struct A4SqpStepHessian *step){
 	struct A4SqpProblemInfo *p = solve->problem;
 	A4SqpIndex *irow = NULL;
 	A4SqpIndex *jcol = NULL;
@@ -1285,21 +1344,12 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x)
 	double *lambda = NULL;
 	double obj_factor;
 	int k;
-	int n = p->n;
-	if(!a4sqp_c_uses_exact_hessian(p)){
-		return 0;
-	}
+	a4sqp_sparse_hessian_destroy(&solve->sparse);
 	if(p->nele_hess <= 0){
 		if(a4sqp_c_hess_reset_identity(solve,1.0)) return 1;
 		if(a4sqp_c_add_constraint_curvature(solve,x)) a4sqp_c_regularize_exact_model(solve);
 		return 0;
 	}
-	if(solve->hess.dense == NULL || solve->hess.n != n){
-		if(a4sqp_c_hess_reset_identity(solve,1.0)){
-			return 1;
-		}
-	}
-	memset(solve->hess.dense,0,(size_t)n * (size_t)n * sizeof(*solve->hess.dense));
 	irow = A4SQP_NEW_ARRAY_OR_NULL(A4SqpIndex,p->nele_hess);
 	jcol = A4SQP_NEW_ARRAY_OR_NULL(A4SqpIndex,p->nele_hess);
 	values = A4SQP_NEW_ARRAY_OR_NULL(double,p->nele_hess);
@@ -1311,7 +1361,7 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x)
 		A4SQP_FREE(lambda);
 		return 1;
 	}
-		obj_factor = (solve->has_objective && !a4sqp_c_streq(p->opt.hessian,"EXACT_LAGRANGIAN")) ? p->obj_scaling : p->obj_scaling;
+	obj_factor = p->obj_scaling;
 	if(a4sqp_c_streq(p->opt.hessian,"EXACT_LAGRANGIAN")){
 		for(k = 0; k < p->m; ++k){
 			double row_dual = solve->lambda != NULL ? solve->lambda[k] : 0.0;
@@ -1380,31 +1430,12 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x)
 			return 1;
 		}
 	}
-	for(k = 0; k < p->nele_hess; ++k){
-		if(!a4sqp_c_valid_index(irow[k],p->index_style,n)
-			|| !a4sqp_c_valid_index(jcol[k],p->index_style,n)){
-			continue;
-		}
-		int row = irow[k] - p->index_style;
-		int col = jcol[k] - p->index_style;
-		double value = values[k];
-		if(!isfinite(value)){
-			solve->callback_error = 1;
-			continue;
-		}
-		value *= solve->view.var_scale[row] * solve->view.var_scale[col];
-		solve->hess.dense[(size_t)row * n + col] += value;
-		if(row != col){
-			solve->hess.dense[(size_t)col * n + row] += value;
-		}
-	}
-	a4sqp_c_add_constraint_curvature(solve,x);
-	a4sqp_c_regularize_exact_model(solve);
+	int status = a4sqp_c_assemble_exact(solve,x,step,irow,jcol,values);
 	A4SQP_FREE(irow);
 	A4SQP_FREE(jcol);
 	A4SQP_FREE(values);
 	A4SQP_FREE(lambda);
-	return 0;
+	return status;
 }
 
 /* D_x J(x)^T lambda, with lambda in the original constraint units. */
@@ -1425,13 +1456,12 @@ static void a4sqp_c_constraint_gradient(
 	}
 }
 
-static void a4sqp_c_hess_bfgs_update_model(
+static void a4sqp_c_hess_bfgs_update(
 	struct A4SqpCSolve *solve,
-	struct A4SqpDenseHessian *model,
 	const double *old_x,
 	const double *old_grad
 ){
-	if(solve == NULL || solve->problem == NULL || model == NULL){
+	if(solve == NULL || solve->problem == NULL){
 		return;
 	}
 	const double *new_grad = solve->view.scaled_obj_gradient;
@@ -1454,7 +1484,7 @@ static void a4sqp_c_hess_bfgs_update_model(
 		new_grad = adjusted;
 	}
 	(void)a4sqp_dense_hessian_bfgs_update_with_scaling(
-		model,
+		&solve->hess,
 		solve->view.scaled_var_value,
 		new_grad,
 		old_x,
@@ -1462,20 +1492,7 @@ static void a4sqp_c_hess_bfgs_update_model(
 		solve->problem->opt.hess_reg,
 		scale_initial_model
 	);
-	if(model == &solve->hess){
-		solve->problem->stats.regularization_size = solve->hess.last_reg;
-	}
-}
-
-static void a4sqp_c_hess_bfgs_update(
-	struct A4SqpCSolve *solve,
-	const double *old_x,
-	const double *old_grad
-){
-	if(solve == NULL || solve->problem == NULL){
-		return;
-	}
-	a4sqp_c_hess_bfgs_update_model(solve,&solve->hess,old_x,old_grad);
+	solve->problem->stats.regularization_size = solve->hess.last_reg;
 }
 
 struct A4SqpCLineSearchCtx {
@@ -1498,6 +1515,53 @@ static int a4sqp_c_ls_evaluate(void *ctx, const real64 *x, struct A4SqpView *vie
 	return 0;
 }
 
+static void a4sqp_c_clear_updates(struct A4SqpCSolve *solve){
+	while(solve->first_update){
+		struct A4SqpPendingUpdate *u = solve->first_update;
+		solve->first_update = u->next;
+		A4SQP_FREE(u);
+	}
+	solve->last_update = NULL;
+	solve->pending_updates = 0;
+}
+
+static int a4sqp_c_prepare_backup(struct A4SqpCSolve *solve){
+	int n = solve->problem->n;
+	if(solve->backup_error)return 1;
+	if(solve->bfgs_hess.dense)return 0;
+	if(a4sqp_dense_hessian_reset_identity(&solve->bfgs_hess,n,1.0))return 1;
+	for(struct A4SqpPendingUpdate *u = solve->first_update; u; u = u->next){
+		if(a4sqp_dense_hessian_apply_secant(&solve->bfgs_hess,u->data,u->data+n,
+				solve->problem->opt.hess_reg,1))return 1;
+	}
+	a4sqp_c_clear_updates(solve);
+	return 0;
+}
+
+static int a4sqp_c_update_backup(struct A4SqpCSolve *solve, const double *old_x, const double *old_grad){
+	if(solve->problem->opt.hess_fallback_ratio <= 0.0)return 0;
+	int n = solve->problem->n;
+	/* Each deferred pair costs 2n doubles. Use at most half a dense
+	 * matrix for pairs, then replay in order. Never drop an update. */
+	if(solve->sparse.start && !solve->bfgs_hess.dense && solve->pending_updates < n/4){
+		struct A4SqpPendingUpdate *u = malloc(sizeof(*u) + 2*(size_t)n*sizeof(double));
+		if(!u)return 1;
+		u->next = NULL;
+		for(int i = 0; i < n; ++i){
+			u->data[i] = solve->view.scaled_var_value[i] - old_x[i];
+			u->data[n+i] = solve->view.scaled_obj_gradient[i] - old_grad[i];
+		}
+		if(solve->last_update)solve->last_update->next = u;
+		else solve->first_update = u;
+		solve->last_update = u;
+		++solve->pending_updates;
+		return 0;
+	}
+	if(a4sqp_c_prepare_backup(solve))return 1;
+	return a4sqp_dense_hessian_bfgs_update(&solve->bfgs_hess,solve->view.scaled_var_value,
+		solve->view.scaled_obj_gradient,old_x,old_grad,solve->problem->opt.hess_reg);
+}
+
 static void a4sqp_c_ls_accepted(
 	void *ctx,
 	const real64 *old_scaled_x,
@@ -1509,7 +1573,7 @@ static void a4sqp_c_ls_accepted(
 		return;
 	}
 	if(a4sqp_c_uses_exact_hessian(ls->solve->problem)){
-		a4sqp_c_hess_bfgs_update_model(ls->solve,&ls->solve->bfgs_hess,old_scaled_x,old_scaled_grad);
+		ls->solve->backup_error = a4sqp_c_update_backup(ls->solve,old_scaled_x,old_scaled_grad);
 	}else{
 		a4sqp_c_hess_bfgs_update(ls->solve,old_scaled_x,old_scaled_grad);
 	}
@@ -1611,7 +1675,7 @@ static int a4sqp_c_try_stationarity_correction(
 	old_merit = a4sqp_core_view_merit(&solve->view,solve->has_objective,solve->elastic_penalty);
 	stat_lambda = a4sqp_c_stationarity_multipliers(solve);
 	if(a4sqp_c_uses_exact_hessian(p)){
-		if(a4sqp_c_hess_update_exact(solve,x) || solve->callback_error){
+		if(a4sqp_c_hess_update_exact(solve,x,NULL) || solve->callback_error){
 			solve->callback_error = 0;
 			return 0;
 		}
@@ -2328,39 +2392,37 @@ static int a4sqp_c_core_prepare_hessian(void *vctx, struct A4SqpStepHessian *ste
 	memset(step_hess,0,sizeof(*step_hess));
 	solve->using_bfgs_fallback = 0;
 	solve->fd_probe_failed = 0;
-	if(a4sqp_c_hess_update_exact(solve,ctx->x)){
-		if(!solve->callback_error){
-			ctx->hessian_memory_error = 1;
-		}
-		return 1;
-	}
-	if(solve->callback_error){
-		return 1;
-	}
 	step_hess->n = p->n;
-	if(
-		a4sqp_c_uses_exact_hessian(p)
-		&& p->opt.hess_fallback_ratio > 0.0
-		&& solve->hess.last_reg > 0.0
-		&& solve->exact_hess_reg_ratio >= p->opt.hess_fallback_ratio
-		&& solve->bfgs_hess.dense != NULL
-		&& solve->bfgs_hess.n == p->n
-	){
-		solve->using_bfgs_fallback = 1;
-		++solve->bfgs_fallback_count;
-		step_hess->dense = solve->bfgs_hess.dense;
-	}else if(
-		ctx->force_bfgs_fallback
-		&& a4sqp_c_uses_exact_hessian(p)
-		&& solve->bfgs_hess.dense != NULL
-		&& solve->bfgs_hess.n == p->n
-	){
-		solve->using_bfgs_fallback = 1;
-		++solve->bfgs_fallback_count;
+	if(!a4sqp_c_uses_exact_hessian(p)){
+		if(!solve->hess.dense && a4sqp_c_hess_reset_identity(solve,1.0)){
+			ctx->hessian_memory_error = 1;
+			return 1;
+		}
+		step_hess->dense = solve->hess.dense;
+		return 0;
+	}
+	if(a4sqp_c_hess_update_exact(solve,ctx->x,step_hess)){
+		ctx->hessian_memory_error = 1;
+		return 1;
+	}
+	if(solve->callback_error)return 1;
+	if(ctx->force_bfgs_fallback){
+		/* A retry resets the backup. An empty step Hessian denotes identity. */
+		memset(step_hess,0,sizeof(*step_hess));
+		step_hess->n = p->n;
+	}else if(p->opt.hess_fallback_ratio > 0.0 && solve->hess.last_reg > 0.0
+			&& solve->exact_hess_reg_ratio >= p->opt.hess_fallback_ratio){
+		if(a4sqp_c_prepare_backup(solve)){
+			ctx->hessian_memory_error = 1;
+			return 1;
+		}
 		step_hess->dense = solve->bfgs_hess.dense;
 	}else{
-		step_hess->dense = solve->hess.dense;
+		if(!step_hess->is_sparse)step_hess->dense = solve->hess.dense;
+		return 0;
 	}
+	solve->using_bfgs_fallback = 1;
+	++solve->bfgs_fallback_count;
 	return 0;
 }
 
@@ -2576,12 +2638,6 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 		if(solve->callback_error) return A4SqpInvalidNumberDetected;
 	}
 	double initial_violation = a4sqp_c_original_max_violation(&solve->view);
-	if(a4sqp_c_hess_reset_identity(solve,1.0)){
-		return A4SqpInsufficientMemory;
-	}
-	if(a4sqp_dense_hessian_reset_identity(&solve->bfgs_hess,p->n,1.0)){
-		return A4SqpInsufficientMemory;
-	}
 	solve->elastic_penalty = p->opt.elastic_penalty;
 	if(p->m > 0){
 		if(solve->has_objective && a4sqp_c_streq(p->opt.hessian,"BFGS_LAGRANGIAN")){
@@ -2695,6 +2751,7 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 				&step_stats
 			);
 		}
+		if(solve->backup_error)return A4SqpInsufficientMemory;
 		if(line_result.accepted || step_status == A4SQP_CORE_STEP_LINE_SEARCH_ERROR){
 			a4sqp_c_record_line_search_result(solve,&line_result);
 		}
@@ -2703,10 +2760,9 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 			if(
 				step_status == A4SQP_CORE_STEP_LINE_SEARCH_ERROR && solve->view_valid
 				&& a4sqp_c_uses_exact_hessian(p)
-				&& solve->bfgs_hess.dense != NULL
-				&& solve->bfgs_hess.n == p->n
 			){
-				(void)a4sqp_dense_hessian_reset_identity(&solve->bfgs_hess,p->n,1.0);
+				a4sqp_dense_hessian_destroy(&solve->bfgs_hess);
+				a4sqp_c_clear_updates(solve);
 				memset(&step_stats,0,sizeof(step_stats));
 				memset(&line_result,0,sizeof(line_result));
 				solve->step_evaluation_errors = 0;
@@ -2726,6 +2782,7 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 					&line_result,
 					&step_stats
 				);
+				if(solve->backup_error)return A4SqpInsufficientMemory;
 				if(line_result.accepted || step_status == A4SQP_CORE_STEP_LINE_SEARCH_ERROR){
 					a4sqp_c_record_line_search_result(solve,&line_result);
 				}
@@ -2885,6 +2942,8 @@ static void a4sqp_c_solve_state_destroy(struct A4SqpCSolve *solve){
 		return;
 	}
 	A4SQP_FREE(solve->row_hessian_cache);
+	a4sqp_sparse_hessian_destroy(&solve->sparse);
+	a4sqp_c_clear_updates(solve);
 	a4sqp_dense_hessian_destroy(&solve->hess);
 	a4sqp_dense_hessian_destroy(&solve->bfgs_hess);
 	A4SQP_FREE(solve->secant_multiplier);

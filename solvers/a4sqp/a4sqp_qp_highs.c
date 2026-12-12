@@ -307,7 +307,8 @@ static int32 a4sqp_qp_count_hessian_nz(const struct A4SqpCoreView *view, const s
 	int32 col;
 	int32 row;
 	int32 nnz = 0;
-	if(step_hess && step_hess->is_sparse){
+	if(!step_hess || (!step_hess->is_sparse && !step_hess->dense))return view->n_var;
+	if(step_hess->is_sparse){
 		if(!a4sqp_qp_valid_offsets(step_hess->start,view->n_var,step_hess->nnz)
 			|| (step_hess->nnz && (!step_hess->index || !step_hess->value))) return -1;
 		for(int32 k = 0; k < step_hess->nnz; ++k){
@@ -318,9 +319,7 @@ static int32 a4sqp_qp_count_hessian_nz(const struct A4SqpCoreView *view, const s
 	}
 	for(col = 0; col < view->n_var; ++col){
 		for(row = col; row < view->n_var; ++row){
-			real64 value = (step_hess != NULL && step_hess->dense != NULL)
-				? step_hess->dense[(size_t)row * view->n_var + col]
-				: (row == col ? 1.0 : 0.0);
+			real64 value = step_hess->dense[(size_t)row * view->n_var + col];
 			if(!isfinite(value)) return -1;
 			if(fabs(value) > 1e-14){
 				++nnz;
@@ -348,11 +347,12 @@ static void a4sqp_qp_fill_hessian(
 					qp->q_value[nnz] = step_hess->value[k];
 					++nnz;
 				}
+			}else if(!step_hess || !step_hess->dense){
+				qp->q_index[nnz] = col;
+				qp->q_value[nnz++] = 1.0;
 			}else{
 				for(row = col; row < view->n_var; ++row){
-					real64 value = (step_hess != NULL && step_hess->dense != NULL)
-						? step_hess->dense[(size_t)row * view->n_var + col]
-						: (row == col ? 1.0 : 0.0);
+					real64 value = step_hess->dense[(size_t)row * view->n_var + col];
 					if(fabs(value) <= 1e-14){
 						continue;
 					}
@@ -598,7 +598,7 @@ static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 	int32 j;
 	int32 k;
 	int has_finite_bound = 0;
-	real64 *h = NULL;
+	int32 width = 1;
 	real64 *l = NULL;
 	real64 *y = NULL;
 	real64 *d = NULL;
@@ -617,62 +617,44 @@ static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 	if(!has_finite_bound || qp->q_num_nz <= 0 || !a4sqp_dense_square_fits(n)){
 		return 1;
 	}
-	h = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)n * (size_t)n);
-	l = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)n * (size_t)n);
-	y = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
-	d = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
-	if(h == NULL || l == NULL || y == NULL || d == NULL){
-		goto fail;
-	}
 	for(i = 0; i < n; ++i){
 		for(k = qp->q_start[i]; k < qp->q_start[i + 1]; ++k){
 			int32 row = qp->q_index[k];
-			real64 value = qp->q_value[k];
-			if(row < 0 || row >= n || !isfinite(value)){
-				goto fail;
-			}
-			h[(size_t)row * n + i] += value;
-			if(row != i){
-				h[(size_t)i * n + row] += value;
-			}
+			if(row < 0 || row >= n || !isfinite(qp->q_value[k]))return 1;
+			int32 span = (row >= i ? row-i : i-row) + 1;
+			if(span > width)width = span;
 		}
 	}
+	l = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)n * width);
+	y = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
+	d = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
+	if(!l || !y || !d)goto fail;
 	for(i = 0; i < n; ++i){
-		for(j = 0; j <= i; ++j){
-			real64 sum = h[(size_t)i * n + j];
-			int32 p;
-			for(p = 0; p < j; ++p){
-				sum -= l[(size_t)i * n + p] * l[(size_t)j * n + p];
-			}
-			if(i == j){
-				if(sum <= fmax(tol,1e-14) || !isfinite(sum)){
-					goto fail;
-				}
-				l[(size_t)i * n + j] = sqrt(sum);
-			}else{
-				if(l[(size_t)j * n + j] <= 0.0){
-					goto fail;
-				}
-				l[(size_t)i * n + j] = sum / l[(size_t)j * n + j];
-			}
+		for(k = qp->q_start[i]; k < qp->q_start[i + 1]; ++k){
+			int32 row = qp->q_index[k];
+			int32 lower = row >= i ? row : i;
+			int32 offset = row >= i ? row-i : i-row;
+			l[(size_t)lower * width + offset] += qp->q_value[k];
 		}
 	}
+	/* This solve requires a pivot strictly above the QP tolerance. */
+	if(!a4sqp_hessian_factor_band(l,n,width,nextafter(fmax(tol,1e-14),HUGE_VAL)))goto fail;
 	for(i = 0; i < n; ++i){
 		real64 sum = -qp->col_cost[i];
-		for(j = 0; j < i; ++j){
-			sum -= l[(size_t)i * n + j] * y[j];
+		for(j = i >= width ? i-width+1 : 0; j < i; ++j){
+			sum -= l[(size_t)i * width + (i-j)] * y[j];
 		}
-		y[i] = sum / l[(size_t)i * n + i];
+		y[i] = sum / l[(size_t)i * width];
 		if(!isfinite(y[i])){
 			goto fail;
 		}
 	}
 	for(i = n - 1; i >= 0; --i){
 		real64 sum = y[i];
-		for(j = i + 1; j < n; ++j){
-			sum -= l[(size_t)j * n + i] * d[j];
+		for(j = i + 1; j < n && j-i < width; ++j){
+			sum -= l[(size_t)j * width + (j-i)] * d[j];
 		}
-		d[i] = sum / l[(size_t)i * n + i];
+		d[i] = sum / l[(size_t)i * width];
 		if(!isfinite(d[i])){
 			goto fail;
 		}
@@ -697,14 +679,12 @@ static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 	qp->objective_value = obj;
 	qp->highs_status = kHighsStatusOk;
 	qp->highs_model_status = kHighsModelStatusOptimal;
-	A4SQP_FREE(h);
 	A4SQP_FREE(l);
 	A4SQP_FREE(y);
 	A4SQP_FREE(d);
 	return 0;
 
 fail:
-	A4SQP_FREE(h);
 	A4SQP_FREE(l);
 	A4SQP_FREE(y);
 	A4SQP_FREE(d);

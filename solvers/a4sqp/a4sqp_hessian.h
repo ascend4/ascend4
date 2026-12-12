@@ -39,6 +39,9 @@ A4SQP_CORE_EXPORT void a4sqp_dense_hessian_mul(
 	const real64 *x,
 	real64 *y
 );
+/* Common update for live and deferred secant pairs. Damping modifies y. */
+int a4sqp_dense_hessian_apply_secant(struct A4SqpDenseHessian *model, const real64 *s,
+	real64 *y, real64 min_diag, int scale_initial_model);
 int a4sqp_dense_hessian_bfgs_update_with_scaling(
 	struct A4SqpDenseHessian *model,
 	const real64 *new_scaled_x,
@@ -56,6 +59,22 @@ A4SQP_CORE_EXPORT int a4sqp_dense_hessian_bfgs_update(
 	const real64 *old_scaled_grad,
 	real64 min_diag
 );
+
+/* Owned lower triangle in compressed column order. */
+struct A4SqpSparseHessian {
+	int32 *start, *index;
+	real64 *value;
+};
+
+void a4sqp_sparse_hessian_destroy(struct A4SqpSparseHessian *h);
+/* Zero-based lower coordinates, duplicates allowed. Return 1 for an
+ * unshifted positive definite band, 0 for dense handling, -1 on OOM. */
+int a4sqp_hessian_try_band(struct A4SqpSparseHessian *h, int32 n, int32 count,
+	const int32 *row, const int32 *col, const real64 *value, real64 min_diag);
+
+/* Factor a lower band in place, including the diagonal in width.
+ * Rows start with the diagonal. Return zero if a pivot falls below floor. */
+int a4sqp_hessian_factor_band(real64 *band, int32 n, int32 width, real64 floor);
 
 /* Test H + shift * I without modifying H. A pivot equal to the floor passes. */
 int a4sqp_hessian_dense_try_cholesky(const real64 *hess, int32 n, real64 shift, real64 pivot_floor);
