@@ -112,6 +112,10 @@ struct A4SqpLsqProblem {
 		real64 *values,
 		int32 *nnz
 	);
+	/* Called after an accepted step. Return zero to continue. A nonzero
+	 * result stops the LSQ solve with A4SQP_LSQ_EVAL_ERROR at the reported
+	 * iterate, without further model evaluations. For direct Gauss/LM
+	 * steps grad_inf is the last gradient used to compute the step. */
 	int (*progress)(void *userdata, const struct A4SqpLsqIteration *iteration);
 	const struct A4SqpLsqProjection *projection;
 	/* Optional exact Hessian of 0.5 * sum_i weights[i] * residuals[i]^2

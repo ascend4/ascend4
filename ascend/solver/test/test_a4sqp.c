@@ -2225,6 +2225,10 @@ static void test_a4sqp_bqp1var_solve(void){
  * Solver order (u,z,a), declared affine order (a,u), b = 100 u. */
 struct projected_newton_case {
 	double x[3];
+	int progress_calls;
+	int residual_calls;
+	int residuals_at_stop;
+	struct A4SqpLsqIteration stopped;
 	int hessian_calls;
 	int fail_hessian;
 	int reject_trials;
@@ -2262,6 +2266,7 @@ static int newton_affine(void *data, const double *x, int k, double *offset, dou
 
 static int newton_residuals(void *data, const double *x, double *r){
 	struct projected_newton_case *ctx = data;
+	ctx->residual_calls++;
 	double basis[12];
 	if(newton_affine(ctx,x,2,r,basis))return 1;
 	for(int i = 0; i < 6; ++i)r[i] += basis[2*i]*x[2] + basis[2*i+1]*x[0];
@@ -2415,6 +2420,50 @@ static void test_a4sqp_lsq_normal_pivots(void){
 	CU_ASSERT_EQUAL(solve(&p,&opt,x,NULL),A4SQP_LSQ_SOLVED);
 	CU_ASSERT_DOUBLE_EQUAL(x[0],1.0,1e-8);
 	CU_ASSERT_DOUBLE_EQUAL(x[1],0.0,1e-8);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+}
+
+static int fail_lsq_progress(void *data, const struct A4SqpLsqIteration *it){
+	struct projected_newton_case *ctx = data;
+	ctx->progress_calls++;
+	ctx->stopped = *it;
+	ctx->residuals_at_stop = ctx->residual_calls;
+	return 1;
+}
+
+static void test_a4sqp_lsq_progress_error(void){
+	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
+	int linear[] = {2,0};
+	double weights[] = {2,3,4,1,.5,1};
+	struct A4SqpLsqProjection projection = {2,linear,&newton_affine};
+	/* Exercise both direct solvers and the reduced LM and Newton paths. */
+	const enum A4SqpLsqMode modes[] = {A4SQP_LSQ_MODE_GAUSS,A4SQP_LSQ_MODE_LM,
+		A4SQP_LSQ_MODE_LM,A4SQP_LSQ_MODE_PROJECTED_NEWTON};
+	for(unsigned i=0; i<sizeof(modes)/sizeof(*modes); ++i){
+		struct projected_newton_case ctx = {0};
+		struct A4SqpLsqProblem p = {.n_var=3,.n_res=6,.weights=weights,.userdata=&ctx,
+			.eval_residuals=&newton_residuals,.eval_jacobian_row=&newton_row,
+			.eval_objective_hessian=&newton_hessian,.projection=i < 2 ? NULL : &projection,
+			.progress=&fail_lsq_progress};
+		struct A4SqpLsqOptions opt = {.mode=modes[i]};
+		struct A4SqpLsqStats stats = {0};
+		double x[] = {0,1.3,0};
+		CU_ASSERT_EQUAL(solve(&p,&opt,x,&stats),A4SQP_LSQ_EVAL_ERROR);
+		CU_ASSERT_EQUAL(ctx.progress_calls,1);
+		CU_ASSERT_EQUAL(ctx.residual_calls,ctx.residuals_at_stop);
+		CU_ASSERT_EQUAL(stats.iterations,1);
+		CU_ASSERT_EQUAL(stats.accepted_steps,1);
+		CU_ASSERT_EQUAL(stats.objective,ctx.stopped.objective);
+		CU_ASSERT_EQUAL(stats.step_norm,ctx.stopped.step_norm);
+		for(int j=0; j<3; ++j)CU_ASSERT_EQUAL(x[j],ctx.x[j]);
+	}
 	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
 }
 
@@ -2577,6 +2626,17 @@ static void test_a4sqp_lsq_continuation(void){
 	CU_ASSERT_EQUAL(ctx.hessian_calls,1);
 	CU_ASSERT_DOUBLE_EQUAL(x[1],1.3*sinh(v-continuation_profile_gradient(v)/curvature),1e-9);
 	CU_ASSERT_DOUBLE_EQUAL(ctx.x[1],x[1],1e-15);
+
+	double trial[] = {0,1.3,0};
+	problem.progress = &fail_lsq_progress;
+	CU_ASSERT_EQUAL(solve(&problem,&opt,trial,&stats),A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(ctx.progress_calls,1);
+	CU_ASSERT_EQUAL(ctx.residual_calls,ctx.residuals_at_stop);
+	CU_ASSERT_EQUAL(stats.objective,ctx.stopped.objective);
+	CU_ASSERT_EQUAL(stats.iterations,ctx.stopped.iter);
+	CU_ASSERT_EQUAL(stats.accepted_steps,1);
+	for(int j=0; j<3; ++j)CU_ASSERT_EQUAL(trial[j],ctx.x[j]);
+	problem.progress = NULL;
 
 	opt.max_iter = 200;
 	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_SOLVED);
@@ -2809,6 +2869,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_lsq_small_residual) \
 	T(a4sqp_lsq_workspace_dimensions) \
 	T(a4sqp_lsq_normal_pivots) \
+	T(a4sqp_lsq_progress_error) \
 	T(a4sqp_projected_newton_step) \
 	T(a4sqp_projected_newton_native) \
 	T(a4sqp_lsq_continuation) \

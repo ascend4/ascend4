@@ -1029,7 +1029,6 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 		real64 alpha = 1.0;
 		real64 local_lambda = lambda;
 		real64 scaled_step_norm = 0.0;
-		enum A4SqpLsqStatus fail_status = A4SQP_LSQ_LINEAR_ERROR;
 
 		if(a4sqp_lsq_build_normal_equations(problem,m,n,r,normal,gradient,columns,values)){
 			a4sqp_lsq_fill_stats(stats,iter,obj,0.0,step_norm,lambda,accepted_steps);
@@ -1061,12 +1060,13 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 		}
 
 		for(trial = 0; trial < opt.max_backtrack; ++trial){
+			int step_failed;
 			/* Solve the LM system in diagonally scaled coordinates; this is
 			 * equivalent to damping by diag(J'J) but better conditioned. */
 			if(opt.mode == A4SQP_LSQ_MODE_LM
 				&& opt.damping_update == A4SQP_LSQ_DAMPING_TRUST
 			){
-				if(a4sqp_lsq_find_trust_lm_step(
+				step_failed = a4sqp_lsq_find_trust_lm_step(
 					opt.linear_solver,
 					m,
 					n,
@@ -1083,13 +1083,9 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 					step,
 					&local_lambda,
 					&scaled_step_norm
-				)){
-					fail_status = A4SQP_LSQ_LINEAR_ERROR;
-				}else{
-					fail_status = A4SQP_LSQ_SOLVED;
-				}
+				);
 			}else{
-				if(a4sqp_lsq_solve_scaled_lm_step(
+				step_failed = a4sqp_lsq_solve_scaled_lm_step(
 					opt.linear_solver,
 					m,
 					n,
@@ -1101,14 +1097,12 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 					qr_matrix,
 					qr_rhs,
 					step
-				)){
-					fail_status = A4SQP_LSQ_LINEAR_ERROR;
-				}else{
-					fail_status = A4SQP_LSQ_SOLVED;
+				);
+				if(!step_failed){
 					scaled_step_norm = a4sqp_lsq_norm2(n,step);
 				}
 			}
-			if(fail_status == A4SQP_LSQ_LINEAR_ERROR){
+			if(step_failed){
 				if(opt.mode == A4SQP_LSQ_MODE_GAUSS && local_lambda <= 0.0){
 					local_lambda = opt.lambda_min;
 				}else{
@@ -1118,13 +1112,9 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 					}
 				}
 				if(local_lambda > opt.lambda_max){
-					fail_status = A4SQP_LSQ_LINEAR_ERROR;
 					break;
 				}
 				continue;
-			}
-			if(fail_status == A4SQP_LSQ_EVAL_ERROR){
-				break;
 			}
 			for(i = 0; i < n; ++i){
 				step[i] /= scale[i];
@@ -1222,8 +1212,8 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 						progress.alpha = alpha;
 						progress.accepted = 1;
 						if(problem->progress(problem->userdata,&progress)){
-							fail_status = A4SQP_LSQ_EVAL_ERROR;
-							break;
+							a4sqp_lsq_fill_stats(stats,iter+1,obj,grad_inf,step_norm,lambda,accepted_steps);
+							goto eval_error;
 						}
 					}
 					break;
@@ -1233,7 +1223,6 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 				if(opt.damping_update == A4SQP_LSQ_DAMPING_TRUST){
 					trust_radius *= 0.25;
 					if(trust_radius <= 1e-12){
-						fail_status = A4SQP_LSQ_LINEAR_ERROR;
 						break;
 					}
 				}else{
@@ -1242,23 +1231,18 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
 						local_lambda = opt.lambda_min;
 					}
 					if(local_lambda > opt.lambda_max){
-						fail_status = A4SQP_LSQ_LINEAR_ERROR;
 						break;
 					}
 				}
 			}else{
 				alpha *= 0.5;
 				if(alpha <= 1e-12){
-					fail_status = A4SQP_LSQ_LINEAR_ERROR;
 					break;
 				}
 			}
 		}
 		if(!accepted){
 			a4sqp_lsq_fill_stats(stats,iter,obj,grad_inf,step_norm,lambda,accepted_steps);
-			if(fail_status == A4SQP_LSQ_EVAL_ERROR){
-				goto eval_error;
-			}
 			goto linear_error;
 		}
 	}

@@ -274,8 +274,7 @@ static enum A4SqpLsqStatus run_stages(struct ProjectedFit *p, const struct A4Sqp
 				if(new_step && p->problem->progress){
 					struct A4SqpLsqIteration it = {stats->iterations,f,stats->grad_inf,stats->step_norm,mu,1,1};
 					if(p->problem->progress(p->problem->userdata,&it)){
-						status = A4SQP_LSQ_EVAL_ERROR;
-						goto fallback;
+						return A4SQP_LSQ_EVAL_ERROR;
 					}
 				}
 				if(stats->grad_inf <= tolerance)return A4SQP_LSQ_SOLVED;
