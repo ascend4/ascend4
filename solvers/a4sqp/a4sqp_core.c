@@ -1490,37 +1490,12 @@ enum A4SqpRowActivity a4sqp_core_row_activity(
 	return a4sqp_core_row_activity_for_view(&core,row,active_tol,near_tol);
 }
 
-int a4sqp_core_has_converged_for_view(
-	const struct A4SqpCoreView *view,
-	const struct A4SqpConvergencePolicy *policy,
-	real64 *max_violation,
-	real64 *projected_gradient_inf,
-	int32 *worst_rel
-){
-	real64 maxvio = 0.0;
-	real64 pg = 0.0;
-	real64 feas_tol;
-	real64 step_tol;
-	real64 opt_tol;
-	if(view == NULL || policy == NULL){
-		return 0;
-	}
-	feas_tol = policy->feas_tol;
-	step_tol = policy->step_tol;
-	opt_tol = (step_tol > feas_tol) ? step_tol : feas_tol;
-	a4sqp_core_violation(view,&maxvio,worst_rel);
-	{
-		struct A4SqpCoreView stationarity_view = *view;
-		stationarity_view.has_objective = policy->has_objective;
-		pg = a4sqp_core_projected_gradient_inf_for_view(&stationarity_view,feas_tol);
-	}
-	if(max_violation != NULL){
-		*max_violation = maxvio;
-	}
-	if(projected_gradient_inf != NULL){
-		*projected_gradient_inf = pg;
-	}
-	if(policy->has_objective && view->n_rel == 0){
+int a4sqp_core_convergence_satisfied(const struct A4SqpConvergencePolicy *policy,
+	int n_rel, real64 maxvio, real64 pg){
+	real64 feas_tol = policy->feas_tol;
+	real64 step_tol = policy->step_tol;
+	real64 opt_tol = step_tol > feas_tol ? step_tol : feas_tol;
+	if(policy->has_objective && n_rel == 0){
 		return maxvio <= feas_tol && pg <= feas_tol;
 	}
 	if(policy->has_objective){
@@ -1534,6 +1509,33 @@ int a4sqp_core_has_converged_for_view(
 			);
 	}
 	return maxvio <= feas_tol && policy->last_step_norm <= step_tol;
+}
+
+int a4sqp_core_has_converged_for_view(
+	const struct A4SqpCoreView *view,
+	const struct A4SqpConvergencePolicy *policy,
+	real64 *max_violation,
+	real64 *projected_gradient_inf,
+	int32 *worst_rel
+){
+	real64 maxvio = 0.0;
+	real64 pg = 0.0;
+	if(view == NULL || policy == NULL){
+		return 0;
+	}
+	a4sqp_core_violation(view,&maxvio,worst_rel);
+	{
+		struct A4SqpCoreView stationarity_view = *view;
+		stationarity_view.has_objective = policy->has_objective;
+		pg = a4sqp_core_projected_gradient_inf_for_view(&stationarity_view,policy->feas_tol);
+	}
+	if(max_violation != NULL){
+		*max_violation = maxvio;
+	}
+	if(projected_gradient_inf != NULL){
+		*projected_gradient_inf = pg;
+	}
+	return a4sqp_core_convergence_satisfied(policy,view->n_rel,maxvio,pg);
 }
 
 int a4sqp_core_has_converged(
@@ -1638,6 +1640,42 @@ static real64 a4sqp_core_gradient_decrease(
 		return -0.5 * (old_slope + new_slope);
 	}
 	return 0.0;
+}
+
+struct A4SqpTrialMetrics {
+	real64 violation, max_violation;
+	real64 decrease, required, ratio;
+};
+
+static struct A4SqpTrialMetrics a4sqp_core_measure_trial(
+	const struct A4SqpCoreView *view, const struct A4SqpLineSearchOptions *options,
+	real64 alpha, struct A4SqpLineSearchResult *result
+){
+	struct A4SqpTrialMetrics trial;
+	result->merit_after = a4sqp_core_merit(view,options->elastic_penalty);
+	trial.violation = a4sqp_core_violation(view,&trial.max_violation,NULL);
+	trial.decrease = result->merit_before - result->merit_after;
+	trial.required = options->armijo_coeff * alpha * result->predicted_reduction;
+	if(trial.required < 0.0)trial.required = 0.0;
+	real64 predicted = alpha * result->predicted_reduction;
+	trial.ratio = predicted > options->merit_tol ? trial.decrease / predicted : 0.0;
+	return trial;
+}
+
+static int a4sqp_core_accept_trial(const struct A4SqpLineSearchOptions *options,
+	const struct A4SqpTrialMetrics *trial, int constrained, real64 violation,
+	real64 max_violation, int corrected
+){
+	int infeasible = constrained && violation > options->feas_tol;
+	if(options->restoration && infeasible
+		&& (trial->violation <= (1.0 - options->restoration_margin) * violation
+			|| trial->max_violation <= (1.0 - options->restoration_margin) * max_violation))return 1;
+	if(trial->decrease >= trial->required && trial->ratio >= options->trust_accept)return 1;
+	if(!options->filter_accept || !(trial->decrease > options->merit_tol))return 0;
+	/* A correction may start at a feasible point and allow a small increase. */
+	if(corrected)return trial->violation <= fmax(options->feas_tol,(1.0 + options->filter_margin) * violation);
+	return infeasible && (trial->violation <= (1.0 - options->filter_margin) * violation
+		|| trial->max_violation <= (1.0 - options->filter_margin) * max_violation);
 }
 
 static void a4sqp_core_line_search_record_accept(
@@ -1778,12 +1816,6 @@ retry_line_search:
 		}
 	}
 	for(trial = 0; trial < options->max_backtrack; ++trial){
-		real64 merit_decrease;
-		real64 required_decrease;
-		real64 trust_ratio = 0.0;
-		real64 trial_step_norm2 = 0.0;
-		real64 violation_after = 0.0;
-		real64 max_violation_after = 0.0;
 		++result->trials;
 		for(i = 0; i < n; ++i){
 			x[i] = old_x[i] + alpha * physical_step[i];
@@ -1794,139 +1826,50 @@ retry_line_search:
 		}
 		a4sqp_view_get_core(view,&current);
 		current.has_objective = core.has_objective;
-		result->merit_after = a4sqp_core_merit(&current,options->elastic_penalty);
-		violation_after = a4sqp_core_violation(&current,&max_violation_after,NULL);
-		merit_decrease = result->merit_before - result->merit_after;
-		required_decrease = options->armijo_coeff * alpha * result->predicted_reduction;
-		if(required_decrease < 0.0){
-			required_decrease = 0.0;
-		}
-		if(alpha * result->predicted_reduction > options->merit_tol){
-			trust_ratio = merit_decrease / (alpha * result->predicted_reduction);
-		}
-		if(alpha == 1.0 && roundoff > 0.0 && fabs(merit_decrease) <= roundoff){
+		struct A4SqpTrialMetrics metrics = a4sqp_core_measure_trial(&current,options,alpha,result);
+		if(alpha == 1.0 && roundoff > 0.0 && fabs(metrics.decrease) <= roundoff){
 			real64 estimate = a4sqp_core_gradient_decrease(old_scaled_grad,
 				current.scaled_obj_gradient,qp->col_value,n);
 			if(isfinite(estimate) && estimate > 0.0){
-				merit_decrease = estimate;
-				trust_ratio = estimate / result->predicted_reduction;
+				metrics.decrease = estimate;
+				metrics.ratio = estimate / result->predicted_reduction;
 			}
 		}
-		if(
-			options->restoration
-			&& view->n_rel > 0
-			&& violation_before > options->feas_tol
-			&& (
-				violation_after <= (1.0 - options->restoration_margin) * violation_before
-				|| max_violation_after <= (1.0 - options->restoration_margin) * max_violation_before
-			)
+		int corrected = 0;
+		accepted = a4sqp_core_accept_trial(options,&metrics,view->n_rel > 0,
+			violation_before,max_violation_before,0);
+		if(!accepted && options->second_order_correction && !options->restoration
+			&& view->n_rel > 0 && max_violation_before <= fmax(1e4 * options->feas_tol,1e-3)
+			&& a4sqp_core_try_second_order_correction(view,options,ops,ctx,x,
+				old_scaled_jac,fmax(1.0,alpha * scaled_step_inf)) == 0
 		){
-			for(i = 0; i < n; ++i){
-				real64 s = alpha * physical_step[i];
-				trial_step_norm2 += s * s;
-			}
-			if(ops->accepted != NULL){
-				ops->accepted(ctx,old_scaled_x,old_scaled_grad,options->restoration);
-			}
-			result->accepted = 1;
-			result->alpha = alpha;
-			result->step_norm = sqrt(trial_step_norm2);
-			result->trust_ratio = trust_ratio;
-			result->scaled_step_inf = alpha * scaled_step_inf;
-			accepted = 1;
-			break;
-		}
-		if(merit_decrease >= required_decrease && trust_ratio >= options->trust_accept){
-			for(i = 0; i < n; ++i){
-				real64 s = alpha * physical_step[i];
-				trial_step_norm2 += s * s;
-			}
-			if(ops->accepted != NULL){
-				ops->accepted(ctx,old_scaled_x,old_scaled_grad,options->restoration);
-			}
-			result->accepted = 1;
-			result->alpha = alpha;
-			result->step_norm = sqrt(trial_step_norm2);
-			result->trust_ratio = trust_ratio;
-			result->scaled_step_inf = alpha * scaled_step_inf;
-			accepted = 1;
-			break;
-		}
-		if(
-			options->filter_accept
-			&& view->n_rel > 0
-			&& violation_before > options->feas_tol
-			&& merit_decrease > options->merit_tol
-			&& (
-				violation_after <= (1.0 - options->filter_margin) * violation_before
-				|| max_violation_after <= (1.0 - options->filter_margin) * max_violation_before
-			)
-		){
-			for(i = 0; i < n; ++i){
-				real64 s = alpha * physical_step[i];
-				trial_step_norm2 += s * s;
-			}
-			if(ops->accepted != NULL){
-				ops->accepted(ctx,old_scaled_x,old_scaled_grad,options->restoration);
-			}
-			result->accepted = 1;
-			result->alpha = alpha;
-			result->step_norm = sqrt(trial_step_norm2);
-			result->trust_ratio = trust_ratio;
-			result->scaled_step_inf = alpha * scaled_step_inf;
-			accepted = 1;
-			break;
-		}
-		if(
-			options->second_order_correction
-			&& !options->restoration
-			&& view->n_rel > 0
-			&& max_violation_before <= fmax(1e4 * options->feas_tol,1e-3)
-			&& a4sqp_core_try_second_order_correction(
-				view,
-				options,
-				ops,
-				ctx,
-				x,
-				old_scaled_jac,
-				fmax(1.0,alpha * scaled_step_inf)
-			) == 0
-		){
+			corrected = 1;
 			a4sqp_view_get_core(view,&current);
 			current.has_objective = core.has_objective;
-			result->merit_after = a4sqp_core_merit(&current,options->elastic_penalty);
-			violation_after = a4sqp_core_violation(&current,&max_violation_after,NULL);
-			merit_decrease = result->merit_before - result->merit_after;
-			required_decrease = options->armijo_coeff * alpha * result->predicted_reduction;
-			if(required_decrease < 0.0){
-				required_decrease = 0.0;
+			metrics = a4sqp_core_measure_trial(&current,options,alpha,result);
+			accepted = a4sqp_core_accept_trial(options,&metrics,view->n_rel > 0,
+				violation_before,max_violation_before,1);
+		}
+		if(accepted){
+			if(ops->accepted != NULL){
+				ops->accepted(ctx,old_scaled_x,old_scaled_grad,options->restoration);
 			}
-			trust_ratio = 0.0;
-			if(alpha * result->predicted_reduction > options->merit_tol){
-				trust_ratio = merit_decrease / (alpha * result->predicted_reduction);
-			}
-			if(
-				(merit_decrease >= required_decrease && trust_ratio >= options->trust_accept)
-				|| (
-					options->filter_accept
-					&& violation_after <= fmax(options->feas_tol,(1.0 + options->filter_margin) * violation_before)
-					&& merit_decrease > options->merit_tol
-				)
-			){
-				if(ops->accepted != NULL){
-					ops->accepted(ctx,old_scaled_x,old_scaled_grad,options->restoration);
+			if(corrected){
+				a4sqp_core_line_search_record_accept(&current,old_x,x,alpha,metrics.ratio,result);
+			}else{
+				/* Preserve small displacements that round away when added to x. */
+				real64 trial_step_norm2 = 0.0;
+				for(i = 0; i < n; ++i){
+					real64 s = alpha * physical_step[i];
+					trial_step_norm2 += s * s;
 				}
-				a4sqp_core_line_search_record_accept(
-					&current,
-					old_x,
-					x,
-					alpha,
-					trust_ratio,
-					result
-				);
-				accepted = 1;
-				break;
+				result->accepted = 1;
+				result->alpha = alpha;
+				result->step_norm = sqrt(trial_step_norm2);
+				result->trust_ratio = metrics.ratio;
+				result->scaled_step_inf = alpha * scaled_step_inf;
 			}
+			break;
 		}
 		alpha *= 0.5;
 	}

@@ -1324,14 +1324,6 @@ static double a4sqp_c_original_max_violation(const struct A4SqpView *view){
 	return largest;
 }
 
-static double a4sqp_c_projected_gradient_inf(struct A4SqpCSolve *solve){
-	return a4sqp_core_projected_gradient_inf(
-		&solve->view,
-		solve->has_objective,
-		solve->problem->opt.feas_tol
-	);
-}
-
 static const double *a4sqp_c_stationarity_multipliers(struct A4SqpCSolve *solve){
 	struct A4SqpCoreView core;
 	if(
@@ -2824,110 +2816,55 @@ static int a4sqp_c_try_active_bound_release(
 	return accepted;
 }
 
-static int a4sqp_c_has_converged(struct A4SqpCSolve *solve){
-	double maxvio = 0.0;
-	double pg = 0.0;
-	struct A4SqpConvergencePolicy policy;
-	double opt_tol;
-	policy.feas_tol = solve->problem->opt.feas_tol;
-	policy.step_tol = solve->problem->opt.step_tol;
-	policy.last_step_norm = solve->last_step_norm;
-	policy.has_objective = solve->has_objective;
-	policy.constrained_objective_allows_small_step = solve->accepted_step_count > 0;
-	opt_tol = policy.step_tol > policy.feas_tol ? policy.step_tol : policy.feas_tol;
-	if(solve->problem->opt.kkt_convergence && solve->has_objective){
-		(void)a4sqp_c_view_violation(&solve->view,&maxvio);
-		pg = a4sqp_c_projected_gradient_inf(solve);
-		solve->problem->stats.max_constraint_violation = maxvio;
-		solve->problem->stats.projected_gradient_inf = pg;
-		a4sqp_c_update_kkt_stats(solve);
-		return maxvio <= policy.feas_tol && solve->problem->stats.kkt_error <= opt_tol;
-	}
-	if(a4sqp_core_has_converged(&solve->view,&policy,&maxvio,&pg,NULL)){
-		solve->problem->stats.max_constraint_violation = maxvio;
-		solve->problem->stats.projected_gradient_inf = pg;
-		a4sqp_c_update_kkt_stats(solve);
-		return 1;
-	}
-	solve->problem->stats.max_constraint_violation = maxvio;
-	solve->problem->stats.projected_gradient_inf = pg;
+/* Measure the current point independently of the stopping rule. The
+ * active-bound tolerance affects the projected gradient, even at fixed x. */
+static double a4sqp_c_measure_convergence(struct A4SqpCSolve *solve, double active_tol){
+	struct A4SqpSolveStats *stats = &solve->problem->stats;
+	double sum = a4sqp_c_view_violation(&solve->view,&stats->max_constraint_violation);
+	stats->projected_gradient_inf = a4sqp_core_projected_gradient_inf(&solve->view,solve->has_objective,active_tol);
 	a4sqp_c_update_kkt_stats(solve);
-	return 0;
+	return sum;
+}
+
+static int a4sqp_c_check_convergence(struct A4SqpCSolve *solve, int acceptable){
+	const struct A4SqpCOptions *opt = &solve->problem->opt;
+	const struct A4SqpSolveStats *stats = &solve->problem->stats;
+	struct A4SqpConvergencePolicy policy = {
+		.feas_tol = acceptable ? opt->acceptable_tol : opt->feas_tol,
+		.step_tol = acceptable ? opt->acceptable_tol : opt->step_tol,
+		.last_step_norm = solve->last_step_norm,
+		.has_objective = solve->has_objective,
+		.constrained_objective_allows_small_step = acceptable || solve->accepted_step_count > 0
+	};
+	/* KKT always uses the strict tolerance for bound activity. */
+	int kkt = opt->kkt_convergence && solve->has_objective;
+	a4sqp_c_measure_convergence(solve,kkt ? opt->feas_tol : policy.feas_tol);
+	if(kkt){
+		return stats->max_constraint_violation <= policy.feas_tol
+			&& stats->kkt_error <= fmax(policy.feas_tol,policy.step_tol);
+	}
+	return a4sqp_core_convergence_satisfied(&policy,solve->view.n_rel,
+		stats->max_constraint_violation,stats->projected_gradient_inf);
+}
+
+static int a4sqp_c_has_converged(struct A4SqpCSolve *solve){
+	return a4sqp_c_check_convergence(solve,0);
+}
+
+/* Terminal checks can accept a single point. Only a completed major
+ * iteration may advance the sequence of consecutive acceptable steps. */
+static int a4sqp_c_acceptability_satisfied(struct A4SqpCSolve *solve){
+	return solve && solve->problem && solve->problem->opt.acceptable_iter > 0
+		&& a4sqp_c_check_convergence(solve,1);
 }
 
 static int a4sqp_c_acceptably_converged(struct A4SqpCSolve *solve){
-	double maxvio = 0.0;
-	double pg = 0.0;
-	struct A4SqpConvergencePolicy policy;
-	if(solve == NULL || solve->problem == NULL || solve->problem->opt.acceptable_iter <= 0){
-		return 0;
-	}
-	if(solve->accepted_step_count <= 0){
+	if(!solve || !solve->problem || solve->problem->opt.acceptable_iter <= 0)return 0;
+	if(!solve->accepted_step_count || !a4sqp_c_acceptability_satisfied(solve)){
 		solve->acceptable_count = 0;
 		return 0;
 	}
-	policy.feas_tol = solve->problem->opt.acceptable_tol;
-	policy.step_tol = solve->problem->opt.acceptable_tol;
-	policy.last_step_norm = solve->last_step_norm;
-	policy.has_objective = solve->has_objective;
-	policy.constrained_objective_allows_small_step = 1;
-	if(solve->problem->opt.kkt_convergence && solve->has_objective){
-		(void)a4sqp_c_view_violation(&solve->view,&maxvio);
-		pg = a4sqp_c_projected_gradient_inf(solve);
-		solve->problem->stats.max_constraint_violation = maxvio;
-		solve->problem->stats.projected_gradient_inf = pg;
-		a4sqp_c_update_kkt_stats(solve);
-		if(maxvio <= policy.feas_tol && solve->problem->stats.kkt_error <= policy.feas_tol){
-			++solve->acceptable_count;
-		}else{
-			solve->acceptable_count = 0;
-		}
-		return solve->acceptable_count >= solve->problem->opt.acceptable_iter;
-	}
-	if(a4sqp_core_has_converged(&solve->view,&policy,&maxvio,&pg,NULL)){
-		solve->problem->stats.max_constraint_violation = maxvio;
-		solve->problem->stats.projected_gradient_inf = pg;
-		a4sqp_c_update_kkt_stats(solve);
-		++solve->acceptable_count;
-	}else{
-		solve->problem->stats.max_constraint_violation = maxvio;
-		solve->problem->stats.projected_gradient_inf = pg;
-		a4sqp_c_update_kkt_stats(solve);
-		solve->acceptable_count = 0;
-	}
-	return solve->acceptable_count >= solve->problem->opt.acceptable_iter;
-}
-
-static int a4sqp_c_acceptability_satisfied(struct A4SqpCSolve *solve){
-	double maxvio = 0.0;
-	double pg = 0.0;
-	struct A4SqpConvergencePolicy policy;
-	if(solve == NULL || solve->problem == NULL || solve->problem->opt.acceptable_iter <= 0){
-		return 0;
-	}
-	policy.feas_tol = solve->problem->opt.acceptable_tol;
-	policy.step_tol = solve->problem->opt.acceptable_tol;
-	policy.last_step_norm = solve->last_step_norm;
-	policy.has_objective = solve->has_objective;
-	policy.constrained_objective_allows_small_step = 1;
-	if(solve->problem->opt.kkt_convergence && solve->has_objective){
-		(void)a4sqp_c_view_violation(&solve->view,&maxvio);
-		pg = a4sqp_c_projected_gradient_inf(solve);
-		solve->problem->stats.max_constraint_violation = maxvio;
-		solve->problem->stats.projected_gradient_inf = pg;
-		a4sqp_c_update_kkt_stats(solve);
-		return maxvio <= policy.feas_tol && solve->problem->stats.kkt_error <= policy.feas_tol;
-	}
-	if(a4sqp_core_has_converged(&solve->view,&policy,&maxvio,&pg,NULL)){
-		solve->problem->stats.max_constraint_violation = maxvio;
-		solve->problem->stats.projected_gradient_inf = pg;
-		a4sqp_c_update_kkt_stats(solve);
-		return 1;
-	}
-	solve->problem->stats.max_constraint_violation = maxvio;
-	solve->problem->stats.projected_gradient_inf = pg;
-	a4sqp_c_update_kkt_stats(solve);
-	return 0;
+	return ++solve->acceptable_count >= solve->problem->opt.acceptable_iter;
 }
 
 struct A4SqpCCoreStepCtx {
@@ -3046,8 +2983,6 @@ static void a4sqp_c_core_after_qp_solve(void *vctx, const struct A4SqpQp *qp, in
 }
 
 static void a4sqp_c_refresh_stats(struct A4SqpCSolve *solve, int iterations){
-	double maxvio = 0.0;
-	double violations = 0.0;
 	if(solve == NULL || solve->problem == NULL){
 		return;
 	}
@@ -3063,11 +2998,8 @@ static void a4sqp_c_refresh_stats(struct A4SqpCSolve *solve, int iterations){
 	solve->problem->stats.final_trust_radius = solve->trust_radius;
 	solve->problem->stats.final_elastic_max = solve->last_elastic_max;
 	solve->problem->stats.reduced_gradient_polish_mode = solve->problem->opt.reduced_gradient_polish;
-	violations = a4sqp_c_view_violation(&solve->view,&maxvio);
-	solve->problem->stats.max_constraint_violation_sum = violations;
-	solve->problem->stats.max_constraint_violation = maxvio;
-	solve->problem->stats.projected_gradient_inf = a4sqp_c_projected_gradient_inf(solve);
-	a4sqp_c_update_kkt_stats(solve);
+	solve->problem->stats.max_constraint_violation_sum =
+		a4sqp_c_measure_convergence(solve,solve->problem->opt.feas_tol);
 }
 
 static void a4sqp_c_accumulate_core_step_stats(
@@ -3690,7 +3622,6 @@ static void a4sqp_c_store_result(struct A4SqpCSolve *solve, double *g, double *o
 		}
 	}
 	if(solve->view_valid){
-		double maxvio = 0.0;
 		p->stats.objective = solve->has_objective ? solve->view.obj_value : 0.0;
 		p->stats.merit_after = solve->last_merit_after;
 		p->stats.model_merit_after = solve->last_model_merit_after;
@@ -3702,10 +3633,7 @@ static void a4sqp_c_store_result(struct A4SqpCSolve *solve, double *g, double *o
 		p->stats.final_trust_radius = solve->trust_radius;
 		p->stats.final_elastic_max = solve->last_elastic_max;
 		p->stats.regularization_size = solve->hess.last_reg;
-		p->stats.max_constraint_violation_sum = a4sqp_c_view_violation(&solve->view,&maxvio);
-		p->stats.max_constraint_violation = maxvio;
-		p->stats.projected_gradient_inf = a4sqp_c_projected_gradient_inf(solve);
-		a4sqp_c_update_kkt_stats(solve);
+		p->stats.max_constraint_violation_sum = a4sqp_c_measure_convergence(solve,p->opt.feas_tol);
 	}
 }
 

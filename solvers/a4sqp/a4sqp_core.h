@@ -294,6 +294,8 @@ A4SQP_CORE_EXPORT enum A4SqpRowActivity a4sqp_core_row_activity(
 	real64 active_tol,
 	real64 near_tol
 );
+int a4sqp_core_convergence_satisfied(const struct A4SqpConvergencePolicy *policy,
+	int n_rel, real64 maxvio, real64 pg);
 int a4sqp_core_has_converged_for_view(
 	const struct A4SqpCoreView *view,
 	const struct A4SqpConvergencePolicy *policy,
