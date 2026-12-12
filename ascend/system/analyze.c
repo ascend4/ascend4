@@ -215,10 +215,9 @@ static int dynamic_registry_add(struct problem_t *p_data, struct Instance *inst,
     }
     if((entry->deriv == -1 && odeid != 0) || (entry->odeid != 0 && deriv == -1)){
       ERROR_REPORTER_START_NOLINE(ASC_USER_ERROR);
-      FPRINTF(ASCERR,
-        "Variable '%s' cannot be both independent and part of a derivative chain",
-        WriteInstanceNameString(inst, p_data->root)
-      );
+      FPRINTF(ASCERR,"Variable '");
+      WriteInstanceName(ASCERR,inst,p_data->root);
+      FPRINTF(ASCERR,"' cannot be both independent and part of a derivative chain");
       error_reporter_end_flush();
       return 1;
     }
@@ -401,8 +400,9 @@ static struct Instance *dynamic_create_hidden_derivative(struct problem_t *p_dat
   }
   if(base_entry != NULL && base_entry->deriv == -1){
     ERROR_REPORTER_START_NOLINE(ASC_USER_ERROR);
-    FPRINTF(ASCERR,"Variable '%s' cannot be both independent and a differential state",
-      WriteInstanceNameString(base, p_data->root));
+    FPRINTF(ASCERR,"Variable '");
+    WriteInstanceName(ASCERR,base,p_data->root);
+    FPRINTF(ASCERR,"' cannot be both independent and a differential state");
     error_reporter_end_flush();
     return NULL;
   }
@@ -416,8 +416,9 @@ static struct Instance *dynamic_create_hidden_derivative(struct problem_t *p_dat
   }else{
     if(base_entry->deriv != 1 || base_entry->odeid == 0){
       ERROR_REPORTER_START_NOLINE(ASC_USER_ERROR);
-      FPRINTF(ASCERR,"Unsupported implicit derivative materialisation for variable '%s'",
-        WriteInstanceNameString(base, p_data->root));
+      FPRINTF(ASCERR,"Unsupported implicit derivative materialisation for variable '");
+      WriteInstanceName(ASCERR,base,p_data->root);
+      FPRINTF(ASCERR,"'");
       error_reporter_end_flush();
       return NULL;
     }
