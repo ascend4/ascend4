@@ -2480,6 +2480,59 @@ static void test_a4sqp_lsq_workspace_dimensions(void){
 	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
 }
 
+/* One equation in two variables. Damping adds two rows to the QR system.
+ * At x=0 the step is (3,3)/(2+lambda). */
+static int retry_residual(void *data, const double *x, double *r){
+	int *calls = data;
+	if(++*calls == 2)return 1;
+	r[0] = x[0] + x[1] - 3.0;
+	return 0;
+}
+
+static int retry_row(void *data, int row, int capacity, int *columns, double *values, int *nnz){
+	(void)data;
+	if(row != 0 || capacity < 2)return 1;
+	columns[0] = 0;
+	columns[1] = 1;
+	values[0] = values[1] = 1.0;
+	*nnz = 2;
+	return 0;
+}
+
+static void test_a4sqp_lsq_workspace_retries(void){
+	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
+	int calls = 0;
+	struct A4SqpLsqProblem p = {.n_var=2,.n_res=1,.userdata=&calls,
+		.eval_residuals=&retry_residual,.eval_jacobian_row=&retry_row};
+	struct A4SqpLsqOptions opt = {.mode=A4SQP_LSQ_MODE_LM,.linear_solver=A4SQP_LSQ_LINEAR_DENSE_QR,
+		.lambda_init=.1,.max_iter=1,.max_backtrack=2};
+	struct A4SqpLsqStats stats;
+	double x[2] = {0,0};
+	/* After the failed trial, rebuild the augmented system with lambda=1. */
+	CU_ASSERT_EQUAL(solve(&p,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_EQUAL(calls,3);
+	CU_ASSERT_EQUAL(stats.accepted_steps,1);
+	CU_ASSERT_DOUBLE_EQUAL(x[0],1.0,1e-12);
+	CU_ASSERT_DOUBLE_EQUAL(x[1],1.0,1e-12);
+	CU_ASSERT_DOUBLE_EQUAL(stats.objective,.5,1e-12);
+	CU_ASSERT_DOUBLE_EQUAL(stats.grad_inf,1.0,1e-12);
+
+	/* Trust damping uses normal equations for the search and QR for the step. */
+	opt.damping_update = A4SQP_LSQ_DAMPING_TRUST;
+	opt.max_iter = 50;
+	opt.max_backtrack = 20;
+	CU_ASSERT_EQUAL(solve(&p,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_DOUBLE_EQUAL(x[0]+x[1],3.0,1e-7);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+}
+
 /* The first column of J'J is (s*s, s). After diagonal scaling the
  * off-diagonal pivot is s/sqrt(2), requiring a row interchange. */
 static int normal_residuals(void *data, const double *x, double *r){
@@ -2982,6 +3035,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_lsq_dense_qr_solve) \
 	T(a4sqp_lsq_small_residual) \
 	T(a4sqp_lsq_workspace_dimensions) \
+	T(a4sqp_lsq_workspace_retries) \
 	T(a4sqp_lsq_normal_pivots) \
 	T(a4sqp_lsq_progress_error) \
 	T(a4sqp_projected_newton_step) \
