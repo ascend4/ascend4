@@ -408,8 +408,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--soc-max-iter", type=int, default=int(os.environ.get("A4SQP_SOC_MAX_ITER", "2")))
     parser.add_argument("--trust-unconstrained", action="store_true", default=os.environ.get("A4SQP_TRUST_UNCONSTRAINED", "0") not in ("", "0", "false", "False"))
     parser.add_argument("--restoration", action="store_true", default=os.environ.get("A4SQP_RESTORATION", "0") not in ("", "0", "false", "False"))
-    parser.add_argument("--active-bound-restoration", action="store_true", default=os.environ.get("A4SQP_ACTIVE_BOUND_RESTORATION", "1") not in ("", "0", "false", "False"))
-    parser.add_argument("--no-active-bound-restoration", dest="active_bound_restoration", action="store_false")
+    # Keep forwarding both settings for runs against older solver builds.
+    legacy_probe_help = "Obsolete. Accepted for compatibility with older A4SQP builds."
+    parser.add_argument("--active-bound-restoration", action="store_true", help=legacy_probe_help,
+                        default=os.environ.get("A4SQP_ACTIVE_BOUND_RESTORATION", "1") not in ("", "0", "false", "False"))
+    parser.add_argument("--no-active-bound-restoration", dest="active_bound_restoration",
+                        action="store_false", help=legacy_probe_help)
     parser.add_argument("--active-bound-release", action="store_true", default=os.environ.get("A4SQP_ACTIVE_BOUND_RELEASE", "0") not in ("", "0", "false", "False"))
     parser.add_argument("--no-active-bound-release", dest="active_bound_release", action="store_false")
     parser.add_argument("--reduced-gradient-polish", action="store_true", default=os.environ.get("A4SQP_REDUCED_GRADIENT_POLISH", "0") not in ("", "0", "false", "False"))

@@ -373,6 +373,9 @@ Integer options:
 - `trust_unconstrained`: applies trust-region bounds to objective-only QPs.
 - `kkt_convergence`: requires KKT residual convergence for objective problems.
 - `restoration`: enables core-owned feasibility restoration.
+- `active_bound_restoration` is obsolete. Both values are accepted for
+  compatibility and have no effect. The `restoration` and `active_bound_release`
+  options remain independent of this retired probe.
 - `restoration_trigger_iter`: consecutive materially infeasible
   non-improving iterations before restoration. The default conservative
   trigger is `3`; non-positive values are treated as that default. Core

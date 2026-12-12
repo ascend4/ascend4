@@ -10,7 +10,6 @@ struct A4SqpTermination;
 void asc_a4sqp_report_termination(struct A4SqpSystem *sys, const struct A4SqpTermination *t);
 
 void asc_a4sqp_report_view(struct A4SqpSystem *sys);
-void asc_a4sqp_report_qp(struct A4SqpSystem *sys);
 void asc_a4sqp_report_iteration(struct A4SqpSystem *sys);
 
 #endif

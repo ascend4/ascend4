@@ -128,20 +128,6 @@ void asc_a4sqp_report_view(struct A4SqpSystem *sys){
 	}
 }
 
-void asc_a4sqp_report_qp(struct A4SqpSystem *sys){
-	char message[256];
-
-	if(sys == NULL){
-		return;
-	}
-	snprintf(
-		message,
-		sizeof(message),
-		"qp: details owned by liba4sqp core"
-	);
-	a4sqp_report_progress(&sys->params,message);
-}
-
 void asc_a4sqp_report_iteration(struct A4SqpSystem *sys){
 	char message[768];
 

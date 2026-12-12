@@ -61,11 +61,8 @@ static void a4sqp_init_status(struct A4SqpSystem *sys){
 	sys->status.converged = FALSE;
 	sys->status.iteration = 0;
 	sys->status.cpu_elapsed = 0.0;
-	sys->last_merit_before = 0.0;
 	sys->last_merit_after = 0.0;
-	sys->last_model_merit_after = 0.0;
 	sys->last_predicted_reduction = 0.0;
-	sys->last_linearized_violation = 0.0;
 	sys->last_violation_sum = 0.0;
 	sys->last_violation_max = 0.0;
 	sys->last_dual_infeasibility = 0.0;
@@ -77,13 +74,9 @@ static void a4sqp_init_status(struct A4SqpSystem *sys){
 	sys->trust_radius = 0.0;
 	sys->last_trust_ratio = 0.0;
 	sys->worst_violation_rel = -1;
-	sys->line_search_failed = 0;
 	memset(&sys->bound_stats,0,sizeof(sys->bound_stats));
 	sys->bound_stats.worst_index = -1;
 	memset(&sys->rel_stats,0,sizeof(sys->rel_stats));
-	sys->acceptable_count = 0;
-	sys->solved_acceptable = 0;
-	a4sqp_core_restoration_state_init(&sys->restoration_state);
 	sys->last_phase = A4SQP_CORE_PHASE_REGULAR;
 	sys->phase_switches = 0;
 	sys->regular_iterations = 0;
@@ -694,9 +687,7 @@ static void asc_a4sqp_apply_solve_stats(
 	sys->restoration_exits = stats->restoration_exits;
 	sys->restoration_handoffs = stats->restoration_handoffs;
 	sys->last_merit_after = stats->merit_after;
-	sys->last_model_merit_after = stats->model_merit_after;
 	sys->last_predicted_reduction = stats->predicted_reduction;
-	sys->last_linearized_violation = stats->linearized_violation;
 	sys->last_alpha = stats->alpha;
 	sys->last_trust_ratio = stats->trust_ratio;
 	sys->last_violation_sum = stats->max_constraint_violation_sum;
@@ -1474,7 +1465,6 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 		sys->status.diverged = FALSE;
 		sys->status.iteration_limit_exceeded = FALSE;
 		sys->status.ready_to_solve = FALSE;
-		sys->solved_acceptable = solve_status == A4SqpSolvedToAcceptableLevel;
 		return 0;
 	}
 	if(solve_status == A4SqpMaximumIterationsExceeded){

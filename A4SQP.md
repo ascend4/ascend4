@@ -701,9 +701,11 @@ QP failure.
   small Jacobian norms, because that makes degenerate constraints singular near
   solutions such as BT13.
 - Fixed-variable reduction is not yet a full presolve/postsolve layer.
-- BT13 is the focused active-bound/restoration regression case. The core now
-  has an active-bound restoration probe and capped row scaling, but the current
-  rebuilt CUTEst matrix still fails BT13 in all tracked A4SQP profiles.
+- BT13 passes all three A4SQP profiles in the
+  [160-case matrix](solvers/a4sqp/CUTEST_PROGRESS_160.md). The historical
+  active-bound restoration probe described above was retired after its
+  eligibility checks became mutually exclusive. Its option remains accepted
+  for compatibility.
 - `OpenA4SqpOutputFile` is present for IPOPT API shape but is not implemented
   as a useful output sink yet.
 

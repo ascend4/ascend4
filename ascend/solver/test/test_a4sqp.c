@@ -515,6 +515,9 @@ static void test_a4sqp_c_api_objective_only(void){
 	CU_ASSERT(add_int_option(problem,"max_iter",20));
 	CU_ASSERT(add_int_option(problem,"acceptable_iter",0));
 	CU_ASSERT(add_int_option(problem,"filter_accept",0));
+	/* Older option sets can explicitly enable or disable the retired probe. */
+	CU_ASSERT(add_int_option(problem,"active_bound_restoration",1));
+	CU_ASSERT(add_int_option(problem,"active_bound_restoration",0));
 	CU_ASSERT(add_int_option(problem,"trust_unconstrained",0));
 	CU_ASSERT(add_int_option(problem,"kkt_convergence",0));
 	CU_ASSERT(add_num_option(problem,"acceptable_tol",1e-5));
@@ -1408,6 +1411,8 @@ static void test_a4sqp_basic_view_presolve(void){
 	trust_unconstrained_idx = find_param_index(&params,"trust_unconstrained");
 	kkt_convergence_idx = find_param_index(&params,"kkt_convergence");
 	try_lsq_idx = find_param_index(&params,"try_lsq");
+	CU_ASSERT_EQUAL(find_param_index(&params,"active_bound_restoration"),A4SQP_PARAM_ACTIVE_BOUND_RESTORATION);
+	CU_ASSERT_EQUAL(find_param_index(&params,"active_bound_release"),A4SQP_PARAM_ACTIVE_BOUND_RELEASE);
 	CU_ASSERT_FATAL(scale_idx != -1);
 	CU_ASSERT_FATAL(trust_radius_idx != -1);
 	CU_ASSERT_FATAL(acceptable_tol_idx != -1);
@@ -1486,7 +1491,7 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT(!slvstatus.diverged);
 	CU_ASSERT(!slvstatus.iteration_limit_exceeded);
 	CU_ASSERT(slvstatus.iteration > 0);
-	CU_ASSERT_EQUAL(a4sys->line_search_failed,0);
+	CU_ASSERT(slvstatus.ok && slvstatus.calc_ok);
 	CU_ASSERT(a4sys->view.obj_value < 4.0);
 	CU_ASSERT(a4sys->last_violation_max <= SLV_PARAM_REAL(&a4sys->params,A4SQP_PARAM_FEAS_TOL));
 
