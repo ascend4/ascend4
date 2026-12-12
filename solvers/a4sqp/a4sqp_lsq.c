@@ -180,78 +180,6 @@ static int a4sqp_lsq_build_normal_equations(
 	return 0;
 }
 
-static int a4sqp_lsq_solve_dense(
-	int32 n,
-	const real64 *matrix,
-	const real64 *rhs,
-	real64 *solution
-){
-	real64 *a = NULL;
-	real64 *b = NULL;
-	int32 i;
-	int32 j;
-	int32 k;
-	const real64 eps = 1e-20;
-
-	a = A4SQP_NEW_ARRAY(real64,(size_t)n * (size_t)n);
-	b = A4SQP_NEW_ARRAY(real64,n);
-	if(a == NULL || b == NULL){
-		A4SQP_FREE(a);
-		A4SQP_FREE(b);
-		return 1;
-	}
-	memcpy(a,matrix,sizeof(real64) * (size_t)n * (size_t)n);
-	memcpy(b,rhs,sizeof(real64) * (size_t)n);
-
-	for(k = 0; k < n; ++k){
-		int32 pivot = k;
-		real64 pivot_abs = fabs(a[(size_t)k * n + k]);
-		for(i = k + 1; i < n; ++i){
-			real64 candidate = fabs(a[(size_t)i * n + k]);
-			if(candidate > pivot_abs){
-				pivot_abs = candidate;
-				pivot = i;
-			}
-		}
-		if(pivot_abs <= eps || !isfinite(pivot_abs)){
-			A4SQP_FREE(a);
-			A4SQP_FREE(b);
-			return 1;
-		}
-		if(pivot != k){
-			for(j = k; j < n; ++j){
-				real64 tmp = a[(size_t)k * n + j];
-				a[(size_t)k * n + j] = a[(size_t)pivot * n + j];
-				a[(size_t)pivot * n + j] = tmp;
-			}
-			{
-				real64 tmp = b[k];
-				b[k] = b[pivot];
-				b[pivot] = tmp;
-			}
-		}
-		for(i = k + 1; i < n; ++i){
-			real64 factor = a[(size_t)i * n + k] / a[(size_t)k * n + k];
-			a[(size_t)i * n + k] = 0.0;
-			for(j = k + 1; j < n; ++j){
-				a[(size_t)i * n + j] -= factor * a[(size_t)k * n + j];
-			}
-			b[i] -= factor * b[k];
-		}
-	}
-
-	for(i = n - 1; i >= 0; --i){
-		real64 sum = b[i];
-		for(j = i + 1; j < n; ++j){
-			sum -= a[(size_t)i * n + j] * solution[j];
-		}
-		solution[i] = sum / a[(size_t)i * n + i];
-	}
-	A4SQP_FREE(a);
-	A4SQP_FREE(b);
-	return 0;
-}
-
 /* Pivoted Householder QR. Store each reflector, including its first entry,
  * in the lower triangle. Keep the diagonal of R separately. The trailing
  * column norms share workspace with the completed reflector coefficients. */
@@ -464,7 +392,9 @@ static int a4sqp_lsq_solve_scaled_lm_step(
 			damped[(size_t)i * n + i] += lambda;
 		}
 	}
-	return a4sqp_lsq_solve_dense(n,damped,rhs,step);
+	/* Each trial rebuilds damped. Keep the original RHS for damping retries. */
+	memcpy(step,rhs,sizeof(*step) * (size_t)n);
+	return a4sqp_core_solve_dense_system(damped,step,n,A4SQP_DENSE_LSQ_NORMAL);
 }
 
 static int a4sqp_lsq_find_trust_lm_step(
@@ -665,14 +595,6 @@ struct A4SqpLsqProjectionCtx {
 	int cache_valid;
 	int jac_valid;
 };
-
-static int a4sqp_lsq_is_no_lower(real64 value){
-	return value <= A4SQP_NO_LOWER_BOUND / 10.0 || value <= -1e19;
-}
-
-static int a4sqp_lsq_is_no_upper(real64 value){
-	return value >= A4SQP_NO_UPPER_BOUND / 10.0 || value >= 1e19;
-}
 
 static int a4sqp_lsq_projection_cache_matches(
 	const struct A4SqpLsqProjectionCtx *ctx,

@@ -763,8 +763,8 @@ static int asc_a4sqp_lsq_is_bounded_col(const struct A4SqpSystem *sys, int col){
 	}
 	lower = sys->view.var_lower != NULL ? sys->view.var_lower[col] : A4SQP_NO_LOWER_BOUND;
 	upper = sys->view.var_upper != NULL ? sys->view.var_upper[col] : A4SQP_NO_UPPER_BOUND;
-	no_lower = lower <= A4SQP_NO_LOWER_BOUND / 10.0 || lower <= -1e19;
-	no_upper = upper >= A4SQP_NO_UPPER_BOUND / 10.0 || upper >= 1e19;
+	no_lower = a4sqp_lsq_is_no_lower(lower);
+	no_upper = a4sqp_lsq_is_no_upper(upper);
 	return !no_lower || !no_upper;
 }
 

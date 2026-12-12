@@ -10,6 +10,15 @@
 
 #include "a4sqp_types.h"
 
+/* Projection also recognises the conventional external bounds of +/-1e19. */
+static inline int a4sqp_lsq_is_no_lower(real64 value){
+	return a4sqp_core_is_lower_inf(value) || value <= -1e19;
+}
+
+static inline int a4sqp_lsq_is_no_upper(real64 value){
+	return a4sqp_core_is_upper_inf(value) || value >= 1e19;
+}
+
 enum A4SqpLsqMode {
 	A4SQP_LSQ_MODE_GAUSS = 0,
 	A4SQP_LSQ_MODE_LM,

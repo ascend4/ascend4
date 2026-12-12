@@ -2363,6 +2363,61 @@ static void test_a4sqp_lsq_workspace_dimensions(void){
 	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
 }
 
+/* The first column of J'J is (s*s, s). After diagonal scaling the
+ * off-diagonal pivot is s/sqrt(2), requiring a row interchange. */
+static int normal_residuals(void *data, const double *x, double *r){
+	const double s = *(const double *)data;
+	r[0] = s * (x[0] - 1.0) + x[1];
+	r[1] = x[1];
+	return 0;
+}
+
+static int normal_row(void *data, int row, int capacity, int *columns, double *values, int *nnz){
+	if(capacity < 2 || row < 0 || row > 1)return 1;
+	columns[0] = 0;
+	columns[1] = 1;
+	values[0] = row == 0 ? *(const double *)data : 0.0;
+	values[1] = 1.0;
+	*nnz = 2;
+	return 0;
+}
+
+static void test_a4sqp_lsq_normal_pivots(void){
+	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
+	double s = 1e-19, x[2] = {0};
+	struct A4SqpLsqProblem p = {.n_var=2,.n_res=2,.userdata=&s,
+		.eval_residuals=&normal_residuals,.eval_jacobian_row=&normal_row};
+	struct A4SqpLsqOptions opt = {.mode=A4SQP_LSQ_MODE_GAUSS,
+		.linear_solver=A4SQP_LSQ_LINEAR_NORMAL,.max_backtrack=1,.grad_tol=1e-30};
+	/* Between the LSQ and SQP cutoffs. Allow only the undamped solve. */
+	CU_ASSERT_EQUAL(solve(&p,&opt,x,NULL),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_DOUBLE_EQUAL(x[0],1.0,1e-12);
+	CU_ASSERT_DOUBLE_EQUAL(x[1],0.0,1e-30);
+
+	s = 1e-21;
+	x[0] = x[1] = 0.0;
+	CU_ASSERT_EQUAL(solve(&p,&opt,x,NULL),A4SQP_LSQ_LINEAR_ERROR);
+	CU_ASSERT_EQUAL(x[0],0.0);
+	CU_ASSERT_EQUAL(x[1],0.0);
+
+	/* Trust damping reuses the same normal matrix and RHS for many trials. */
+	s = 0.5;
+	opt = (struct A4SqpLsqOptions){.mode=A4SQP_LSQ_MODE_LM,
+		.linear_solver=A4SQP_LSQ_LINEAR_NORMAL,.damping_update=A4SQP_LSQ_DAMPING_TRUST,
+		.grad_tol=1e-10};
+	CU_ASSERT_EQUAL(solve(&p,&opt,x,NULL),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_DOUBLE_EQUAL(x[0],1.0,1e-8);
+	CU_ASSERT_DOUBLE_EQUAL(x[1],0.0,1e-8);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+}
+
 static void test_a4sqp_projected_newton_step(void){
 	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
 		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
@@ -2753,6 +2808,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_lsq_dense_qr_solve) \
 	T(a4sqp_lsq_small_residual) \
 	T(a4sqp_lsq_workspace_dimensions) \
+	T(a4sqp_lsq_normal_pivots) \
 	T(a4sqp_projected_newton_step) \
 	T(a4sqp_projected_newton_native) \
 	T(a4sqp_lsq_continuation) \

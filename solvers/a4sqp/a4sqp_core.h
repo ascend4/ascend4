@@ -167,8 +167,6 @@ struct A4SqpCoreStepOps {
 	void (*after_qp_solve)(void *ctx, const struct A4SqpQp *qp, int restoration);
 };
 
-int a4sqp_core_is_lower_inf(real64 value);
-int a4sqp_core_is_upper_inf(real64 value);
 real64 a4sqp_core_violation(
 	const struct A4SqpCoreView *view,
 	real64 *max_violation,
@@ -330,6 +328,16 @@ A4SQP_CORE_EXPORT int a4sqp_core_nonlinear_restoration_step(
 	real64 trust_radius,
 	struct A4SqpLineSearchResult *result
 );
+
+enum A4SqpDenseSolveMode {
+	A4SQP_DENSE_SQP,
+	A4SQP_DENSE_LSQ_NORMAL
+};
+
+/* Pivoted elimination. Overwrites row-major A and replaces b with the
+ * solution on success. Both arrays are scratch on failure. */
+int a4sqp_core_solve_dense_system(real64 *a, real64 *b, int32 n, enum A4SqpDenseSolveMode mode);
+
 /* In-place factorization and solve for a symmetric positive definite matrix. */
 int a4sqp_core_solve_spd_cholesky(real64 *a, real64 *b, int32 n);
 

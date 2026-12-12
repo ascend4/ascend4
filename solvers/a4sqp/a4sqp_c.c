@@ -459,25 +459,11 @@ static double a4sqp_c_map_bound(double value, double lower_inf, double upper_inf
 	return value;
 }
 
-static int a4sqp_c_is_lower_inf(double value){
-	return value <= A4SQP_NO_LOWER_BOUND / 10.0;
-}
-
-static int a4sqp_c_is_upper_inf(double value){
-	return value >= A4SQP_NO_UPPER_BOUND / 10.0;
-}
-
+/* Supplied C API scales allow either sign and exclude tiny magnitudes.
+ * ASCEND nominals go directly through a4sqp_positive_scale. */
 static double a4sqp_c_safe_scale(double value){
-	if(!isfinite(value) || value == 0.0){
-		return 1.0;
-	}
-	if(value < 0.0){
-		value = -value;
-	}
-	if(value < 1e-300){
-		return 1.0;
-	}
-	return value;
+	double magnitude = fabs(value);
+	return magnitude < 1e-300 ? 1.0 : a4sqp_positive_scale(magnitude);
 }
 
 static int a4sqp_c_alloc_array(double **ptr, int n){
@@ -1143,8 +1129,8 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 		view->var_fixed[i] = 0;
 		view->var_scale[i] = scale;
 		view->scaled_var_value[i] = x[i] / scale;
-		view->scaled_var_lower[i] = a4sqp_c_is_lower_inf(lower) ? A4SQP_NO_LOWER_BOUND : lower / scale;
-		view->scaled_var_upper[i] = a4sqp_c_is_upper_inf(upper) ? A4SQP_NO_UPPER_BOUND : upper / scale;
+		view->scaled_var_lower[i] = a4sqp_core_is_lower_inf(lower) ? A4SQP_NO_LOWER_BOUND : lower / scale;
+		view->scaled_var_upper[i] = a4sqp_core_is_upper_inf(upper) ? A4SQP_NO_UPPER_BOUND : upper / scale;
 		view->obj_gradient[i] = 0.0;
 		view->scaled_obj_gradient[i] = 0.0;
 	}
@@ -1209,8 +1195,8 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 				return 0;
 			}
 			view->rel_kind[i] = (
-				!a4sqp_c_is_lower_inf(lower)
-				&& !a4sqp_c_is_upper_inf(upper)
+				!a4sqp_core_is_lower_inf(lower)
+				&& !a4sqp_core_is_upper_inf(upper)
 				&& fabs(lower - upper) <= p->opt.feas_tol
 			) ? A4SQP_REL_KIND_EQUALITY : A4SQP_REL_KIND_INEQUALITY;
 			view->rel_lower[i] = lower;
@@ -1218,8 +1204,8 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 			view->rel_nominal[i] = 1.0;
 			view->rel_scale[i] = rscale;
 			view->scaled_rel_residual[i] = view->rel_residual[i] * rscale;
-			view->scaled_rel_lower[i] = a4sqp_c_is_lower_inf(lower) ? A4SQP_NO_LOWER_BOUND : lower * rscale;
-			view->scaled_rel_upper[i] = a4sqp_c_is_upper_inf(upper) ? A4SQP_NO_UPPER_BOUND : upper * rscale;
+			view->scaled_rel_lower[i] = a4sqp_core_is_lower_inf(lower) ? A4SQP_NO_LOWER_BOUND : lower * rscale;
+			view->scaled_rel_upper[i] = a4sqp_core_is_upper_inf(upper) ? A4SQP_NO_UPPER_BOUND : upper * rscale;
 		}
 		view->jac_col_index = A4SQP_NEW_ARRAY_OR_NULL(int32,p->nele_jac > 0 ? p->nele_jac : 1);
 		view->jac_value = A4SQP_NEW_ARRAY_OR_NULL(double,p->nele_jac > 0 ? p->nele_jac : 1);
@@ -1319,10 +1305,10 @@ static double a4sqp_c_original_max_violation(const struct A4SqpView *view){
 	double largest = 0.0;
 	for(int row = 0; row < view->n_rel; ++row){
 		double value = view->rel_residual[row];
-		if(!a4sqp_c_is_lower_inf(view->rel_lower[row])){
+		if(!a4sqp_core_is_lower_inf(view->rel_lower[row])){
 			largest = fmax(largest,view->rel_lower[row] - value);
 		}
-		if(!a4sqp_c_is_upper_inf(view->rel_upper[row])){
+		if(!a4sqp_core_is_upper_inf(view->rel_upper[row])){
 			largest = fmax(largest,value - view->rel_upper[row]);
 		}
 	}
@@ -1446,106 +1432,6 @@ static int a4sqp_c_hess_reset_identity(struct A4SqpCSolve *solve, double diag){
 	return a4sqp_dense_hessian_reset_identity(&solve->hess,solve->problem->n,diag);
 }
 
-static int a4sqp_c_dense_cholesky_ok(const double *hess, int n, double pivot_floor){
-	double *l = NULL;
-	int i;
-	int j;
-	int k;
-	int ok = 0;
-	if(hess == NULL || n <= 0){
-		return 0;
-	}
-	if(!isfinite(pivot_floor) || pivot_floor <= 0.0){
-		pivot_floor = 1e-12;
-	}
-	l = A4SQP_NEW_ARRAY_CLEAR(double,(size_t)n * (size_t)n);
-	if(l == NULL){
-		return 0;
-	}
-	for(i = 0; i < n; ++i){
-		for(j = 0; j <= i; ++j){
-			double sum = hess[(size_t)i * (size_t)n + (size_t)j];
-			for(k = 0; k < j; ++k){
-				sum -= l[(size_t)i * (size_t)n + (size_t)k] * l[(size_t)j * (size_t)n + (size_t)k];
-			}
-			if(i == j){
-				if(!isfinite(sum) || sum < pivot_floor){
-					goto cleanup;
-				}
-				l[(size_t)i * (size_t)n + (size_t)i] = sqrt(sum);
-			}else{
-				double ljj = l[(size_t)j * (size_t)n + (size_t)j];
-				if(!isfinite(ljj) || ljj <= 0.0){
-					goto cleanup;
-				}
-				l[(size_t)i * (size_t)n + (size_t)j] = sum / ljj;
-			}
-		}
-	}
-	ok = 1;
-
-cleanup:
-	A4SQP_FREE(l);
-	return ok;
-}
-
-static int a4sqp_c_solve_dense_system(double *a, double *b, int n){
-	int i;
-	int j;
-	int k;
-	if(a == NULL || b == NULL || n < 0){
-		return 1;
-	}
-	for(k = 0; k < n; ++k){
-		int pivot = k;
-		double pivot_abs = fabs(a[(size_t)k * (size_t)n + (size_t)k]);
-		for(i = k + 1; i < n; ++i){
-			double candidate = fabs(a[(size_t)i * (size_t)n + (size_t)k]);
-			if(candidate > pivot_abs){
-				pivot = i;
-				pivot_abs = candidate;
-			}
-		}
-		if(pivot_abs <= 1e-18 || !isfinite(pivot_abs)){
-			return 1;
-		}
-		if(pivot != k){
-			for(j = k; j < n; ++j){
-				double tmp = a[(size_t)k * (size_t)n + (size_t)j];
-				a[(size_t)k * (size_t)n + (size_t)j] = a[(size_t)pivot * (size_t)n + (size_t)j];
-				a[(size_t)pivot * (size_t)n + (size_t)j] = tmp;
-			}
-			{
-				double tmp = b[k];
-				b[k] = b[pivot];
-				b[pivot] = tmp;
-			}
-		}
-		for(i = k + 1; i < n; ++i){
-			double factor = a[(size_t)i * (size_t)n + (size_t)k] / a[(size_t)k * (size_t)n + (size_t)k];
-			if(factor == 0.0){
-				continue;
-			}
-			a[(size_t)i * (size_t)n + (size_t)k] = 0.0;
-			for(j = k + 1; j < n; ++j){
-				a[(size_t)i * (size_t)n + (size_t)j] -= factor * a[(size_t)k * (size_t)n + (size_t)j];
-			}
-			b[i] -= factor * b[k];
-		}
-	}
-	for(i = n - 1; i >= 0; --i){
-		double sum = b[i];
-		for(j = i + 1; j < n; ++j){
-			sum -= a[(size_t)i * (size_t)n + (size_t)j] * b[j];
-		}
-		b[i] = sum / a[(size_t)i * (size_t)n + (size_t)i];
-		if(!isfinite(b[i])){
-			return 1;
-		}
-	}
-	return 0;
-}
-
 static int a4sqp_c_hess_add_scaled_equality_normal_matrix(
 	const struct A4SqpView *view,
 	double scale,
@@ -1625,7 +1511,7 @@ static double a4sqp_c_hess_regularize_equality_normal(struct A4SqpCSolve *solve,
 		if(beta > 0.0){
 			(void)a4sqp_c_hess_add_scaled_equality_normal_matrix(&solve->view,beta,candidate);
 		}
-		if(a4sqp_c_dense_cholesky_ok(candidate,n,min_diag)){
+		if(a4sqp_hessian_dense_try_cholesky(candidate,n,0.0,min_diag)){
 			memcpy(solve->hess.dense,candidate,(size_t)n * (size_t)n * sizeof(*candidate));
 			A4SQP_FREE(candidate);
 			return beta;
@@ -1650,13 +1536,13 @@ static void a4sqp_c_project_x_to_bounds(struct A4SqpProblemInfo *p, double *x){
 	for(i = 0; i < p->n; ++i){
 		double lower = a4sqp_c_map_bound(p->x_l[i],p->opt.lower_inf,p->opt.upper_inf);
 		double upper = a4sqp_c_map_bound(p->x_u[i],p->opt.lower_inf,p->opt.upper_inf);
-		if(!a4sqp_c_is_lower_inf(lower) && x[i] < lower){
-			x[i] = (!a4sqp_c_is_upper_inf(upper) && lower + bound_push > upper)
+		if(!a4sqp_core_is_lower_inf(lower) && x[i] < lower){
+			x[i] = (!a4sqp_core_is_upper_inf(upper) && lower + bound_push > upper)
 				? lower
 				: lower + bound_push;
 		}
-		if(!a4sqp_c_is_upper_inf(upper) && x[i] > upper){
-			x[i] = (!a4sqp_c_is_lower_inf(lower) && upper - bound_push < lower)
+		if(!a4sqp_core_is_upper_inf(upper) && x[i] > upper){
+			x[i] = (!a4sqp_core_is_lower_inf(lower) && upper - bound_push < lower)
 				? upper
 				: upper - bound_push;
 		}
@@ -2336,8 +2222,8 @@ static int a4sqp_c_try_stationarity_correction(
 		double lower = solve->view.scaled_rel_lower[erow];
 		double upper = solve->view.scaled_rel_upper[erow];
 		double residual = solve->view.scaled_rel_residual[erow];
-		double lower_gap = a4sqp_c_is_lower_inf(lower) ? HUGE_VAL : fabs(residual - lower);
-		double upper_gap = a4sqp_c_is_upper_inf(upper) ? HUGE_VAL : fabs(upper - residual);
+		double lower_gap = a4sqp_core_is_lower_inf(lower) ? HUGE_VAL : fabs(residual - lower);
+		double upper_gap = a4sqp_core_is_upper_inf(upper) ? HUGE_VAL : fabs(upper - residual);
 		double target = lower_gap <= upper_gap ? lower : upper;
 		int sys_row = n + i;
 		/* A redundant balance leaves its multiplier undetermined. Regularize the
@@ -2364,10 +2250,10 @@ static int a4sqp_c_try_stationarity_correction(
 		double upper = core.scaled_var_upper[i];
 		double displacement;
 		size_t row_offset = (size_t)i * (size_t)dim;
-		if(!a4sqp_c_is_lower_inf(lower)
+		if(!a4sqp_core_is_lower_inf(lower)
 			&& (lower == upper || (value - lower <= p->opt.feas_tol && (terminal_face || lag_grad[i] >= 0.0)))){
 			displacement = lower - value;
-		}else if(!a4sqp_c_is_upper_inf(upper)
+		}else if(!a4sqp_core_is_upper_inf(upper)
 			&& upper - value <= p->opt.feas_tol && (terminal_face || lag_grad[i] <= 0.0)){
 			displacement = upper - value;
 		}else{
@@ -2382,7 +2268,7 @@ static int a4sqp_c_try_stationarity_correction(
 		system[row_offset + (size_t)i] = 1.0;
 		rhs[i] = displacement;
 	}
-	if(a4sqp_c_solve_dense_system(system,rhs,dim)){
+	if(a4sqp_core_solve_dense_system(system,rhs,dim,A4SQP_DENSE_SQP)){
 		goto cleanup;
 	}
 	{
@@ -2539,8 +2425,8 @@ static int a4sqp_c_try_reduced_gradient_polish(
 		double value = core.scaled_var_value[i];
 		double lower = core.scaled_var_lower[i];
 		double upper = core.scaled_var_upper[i];
-		int at_lower = !a4sqp_c_is_lower_inf(lower) && value <= lower + p->opt.acceptable_tol;
-		int at_upper = !a4sqp_c_is_upper_inf(upper) && value >= upper - p->opt.acceptable_tol;
+		int at_lower = !a4sqp_core_is_lower_inf(lower) && value <= lower + p->opt.acceptable_tol;
+		int at_upper = !a4sqp_core_is_upper_inf(upper) && value >= upper - p->opt.acceptable_tol;
 		proj[i] = grad[i];
 		if((at_lower || at_upper) && basis_count < n){
 			basis[(size_t)basis_count * (size_t)n + (size_t)i] = 1.0;
@@ -2808,11 +2694,11 @@ static int a4sqp_c_try_active_bound_restoration(
 		if(!isfinite(value) || !isfinite(grad)){
 			continue;
 		}
-		if(!a4sqp_c_is_lower_inf(lower) && value > lower + p->opt.acceptable_tol && grad > p->opt.feas_tol){
+		if(!a4sqp_core_is_lower_inf(lower) && value > lower + p->opt.acceptable_tol && grad > p->opt.feas_tol){
 			score = grad * (value - lower);
 			target = lower;
 		}
-		if(!a4sqp_c_is_upper_inf(upper) && value < upper - p->opt.acceptable_tol && grad < -p->opt.feas_tol){
+		if(!a4sqp_core_is_upper_inf(upper) && value < upper - p->opt.acceptable_tol && grad < -p->opt.feas_tol){
 			double upper_score = (-grad) * (upper - value);
 			if(upper_score > score){
 				score = upper_score;
@@ -2980,9 +2866,9 @@ static int a4sqp_c_try_active_bound_release(
 	if(!isfinite(value) || !isfinite(grad)){
 		return 0;
 	}
-	if(!a4sqp_c_is_lower_inf(lower) && value <= lower + p->opt.feas_tol && grad < -p->opt.acceptable_tol){
+	if(!a4sqp_core_is_lower_inf(lower) && value <= lower + p->opt.feas_tol && grad < -p->opt.acceptable_tol){
 		direction = 1.0;
-	}else if(!a4sqp_c_is_upper_inf(upper) && value >= upper - p->opt.feas_tol && grad > p->opt.acceptable_tol){
+	}else if(!a4sqp_core_is_upper_inf(upper) && value >= upper - p->opt.feas_tol && grad > p->opt.acceptable_tol){
 		direction = -1.0;
 	}else{
 		if(p->opt.verbosity > 0){
@@ -2998,7 +2884,7 @@ static int a4sqp_c_try_active_bound_release(
 		}
 		return 0;
 	}
-	range = (!a4sqp_c_is_lower_inf(lower) && !a4sqp_c_is_upper_inf(upper) && upper > lower)
+	range = (!a4sqp_core_is_lower_inf(lower) && !a4sqp_core_is_upper_inf(upper) && upper > lower)
 		? upper - lower
 		: 0.0;
 	base_step = range > 0.0 ? 0.05 * range : 0.05;
@@ -3036,10 +2922,10 @@ static int a4sqp_c_try_active_bound_release(
 		double step = base_step / pow(2.0,(double)trial);
 		double target = old_x[col] + direction * step;
 		int iter;
-		if(!a4sqp_c_is_lower_inf(lower) && target < lower + p->opt.bound_push){
+		if(!a4sqp_core_is_lower_inf(lower) && target < lower + p->opt.bound_push){
 			target = lower + p->opt.bound_push;
 		}
-		if(!a4sqp_c_is_upper_inf(upper) && target > upper - p->opt.bound_push){
+		if(!a4sqp_core_is_upper_inf(upper) && target > upper - p->opt.bound_push){
 			target = upper - p->opt.bound_push;
 		}
 		if(target == old_x[col] || !isfinite(target)){
@@ -4085,8 +3971,8 @@ static const char *a4sqp_repair_start(struct A4SqpRepair *fit){
 		fit->nominal[j] = fit->scale_start ? a4sqp_start_nominal(fit->scale_start[j],scale) : scale;
 		lower[fit->q] = a4sqp_c_map_bound(p->x_l[j],p->opt.lower_inf,p->opt.upper_inf);
 		upper[fit->q] = a4sqp_c_map_bound(p->x_u[j],p->opt.lower_inf,p->opt.upper_inf);
-		if(!a4sqp_c_is_lower_inf(lower[fit->q]))lower[fit->q] /= fit->nominal[j];
-		if(!a4sqp_c_is_upper_inf(upper[fit->q]))upper[fit->q] /= fit->nominal[j];
+		if(!a4sqp_core_is_lower_inf(lower[fit->q]))lower[fit->q] /= fit->nominal[j];
+		if(!a4sqp_core_is_upper_inf(upper[fit->q]))upper[fit->q] /= fit->nominal[j];
 		z[fit->q++] = fit->point[j]/fit->nominal[j];
 	}
 	if(!fit->q || fit->q == movable)return "no eligible subset of variables";

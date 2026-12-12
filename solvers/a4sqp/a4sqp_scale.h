@@ -1,5 +1,5 @@
 /*
- * A4SQP scaling placeholder.
+ * A4SQP scaling helpers.
  */
 
 #ifndef ASC_A4SQP_SCALE_H
@@ -7,6 +7,13 @@
 
 #include "a4sqp_view.h"
 #include <math.h>
+
+static inline real64 a4sqp_positive_scale(real64 value){
+	if(!isfinite(value) || value <= 0.0){
+		return 1.0;
+	}
+	return value;
+}
 
 static inline real64 a4sqp_start_nominal(real64 start, real64 fallback){
 	return isfinite(start) && start != 0.0 ? fmax(1.0,fabs(start)) : fallback;

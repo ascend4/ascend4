@@ -23,6 +23,14 @@ typedef unsigned uint32;
 #define A4SQP_NO_UPPER_BOUND DBL_MAX
 #define A4SQP_NO_LOWER_BOUND (-DBL_MAX / 2.0)
 
+static inline int a4sqp_core_is_lower_inf(real64 value){
+	return value <= A4SQP_NO_LOWER_BOUND / 10.0;
+}
+
+static inline int a4sqp_core_is_upper_inf(real64 value){
+	return value >= A4SQP_NO_UPPER_BOUND / 10.0;
+}
+
 #define A4SQP_NEW_ARRAY(TYPE,COUNT) ((TYPE *)malloc(sizeof(TYPE) * (size_t)(COUNT)))
 #define A4SQP_NEW_ARRAY_CLEAR(TYPE,COUNT) ((TYPE *)calloc((size_t)(COUNT),sizeof(TYPE)))
 #define A4SQP_NEW_ARRAY_OR_NULL(TYPE,COUNT) ((COUNT) > 0 ? A4SQP_NEW_ARRAY(TYPE,COUNT) : NULL)

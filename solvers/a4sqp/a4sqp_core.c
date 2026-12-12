@@ -12,14 +12,6 @@
 #include <math.h>
 #include <string.h>
 
-int a4sqp_core_is_lower_inf(real64 value){
-	return value <= A4SQP_NO_LOWER_BOUND / 10.0;
-}
-
-int a4sqp_core_is_upper_inf(real64 value){
-	return value >= A4SQP_NO_UPPER_BOUND / 10.0;
-}
-
 real64 a4sqp_core_violation(
 	const struct A4SqpCoreView *view,
 	real64 *max_violation,
@@ -658,7 +650,11 @@ int a4sqp_core_multiplier_estimate_update_view(
 	return a4sqp_core_multiplier_estimate_update(estimate,&core,qp,options);
 }
 
-static int a4sqp_core_solve_dense_system(real64 *a, real64 *b, int32 n){
+int a4sqp_core_solve_dense_system(real64 *a, real64 *b, int32 n, enum A4SqpDenseSolveMode mode){
+	/* Preserve the normal-equation solver's smaller pivot cutoff and full
+	 * elimination. SQP skips zero multipliers and rejects non-finite solutions. */
+	const int sqp = mode == A4SQP_DENSE_SQP;
+	const real64 pivot_tol = sqp ? 1e-18 : 1e-20;
 	int32 i;
 	int32 j;
 	int32 k;
@@ -675,7 +671,7 @@ static int a4sqp_core_solve_dense_system(real64 *a, real64 *b, int32 n){
 				pivot_abs = candidate;
 			}
 		}
-		if(pivot_abs <= 1e-18 || !isfinite(pivot_abs)){
+		if(pivot_abs <= pivot_tol || !isfinite(pivot_abs)){
 			return 1;
 		}
 		if(pivot != k){
@@ -692,7 +688,7 @@ static int a4sqp_core_solve_dense_system(real64 *a, real64 *b, int32 n){
 		}
 		for(i = k + 1; i < n; ++i){
 			real64 factor = a[(size_t)i * (size_t)n + (size_t)k] / a[(size_t)k * (size_t)n + (size_t)k];
-			if(factor == 0.0){
+			if(sqp && factor == 0.0){
 				continue;
 			}
 			a[(size_t)i * (size_t)n + (size_t)k] = 0.0;
@@ -708,7 +704,7 @@ static int a4sqp_core_solve_dense_system(real64 *a, real64 *b, int32 n){
 			sum -= a[(size_t)i * (size_t)n + (size_t)j] * b[j];
 		}
 		b[i] = sum / a[(size_t)i * (size_t)n + (size_t)i];
-		if(!isfinite(b[i])){
+		if(sqp && !isfinite(b[i])){
 			return 1;
 		}
 	}
@@ -988,7 +984,7 @@ int a4sqp_core_multiplier_estimate_recover_stationarity(
 			for(i = 0; i < active_count; ++i){
 				normal[(size_t)i * (size_t)active_count + (size_t)i] += 1e-14;
 			}
-			if(a4sqp_core_solve_dense_system(normal,rhs,active_count)){
+			if(a4sqp_core_solve_dense_system(normal,rhs,active_count,A4SQP_DENSE_SQP)){
 				A4SQP_FREE(active);
 				A4SQP_FREE(selected_var);
 				A4SQP_FREE(lag_grad);
@@ -2045,20 +2041,11 @@ static void a4sqp_core_line_search_record_accept(
 	result->scaled_step_inf = scaled_step_inf;
 }
 
-static real64 a4sqp_core_signed_row_violation(const struct A4SqpCoreView *view, int32 row){
-	real64 residual;
-	real64 lower;
-	real64 upper;
-	if(view == NULL || row < 0 || row >= view->n_rel || view->scaled_rel_residual == NULL){
-		return 0.0;
-	}
-	residual = view->scaled_rel_residual[row];
-	lower = view->scaled_rel_lower[row];
-	upper = view->scaled_rel_upper[row];
+static real64 a4sqp_core_signed_violation(real64 residual, real64 lower, real64 upper, int equality){
 	if(!isfinite(residual)){
 		return 0.0;
 	}
-	if(view->rel_kind != NULL && view->rel_kind[row] == A4SQP_REL_KIND_EQUALITY){
+	if(equality){
 		real64 target = 0.0;
 		if(!a4sqp_core_is_lower_inf(lower) && !a4sqp_core_is_upper_inf(upper)){
 			target = 0.5 * (lower + upper);
@@ -2078,37 +2065,22 @@ static real64 a4sqp_core_signed_row_violation(const struct A4SqpCoreView *view, 
 	return 0.0;
 }
 
+static real64 a4sqp_core_signed_row_violation(const struct A4SqpCoreView *view, int32 row){
+	if(view == NULL || row < 0 || row >= view->n_rel || view->scaled_rel_residual == NULL){
+		return 0.0;
+	}
+	return a4sqp_core_signed_violation(view->scaled_rel_residual[row],
+		view->scaled_rel_lower[row],view->scaled_rel_upper[row],
+		view->rel_kind != NULL && view->rel_kind[row] == A4SQP_REL_KIND_EQUALITY);
+}
+
 static real64 a4sqp_core_signed_row_violation_unscaled(const struct A4SqpCoreView *view, int32 row){
-	real64 residual;
-	real64 lower;
-	real64 upper;
 	if(view == NULL || row < 0 || row >= view->n_rel || view->rel_residual == NULL){
 		return 0.0;
 	}
-	residual = view->rel_residual[row];
-	lower = view->rel_lower[row];
-	upper = view->rel_upper[row];
-	if(!isfinite(residual)){
-		return 0.0;
-	}
-	if(view->rel_kind != NULL && view->rel_kind[row] == A4SQP_REL_KIND_EQUALITY){
-		real64 target = 0.0;
-		if(!a4sqp_core_is_lower_inf(lower) && !a4sqp_core_is_upper_inf(upper)){
-			target = 0.5 * (lower + upper);
-		}else if(!a4sqp_core_is_lower_inf(lower)){
-			target = lower;
-		}else if(!a4sqp_core_is_upper_inf(upper)){
-			target = upper;
-		}
-		return residual - target;
-	}
-	if(!a4sqp_core_is_lower_inf(lower) && residual < lower){
-		return residual - lower;
-	}
-	if(!a4sqp_core_is_upper_inf(upper) && residual > upper){
-		return residual - upper;
-	}
-	return 0.0;
+	return a4sqp_core_signed_violation(view->rel_residual[row],
+		view->rel_lower[row],view->rel_upper[row],
+		view->rel_kind != NULL && view->rel_kind[row] == A4SQP_REL_KIND_EQUALITY);
 }
 
 static real64 a4sqp_core_violation_squares_unscaled(

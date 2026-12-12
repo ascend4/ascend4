@@ -24,14 +24,6 @@
 # define MSG(...)
 #endif
 
-static int a4sqp_qp_is_lower_inf(real64 value){
-	return value <= A4SQP_NO_LOWER_BOUND / 10.0;
-}
-
-static int a4sqp_qp_is_upper_inf(real64 value){
-	return value >= A4SQP_NO_UPPER_BOUND / 10.0;
-}
-
 static real64 a4sqp_qp_snap_small_bound(real64 value, real64 tol){
 	if(!isfinite(value)){
 		return value;
@@ -43,10 +35,10 @@ static real64 a4sqp_qp_snap_small_bound(real64 value, real64 tol){
 }
 
 static real64 a4sqp_qp_to_highs_bound(real64 value, real64 inf){
-	if(a4sqp_qp_is_lower_inf(value)){
+	if(a4sqp_core_is_lower_inf(value)){
 		return -inf;
 	}
-	if(a4sqp_qp_is_upper_inf(value)){
+	if(a4sqp_core_is_upper_inf(value)){
 		return inf;
 	}
 	return value;
@@ -401,21 +393,21 @@ int a4sqp_qp_build_from_core_view_options(
 		qp->col_kind[i] = A4SQP_QP_COL_STEP;
 		qp->col_var_index[i] = i;
 		qp->col_cost[i] = view->scaled_obj_gradient != NULL ? objective_weight * view->scaled_obj_gradient[i] : 0.0;
-		qp->col_lower[i] = a4sqp_qp_is_lower_inf(view->scaled_var_lower[i])
+		qp->col_lower[i] = a4sqp_core_is_lower_inf(view->scaled_var_lower[i])
 			? A4SQP_NO_LOWER_BOUND
 			: view->scaled_var_lower[i] - view->scaled_var_value[i];
-		qp->col_upper[i] = a4sqp_qp_is_upper_inf(view->scaled_var_upper[i])
+		qp->col_upper[i] = a4sqp_core_is_upper_inf(view->scaled_var_upper[i])
 			? A4SQP_NO_UPPER_BOUND
 			: view->scaled_var_upper[i] - view->scaled_var_value[i];
-		qp->col_lower[i] = a4sqp_qp_is_lower_inf(qp->col_lower[i])
+		qp->col_lower[i] = a4sqp_core_is_lower_inf(qp->col_lower[i])
 			? qp->col_lower[i]
 			: a4sqp_qp_snap_small_bound(qp->col_lower[i],feas_tol);
-		qp->col_upper[i] = a4sqp_qp_is_upper_inf(qp->col_upper[i])
+		qp->col_upper[i] = a4sqp_core_is_upper_inf(qp->col_upper[i])
 			? qp->col_upper[i]
 			: a4sqp_qp_snap_small_bound(qp->col_upper[i],feas_tol);
 		if(
-			!a4sqp_qp_is_lower_inf(qp->col_lower[i])
-			&& !a4sqp_qp_is_upper_inf(qp->col_upper[i])
+			!a4sqp_core_is_lower_inf(qp->col_lower[i])
+			&& !a4sqp_core_is_upper_inf(qp->col_upper[i])
 			&& qp->col_lower[i] > qp->col_upper[i]
 			&& qp->col_lower[i] - qp->col_upper[i] <= 2.0 * feas_tol
 		){
@@ -425,16 +417,16 @@ int a4sqp_qp_build_from_core_view_options(
 		}
 		if(trust_radius > 0.0 && isfinite(trust_radius)){
 			real64 local_radius = trust_radius;
-			if(!a4sqp_qp_is_lower_inf(qp->col_lower[i]) && qp->col_lower[i] > local_radius){
+			if(!a4sqp_core_is_lower_inf(qp->col_lower[i]) && qp->col_lower[i] > local_radius){
 				local_radius = qp->col_lower[i];
 			}
-			if(!a4sqp_qp_is_upper_inf(qp->col_upper[i]) && -qp->col_upper[i] > local_radius){
+			if(!a4sqp_core_is_upper_inf(qp->col_upper[i]) && -qp->col_upper[i] > local_radius){
 				local_radius = -qp->col_upper[i];
 			}
-			if(a4sqp_qp_is_lower_inf(qp->col_lower[i]) || qp->col_lower[i] < -local_radius){
+			if(a4sqp_core_is_lower_inf(qp->col_lower[i]) || qp->col_lower[i] < -local_radius){
 				qp->col_lower[i] = -local_radius;
 			}
-			if(a4sqp_qp_is_upper_inf(qp->col_upper[i]) || qp->col_upper[i] > local_radius){
+			if(a4sqp_core_is_upper_inf(qp->col_upper[i]) || qp->col_upper[i] > local_radius){
 				qp->col_upper[i] = local_radius;
 			}
 		}
@@ -444,21 +436,21 @@ int a4sqp_qp_build_from_core_view_options(
 		int32 lower_col = view->n_var + 2 * i;
 		int32 upper_col = lower_col + 1;
 
-		qp->row_lower[i] = a4sqp_qp_is_lower_inf(view->scaled_rel_lower[i])
+		qp->row_lower[i] = a4sqp_core_is_lower_inf(view->scaled_rel_lower[i])
 			? A4SQP_NO_LOWER_BOUND
 			: view->scaled_rel_lower[i] - view->scaled_rel_residual[i];
-		qp->row_upper[i] = a4sqp_qp_is_upper_inf(view->scaled_rel_upper[i])
+		qp->row_upper[i] = a4sqp_core_is_upper_inf(view->scaled_rel_upper[i])
 			? A4SQP_NO_UPPER_BOUND
 			: view->scaled_rel_upper[i] - view->scaled_rel_residual[i];
-		qp->row_lower[i] = a4sqp_qp_is_lower_inf(qp->row_lower[i])
+		qp->row_lower[i] = a4sqp_core_is_lower_inf(qp->row_lower[i])
 			? qp->row_lower[i]
 			: a4sqp_qp_snap_small_bound(qp->row_lower[i],feas_tol);
-		qp->row_upper[i] = a4sqp_qp_is_upper_inf(qp->row_upper[i])
+		qp->row_upper[i] = a4sqp_core_is_upper_inf(qp->row_upper[i])
 			? qp->row_upper[i]
 			: a4sqp_qp_snap_small_bound(qp->row_upper[i],feas_tol);
 		if(
-			!a4sqp_qp_is_lower_inf(qp->row_lower[i])
-			&& !a4sqp_qp_is_upper_inf(qp->row_upper[i])
+			!a4sqp_core_is_lower_inf(qp->row_lower[i])
+			&& !a4sqp_core_is_upper_inf(qp->row_upper[i])
 			&& qp->row_lower[i] > qp->row_upper[i]
 			&& qp->row_lower[i] - qp->row_upper[i] <= 2.0 * feas_tol
 		){
@@ -550,9 +542,9 @@ int a4sqp_qp_minimum_feasible_step(const struct A4SqpView *view,
 	if(options->time_limit > 0) Highs_setDoubleOptionValue(highs,"time_limit",options->time_limit);
 	if(options->iteration_limit > 0) Highs_setIntOptionValue(highs,"simplex_iteration_limit",options->iteration_limit);
 	for(int i = 0; i < n; ++i){
-		double lower = a4sqp_qp_is_lower_inf(view->scaled_var_lower[i]) ? -inf
+		double lower = a4sqp_core_is_lower_inf(view->scaled_var_lower[i]) ? -inf
 			: view->scaled_var_lower[i] - view->scaled_var_value[i];
-		double upper = a4sqp_qp_is_upper_inf(view->scaled_var_upper[i]) ? inf
+		double upper = a4sqp_core_is_upper_inf(view->scaled_var_upper[i]) ? inf
 			: view->scaled_var_upper[i] - view->scaled_var_value[i];
 		if(Highs_addCol(highs,0,lower,upper,0,NULL,NULL) == kHighsStatusError) goto cleanup;
 	}
@@ -596,7 +588,7 @@ static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 	}
 	n = qp->num_step_col;
 	for(i = 0; i < n; ++i){
-		if(!a4sqp_qp_is_lower_inf(qp->col_lower[i]) || !a4sqp_qp_is_upper_inf(qp->col_upper[i])){
+		if(!a4sqp_core_is_lower_inf(qp->col_lower[i]) || !a4sqp_core_is_upper_inf(qp->col_upper[i])){
 			has_finite_bound = 1;
 			break;
 		}
@@ -666,10 +658,10 @@ static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 	}
 	bound_tol = fmax(1e-9,fmax(tol,0.0));
 	for(i = 0; i < n; ++i){
-		if(!a4sqp_qp_is_lower_inf(qp->col_lower[i]) && d[i] < qp->col_lower[i] - bound_tol){
+		if(!a4sqp_core_is_lower_inf(qp->col_lower[i]) && d[i] < qp->col_lower[i] - bound_tol){
 			goto fail;
 		}
-		if(!a4sqp_qp_is_upper_inf(qp->col_upper[i]) && d[i] > qp->col_upper[i] + bound_tol){
+		if(!a4sqp_core_is_upper_inf(qp->col_upper[i]) && d[i] > qp->col_upper[i] + bound_tol){
 			goto fail;
 		}
 	}

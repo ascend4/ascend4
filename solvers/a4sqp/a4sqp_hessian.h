@@ -57,6 +57,8 @@ A4SQP_CORE_EXPORT int a4sqp_dense_hessian_bfgs_update(
 	real64 min_diag
 );
 
+/* Test H + shift * I without modifying H. A pivot equal to the floor passes. */
+int a4sqp_hessian_dense_try_cholesky(const real64 *hess, int32 n, real64 shift, real64 pivot_floor);
 A4SQP_CORE_EXPORT real64 a4sqp_hessian_dense_regularize_psd(real64 *hess, int32 n, real64 min_diag);
 A4SQP_CORE_EXPORT void a4sqp_hessian_dense_mul(const real64 *hess, int32 n, const real64 *x, real64 *y);
 A4SQP_CORE_EXPORT int32 a4sqp_hessian_lower_triangle_nnz(int32 n);

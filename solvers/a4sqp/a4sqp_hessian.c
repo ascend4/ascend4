@@ -123,7 +123,7 @@ int a4sqp_hessian_build_dense_lower_from_relations(
 	return status;
 }
 
-static int a4sqp_hessian_dense_try_cholesky(
+int a4sqp_hessian_dense_try_cholesky(
 	const real64 *hess,
 	int32 n,
 	real64 shift,
@@ -149,24 +149,24 @@ static int a4sqp_hessian_dense_try_cholesky(
 	}
 	for(i = 0; i < n; ++i){
 		for(j = 0; j <= i; ++j){
-			real64 sum = hess[i * n + j];
+			real64 sum = hess[(size_t)i * n + j];
 			if(i == j){
 				sum += shift;
 			}
 			for(k = 0; k < j; ++k){
-				sum -= l[i * n + k] * l[j * n + k];
+				sum -= l[(size_t)i * n + k] * l[(size_t)j * n + k];
 			}
 			if(i == j){
 				if(!isfinite(sum) || sum < pivot_floor){
 					goto cleanup;
 				}
-				l[i * n + i] = sqrt(sum);
+				l[(size_t)i * n + i] = sqrt(sum);
 			}else{
-				real64 ljj = l[j * n + j];
+				real64 ljj = l[(size_t)j * n + j];
 				if(!isfinite(ljj) || ljj <= 0.0){
 					goto cleanup;
 				}
-				l[i * n + j] = sum / ljj;
+				l[(size_t)i * n + j] = sum / ljj;
 			}
 		}
 	}
