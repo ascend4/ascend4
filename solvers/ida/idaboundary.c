@@ -541,7 +541,8 @@ void ida_bnd_clear_crossings(IntegratorSystem *integ){
 	}
 }
 
-int ida_bnd_event_iterate(IntegratorSystem *integ, void *ida_mem, realtype tout1){
+int ida_bnd_event_iterate(IntegratorSystem *integ, void *ida_mem, realtype tout1,
+		const IntegratorReinitHooks *hooks){
 	slv_status_t status;
 	int iter;
 	const int max_iter = 20;
@@ -602,7 +603,7 @@ int ida_bnd_event_iterate(IntegratorSystem *integ, void *ida_mem, realtype tout1
 			need_logical_solve = 0;
 		}
 
-		nreinits = integrator_apply_reinits_tracked(integ, applied_reinits);
+		nreinits = integrator_apply_reinits_with_hooks(integ, applied_reinits, hooks);
 		if(nreinits < 0){
 			gl_destroy(applied_reinits);
 			return 1;

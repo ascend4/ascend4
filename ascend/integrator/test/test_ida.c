@@ -2286,6 +2286,80 @@ static void test_forward_rejections(void){
 
 static void test_forward_boundary(void){
 	IdaTestSystem test;
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity_events.a4c", "ida_sensitivity_switch", 1, &test));
+	IntegratorSystem *sys = test.integ;
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	struct Instance *x = ida_child(root, "x");
+	struct Instance *params[] = {ida_child(root, "a"), ida_child(root, "c")};
+	IntegratorSensitivityRequest q = {2, 1, 1, params, &x, &x};
+	forward_setup(sys);
+	IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 4, &q);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	CU_ASSERT_FATAL(r->n_events == 1);
+	IntegratorSensitivityEvent *e = &r->events[0];
+	CU_ASSERT_STRING_EQUAL(e->name, "trip");
+	CU_ASSERT_DOUBLE_EQUAL(e->time, 0.5, 1e-12);
+	CU_ASSERT_DOUBLE_EQUAL(e->rate, 2, 1e-9);
+	CU_ASSERT(e->direction == 1);
+	CU_ASSERT_DOUBLE_EQUAL(e->dt[0], -0.25, 1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(e->dt[1], 0.5, 1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(e->dt[2], -0.5, 1e-9);
+	CU_ASSERT(e->ambiguous_sample && r->sample_events[2] == 0);
+	CU_ASSERT(isnan(r->values[6]));
+	CU_ASSERT_DOUBLE_EQUAL(e->limit_before[1], 0, 1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(e->limit_after[1], -1, 1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(e->event_before[1], 1, 1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(e->event_after[1], 1, 1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(r->values[12], 2, 1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(r->values[13], -1, 1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(r->values[14], 2, 1e-9);
+	integrator_free_sensitivities(r);
+	ida_free_runtime(sys);
+	ida_cleanup(&test);
+}
+
+static void test_forward_probe(void){
+	IdaTestSystem test;
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity_events.a4c", "ida_sensitivity_probe", 1, &test));
+	IntegratorSystem *sys = test.integ;
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	struct Instance *z = ida_child(root, "z");
+	struct Instance *p[] = {ida_child(root, "u"), ida_child(root, "k"),
+			ida_child(root, "c"), ida_child(root, "r")};
+	IntegratorSensitivityRequest q = {4, 0, 1, p, NULL, &z};
+	forward_setup(sys);
+	IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 4, &q);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	CU_ASSERT_FATAL(r->n_events == 1);
+	CU_ASSERT_DOUBLE_EQUAL(r->events[0].time, log(2), 1e-7);
+	CU_ASSERT_DOUBLE_EQUAL(r->events[0].dt[1], -1-log(2), 1e-7);
+	CU_ASSERT_DOUBLE_EQUAL(r->events[0].event_after[3], 2, 1e-7);
+	double h = 0.375 * exp(2);
+	const double grad[] = {2*h, 4*h, -h/2, h/0.75};
+	CU_ASSERT_DOUBLE_EQUAL(RealAtomValue(z), h, 1e-6);
+	for(int j = 0; j < 4; ++j) CU_ASSERT_DOUBLE_EQUAL(r->values[16+j], grad[j], 1e-6);
+	integrator_free_sensitivities(r);
+	ida_free_runtime(sys);
+	ida_cleanup(&test);
+}
+
+static void test_forward_event_errors(void){
+	const char *models[] = {"ida_sensitivity_tie", "ida_sensitivity_flat"};
+	for(int i = 0; i < 2; ++i){
+		IdaTestSystem test;
+		CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity_events.a4c", models[i], 1, &test));
+		IntegratorSystem *sys = test.integ;
+		struct Instance *x = ida_child(GetSimulationRoot(test.siminst), "x");
+		IntegratorSensitivityRequest q = {0, 1, 1, NULL, &x, &x};
+		forward_setup(sys);
+		CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 4, &q));
+		CU_ASSERT(!sys->initial_mode_prepared);
+		CU_ASSERT_DOUBLE_EQUAL(integrator_get_t(sys), 0.5, 1e-9);
+		ida_free_runtime(sys);
+		ida_cleanup(&test);
+	}
+	/* A second real reset would need an ordered derivative of event memory. */
+	IdaTestSystem test;
 	CU_ASSERT_FATAL(!ida_test_load("test/ida/reinit.a4c", "ida_reinit_reflect", 1, &test));
 	IntegratorSystem *sys = test.integ;
 	struct Instance *root = GetSimulationRoot(test.siminst);
@@ -2294,9 +2368,7 @@ static void test_forward_boundary(void){
 	CU_ASSERT_FATAL(0 == integrator_analyse(sys));
 	ida_configure_runtime(sys, 0, 3, 60);
 	CU_ASSERT_PTR_NULL(integrator_solve_forward(sys, 0, 60, &q));
-	CU_ASSERT_DOUBLE_EQUAL(integrator_get_t(sys), 0, 0);
-	CU_ASSERT(0 == integrator_solve(sys, 0, 60));
-	CU_ASSERT(RealAtomValue(ida_child(root, "t_last_event")) > 0);
+	CU_ASSERT_DOUBLE_EQUAL(integrator_get_t(sys), 1, 1e-6);
 	ida_free_runtime(sys);
 	ida_cleanup(&test);
 }
@@ -2392,7 +2464,8 @@ static void test_forward_forcing(void){
 }
 
 #define FORWARD_TESTS(T) T(forward_prescribed) T(forward_initial) T(forward_rejections) \
-		T(forward_boundary) T(forward_initial_retry) T(forward_oscillator) T(forward_forcing)
+		T(forward_boundary) T(forward_probe) T(forward_event_errors) \
+		T(forward_initial_retry) T(forward_oscillator) T(forward_forcing)
 #else
 #define FORWARD_TESTS(T)
 #endif

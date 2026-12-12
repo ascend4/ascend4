@@ -217,18 +217,72 @@ ForwardSensitivities::getTimes() const{
 	return vector<double>(result->times, result->times + result->n_samples);
 }
 
-vector<vector<double> >
-ForwardSensitivities::getMatrix(long sample) const{
+int ForwardSensitivities::getSampleEvent(long sample) const{
 	if(sample < 0 || (unsigned long)sample >= result->n_samples){
 		throw range_error("Invalid sensitivity sample index");
 	}
+	return result->sample_events[sample];
+}
+
+vector<vector<double> >
+ForwardSensitivities::getMatrix(long sample) const{
+	int event = getSampleEvent(sample);
+	if(event >= 0 && eventAt(event).ambiguous_sample){
+		throw runtime_error("Ambiguous fixed-time sensitivity at a moving event. Use getEventLimit or getEventMatrix");
+	}
+	return matrix(result->values + (size_t)sample * result->n_outputs * result->n_inputs);
+}
+
+vector<vector<double> >
+ForwardSensitivities::matrix(const double *row) const{
 	vector<vector<double> > rows;
 	rows.reserve(result->n_outputs);
-	const double *row = result->values + (size_t)sample * result->n_outputs * result->n_inputs;
 	for(int i = 0; i < result->n_outputs; ++i, row += result->n_inputs){
 		rows.emplace_back(row, row + result->n_inputs);
 	}
 	return rows;
+}
+
+int ForwardSensitivities::getNumEvents() const{
+	return result->n_events;
+}
+
+const IntegratorSensitivityEvent &ForwardSensitivities::eventAt(long event) const{
+	if(event < 0 || event >= result->n_events) throw range_error("Invalid sensitivity event index");
+	return result->events[event];
+}
+
+string ForwardSensitivities::getEventName(long event) const{
+	return eventAt(event).name;
+}
+
+double ForwardSensitivities::getEventTime(long event) const{
+	return eventAt(event).time;
+}
+
+double ForwardSensitivities::getEventRate(long event) const{
+	return eventAt(event).rate;
+}
+
+int ForwardSensitivities::getEventDirection(long event) const{
+	return eventAt(event).direction;
+}
+
+vector<double> ForwardSensitivities::getEventTimeDerivatives(long event) const{
+	const double *dt = eventAt(event).dt;
+	return vector<double>(dt, dt + result->n_inputs);
+}
+
+vector<vector<double> >
+ForwardSensitivities::getEventMatrix(long event, bool after) const{
+	const auto &e = eventAt(event);
+	return matrix(after ? e.event_after : e.event_before);
+}
+
+vector<vector<double> >
+ForwardSensitivities::getEventLimit(long event, bool after) const{
+	const auto &e = eventAt(event);
+	return matrix(after ? e.limit_after : e.limit_before);
 }
 
 void

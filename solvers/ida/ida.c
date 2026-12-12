@@ -66,6 +66,7 @@
 #include <ascend/solver/solver.h>
 
 #include <ascend/system/slv_client.h>
+#include <ascend/system/conditional.h>
 #include <ascend/system/bndman.h>
 #include <ascend/system/relman.h>
 #include <ascend/system/block.h>
@@ -1219,13 +1220,13 @@ int ida_setup_IC(IntegratorSystem *integ, void *ida_mem,
 int ida_root_init(IntegratorSystem *integ, void *ida_mem) {
 	IntegratorIdaData *enginedata = integ->enginedata;
 
-	if (enginedata->nroots) {
 #if SUNDIALS_VERSION_MAJOR >= 5
-		return IDARootInit(ida_mem, enginedata->nroots, &integrator_ida_rootfn);
-#endif
-	}
-
+	/* A selector transition can remove the last active direct guard. */
+	return IDARootInit(ida_mem, enginedata->nroots,
+			enginedata->nroots ? &integrator_ida_rootfn : NULL);
+#else
 	return 0;
+#endif
 
 }
 
@@ -1422,6 +1423,7 @@ static int ida_handle_root(IntegratorSystem *integ, void *mem, realtype t, realt
 		int **states, int *nstates){
 	IntegratorIdaData *data = integrator_ida_enginedata(integ);
 	int *roots = ASC_NEW_ARRAY_CLEAR(int, data->nroots);
+	IntegratorReinitHooks hooks = {0};
 	int reconfigure = 0, status = 1;
 	/* A root can coincide with the last report. IDACalcIC still needs a
 	 * distinct future time to initialise the settled state in that case. */
@@ -1434,6 +1436,10 @@ static int ida_handle_root(IntegratorSystem *integ, void *mem, realtype t, realt
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Unable to fetch boundary-crossing info");
 		goto cleanup;
 	}
+#ifdef ASC_IDA_USE_IDAS
+	if(data->sens && ida_sens_enter(integ, mem, t, roots)) goto cleanup;
+	if(data->sens) hooks.before_real = ida_sens_reset;
+#endif
 #ifdef SOLVE_DEBUG
 	for(int i = 0; i < data->nbnds; ++i){
 		if(roots[i]){
@@ -1446,7 +1452,18 @@ static int ida_handle_root(IntegratorSystem *integ, void *mem, realtype t, realt
 #endif
 	/* Read the old direct-guard indices before analysis can replace them. */
 	for(int i = data->nbnds; i < data->nroots; ++i){
-		if(roots[i]) reconfigure = 1;
+		if(!roots[i]) continue;
+		if(!hooks.crossings){
+			hooks.crossings = ASC_NEW_ARRAY(IntegratorGuardCrossing, data->nguardroots);
+			if(!hooks.crossings) goto cleanup;
+		}
+		int j = i - data->nbnds;
+		IntegratorGuardCrossing *crossing = &hooks.crossings[hooks.n_crossings++];
+		crossing->action = data->guardroots[j];
+		crossing->direction = roots[i];
+		if(integrator_eval_direct_guard_root(crossing->action->guard, data->guardcontexts[j],
+				&crossing->residual)) goto cleanup;
+		reconfigure = 1;
 	}
 	if(data->nbnds){
 		int changed = ida_cross_boundary(integ, roots, *states);
@@ -1455,10 +1472,14 @@ static int ida_handle_root(IntegratorSystem *integ, void *mem, realtype t, realt
 	}
 	if(reconfigure){
 		if(ida_check_event_accumulation(integ, t)) goto cleanup;
+#ifdef ASC_IDA_USE_IDAS
+		/* Intermediate consistency solves use the primal system alone. */
+		if(data->sens && IDASensToggleOff(mem) != IDA_SUCCESS) goto cleanup;
+#endif
 		integrator_output_write(integ);
 		integrator_output_write_obs(integ);
 		ida_hybrid_trace(integ, "before_event_iterate", t);
-		if(ida_bnd_event_iterate(integ, mem, hint)) goto cleanup;
+		if(ida_bnd_event_iterate(integ, mem, hint, &hooks)) goto cleanup;
 		integrator_set_t(integ, t);
 		integrator_output_write(integ);
 		integrator_output_write_obs(integ);
@@ -1473,9 +1494,13 @@ static int ida_handle_root(IntegratorSystem *integ, void *mem, realtype t, realt
 		if(ida_refresh_bnd_cond_states(integ, states, nstates)) goto cleanup;
 		if(t < end) ida_hybrid_trace(integ, "before_resumed_idasolve", t);
 	}
+#ifdef ASC_IDA_USE_IDAS
+	if(data->sens && ida_sens_leave(integ, mem, reconfigure)) goto cleanup;
+#endif
 	status = 0;
 cleanup:
 	ida_bnd_clear_crossings(integ);
+	ASC_FREE(hooks.crossings);
 	ASC_FREE(roots);
 	return status;
 }
@@ -1536,13 +1561,6 @@ static int integrator_ida_solve(IntegratorSystem *integ,
 		statuscode = 1;
 		goto ida_cleanup;
 	}
-#ifdef ASC_IDA_USE_IDAS
-	if(enginedata->sens && enginedata->nroots){
-		ERROR_REPORTER_HERE(ASC_USER_ERROR,"Forward sensitivities require a model without boundary or guard roots");
-		statuscode = 1;
-		goto ida_cleanup;
-	}
-#endif
 	if(ida_refresh_bnd_cond_states(integ, &bnd_cond_states, &n_bnd_cond_states) != 0){
 		statuscode = 1;
 		goto ida_cleanup;
@@ -1569,7 +1587,8 @@ static int integrator_ida_solve(IntegratorSystem *integ,
 		goto ida_cleanup;
 	}
 #ifdef ASC_IDA_USE_IDAS
-	if(enginedata->sens && ida_sens_sample(integ, ida_mem, 0, integrator_get_t(integ))){
+	if(enginedata->sens && (ida_sens_sample(integ, ida_mem, 0, integrator_get_t(integ))
+			|| ida_sens_check_endpoint(integ, 1))){
 		statuscode = 1;
 		goto ida_cleanup;
 	}
@@ -1619,6 +1638,9 @@ static int integrator_ida_solve(IntegratorSystem *integ,
 		}
 	}
 
+#ifdef ASC_IDA_USE_IDAS
+	if(enginedata->sens && ida_sens_check_endpoint(integ, 0)) statuscode = 1;
+#endif
 ida_cleanup:
 	if(enginedata->allocated_n) ida_report_stats(integ, ida_mem, "finish");
 	if(reporting) integrator_output_close(integ);

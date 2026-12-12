@@ -57,7 +57,8 @@ int ida_bnd_reanalyse(IntegratorSystem *integ);
  *
  * @return 0 on success
  */
-int ida_bnd_event_iterate(IntegratorSystem *integ, void *ida_mem, realtype tout1);
+int ida_bnd_event_iterate(IntegratorSystem *integ, void *ida_mem, realtype tout1,
+		const IntegratorReinitHooks *hooks);
 
 /** Release crossing overrides displaced from their boundary by event settling. */
 void ida_bnd_update_crossings(IntegratorSystem *integ);

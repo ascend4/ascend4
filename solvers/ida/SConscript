@@ -49,6 +49,7 @@ int main(void){
 		+ IDASetSensErrCon(ida_mem, 1) + IDAGetSensDky(ida_mem, 0, 0, NULL)
 		+ IDASetSensParams(ida_mem, NULL, NULL, NULL) + IDASensEEtolerances(ida_mem)
 		+ IDAGetSensConsistentIC(ida_mem, NULL, NULL)
+		+ IDASensToggleOff(ida_mem)
 		+ IDASensReInit(ida_mem, IDA_STAGGERED, NULL, NULL);
 #else
 	IDAFree(&ida_mem);
@@ -326,7 +327,7 @@ if env.get('WITH_IDA'):
 
 		srcs = ['ida.c', 'idacalc.c', 'idalinear.c', 'idaio.c', 'idaprec.c', 'idaanalyse.c', 'idaboundary.c', 'idasparse.c']
 		if backend == 'IDAS':
-			srcs.append('idasens.c')
+			srcs.extend(['idasens.c', 'idasensevent.c'])
 		objects = solver_env.SharedObject(srcs)
 		lib = solver_env.SharedLibrary('ida', objects,
 			SHLIBSUFFIX=env['EXTLIB_SUFFIX'],

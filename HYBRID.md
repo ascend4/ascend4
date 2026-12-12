@@ -476,9 +476,15 @@ after restart. A later sample always uses the outgoing trajectory, even
 if it is less than `1e-4` time units away. A root at the final time still
 settles the model without requiring a further sample.
 
-These event rules apply to ordinary integration with either backend.
-[Forward sensitivity requests](solvers/ida/SENSITIVITY.md) currently
-require a smooth model with no boundary or guard roots.
+Both backends use the crossing direction for a direct comparison at its
+root, including strict comparisons. If an earlier action moves the guard
+away from the returned residual, its current truth takes precedence.
+
+With IDAS, [forward sensitivity requests](solvers/ida/SENSITIVITY.md#boundary-events)
+also support isolated transversal crossings and a single differential
+reset. Each recorded event has a time derivative, fixed-time limits and
+derivatives following the moving event. The sensitivity result keeps one
+matrix per requested sample, independent of the reporter's extra rows.
 
 ## Current Polish Gaps
 

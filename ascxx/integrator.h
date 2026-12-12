@@ -47,9 +47,22 @@ class ForwardSensitivities{
 	friend class Integrator;
 	std::shared_ptr<IntegratorSensitivityResult> result;
 	explicit ForwardSensitivities(IntegratorSensitivityResult *);
+	const IntegratorSensitivityEvent &eventAt(long event) const;
+	std::vector<std::vector<double> > matrix(const double *values) const;
 public:
 	std::vector<double> getTimes() const;
 	std::vector<std::vector<double> > getMatrix(long sample) const;
+	int getSampleEvent(long sample) const;
+	int getNumEvents() const;
+	std::string getEventName(long event) const;
+	double getEventTime(long event) const;
+	double getEventRate(long event) const;
+	int getEventDirection(long event) const;
+	std::vector<double> getEventTimeDerivatives(long event) const;
+	/** Follow the moving event, before or after the complete transition. */
+	std::vector<std::vector<double> > getEventMatrix(long event, bool after) const;
+	/** Limit of the fixed-time sensitivities on the specified side. */
+	std::vector<std::vector<double> > getEventLimit(long event, bool after) const;
 };
 
 class Integrator{

@@ -17,6 +17,7 @@ class IdaSensitivities(unittest.TestCase):
         if "IDA" not in ascpy.Integrator.getEngines():
             raise unittest.SkipTest("IDA integrator is not built")
         cls.lib.load(str(ROOT / "models/test/ida/sensitivity.a4c"))
+        cls.lib.load(str(ROOT / "models/test/ida/sensitivity_events.a4c"))
 
     def simulation(self, name):
         import ascpy
@@ -179,6 +180,204 @@ class IdaSensitivities(unittest.TestCase):
             self.assertEqual(integ.getCurrentTime(), end)
             self.assertTrue(m.on[1].getBoolValue())
             self.assertAlmostEqual(x.der.getRealValue(), 2, delta=1e-9)
+
+    def event_simulation(self, suffix):
+        import ascpy
+
+        try:
+            ascpy.Solver("LRSlv").getIndex()
+        except RuntimeError:
+            self.skipTest("LRSlv is required for boundary events")
+        sim = self.simulation("ida_sensitivity_" + suffix)
+        return sim, sim.getModel()
+
+    def assertRow(self, actual, expected, tol=2e-8):
+        self.assertEqual(len(actual), len(expected))
+        for got, want in zip(actual, expected):
+            self.assertAlmostEqual(got, want, delta=tol)
+
+    def test_event_switch(self):
+        import ascpy
+
+        # A continuous state can have a discontinuous fixed-time derivative.
+        sim, m = self.event_simulation("switch")
+        integ = self.integrator(sim)
+        if not integ.hasForwardSensitivities():
+            self.skipTest("IDAS is not enabled")
+        grid = [0, 0.5 - 1e-9, 0.5, 0.5 + 1e-9, 1]
+        integ.setTimesteps(ascpy.Units("s"), grid)
+        reporter = self.recording_reporter(integ, lambda: (m.x.getRealValue(),))
+        result = integ.solveWithSensitivities([m.a, m.c], [m.x], [m.x])
+        self.assertEqual(tuple(result.getTimes()), tuple(grid))
+        self.assertEqual(result.getNumEvents(), 1)
+        self.assertEqual(result.getEventName(0), "trip")
+        self.assertEqual(result.getEventDirection(0), 1)
+        self.assertAlmostEqual(result.getEventTime(0), 0.5, delta=1e-12)
+        self.assertAlmostEqual(result.getEventRate(0), 2, delta=1e-10)
+        self.assertRow(result.getEventTimeDerivatives(0), [-0.25, 0.5, -0.5])
+        self.assertRow(result.getEventLimit(0, False)[0], [0.5, 0, 1])
+        self.assertRow(result.getEventLimit(0, True)[0], [1, -1, 2])
+        for side in (False, True):
+            self.assertRow(result.getEventMatrix(0, side)[0], [0, 1, 0])
+        self.assertEqual(result.getSampleEvent(2), 0)
+        self.assertEqual(result.getSampleEvent(1), -1)
+        with self.assertRaisesRegex(RuntimeError, "moving event"):
+            result.getMatrix(2)
+        for bad in (-1, 1):
+            with self.assertRaises(IndexError):
+                result.getEventLimit(bad, True)
+        self.assertRow(result.getMatrix(1)[0], [grid[1], 0, 1])
+        self.assertRow(result.getMatrix(3)[0], [2*grid[3], -1, 2])
+        self.assertRow(result.getMatrix(4)[0], [2, -1, 2])
+        self.assertTrue(m.high.getBoolValue())
+        self.assertAlmostEqual(reporter.rows[-1][1], 1)
+        self.assertAlmostEqual(reporter.rows[-1][2], 3)
+
+    def test_strict_direct_guard(self):
+        # At the reported root c - t == 0. The direction selects the
+        # outgoing branch even for the strict comparison c - t < 0.
+        for forward in (False, True):
+            sim, m = self.event_simulation("strict")
+            integ = self.integrator(sim)
+            reporter = self.recording_reporter(integ, lambda: ())
+            if forward:
+                if not integ.hasForwardSensitivities():
+                    continue
+                result = integ.solveWithSensitivities([m.a, m.c], [m.x], [m.x])
+                self.assertEqual(result.getNumEvents(), 1)
+                self.assertEqual(result.getEventDirection(0), -1)
+                self.assertAlmostEqual(result.getEventRate(0), -1)
+                self.assertRow(result.getEventTimeDerivatives(0), [0, 1, 0])
+                self.assertRow(result.getMatrix(4)[0], [1.5, -2, 1])
+            else:
+                integ.solve()
+            self.assertAlmostEqual(m.x.getRealValue(), 3)
+
+    def test_inactive_guard(self):
+        sim, m = self.event_simulation("switch")
+        m.c.setRealValue(3)
+        integ = self.integrator(sim)
+        if not integ.hasForwardSensitivities():
+            self.skipTest("IDAS is not enabled")
+        reporter = self.recording_reporter(integ, lambda: ())
+        result = integ.solveWithSensitivities([m.a, m.c], [m.x])
+        self.assertEqual(result.getNumEvents(), 0)
+        self.assertRow(result.getMatrix(4)[0], [1, 0])
+
+    def test_event_reset(self):
+        for scheduled in (True, False):
+            sim, m = self.event_simulation("reset")
+            integ = self.integrator(sim)
+            if not integ.hasForwardSensitivities():
+                self.skipTest("IDAS is not enabled")
+            reporter = self.recording_reporter(integ, lambda: (m.x.getRealValue(),))
+            params = [m.a, m.r] if scheduled else [m.a, m.c, m.r]
+            result = integ.solveWithSensitivities(params, [m.x], [m.x])
+            self.assertEqual(result.getNumEvents(), 1)
+            self.assertAlmostEqual(reporter.rows[-1][2], 2.671875)
+            if scheduled:
+                self.assertRow(result.getEventTimeDerivatives(0), [0, 0, 0])
+                self.assertRow(result.getMatrix(2)[0], [0.5, 0, 1])
+                self.assertRow(result.getMatrix(4)[0], [1.4375, 1.5625, 1.875])
+            else:
+                self.assertRow(result.getEventTimeDerivatives(0), [0, 1, 0, 0])
+                self.assertRow(result.getEventMatrix(0, True)[0], [0.9375, 4.75, 1.5625, 1.875])
+                self.assertRow(result.getMatrix(4)[0], [1.4375, 2.75, 1.5625, 1.875])
+
+    def test_event_endpoint(self):
+        import ascpy
+
+        sim, m = self.event_simulation("reset")
+        integ = self.integrator(sim)
+        if not integ.hasForwardSensitivities():
+            self.skipTest("IDAS is not enabled")
+        integ.setTimesteps(ascpy.Units("s"), [0, 0.5])
+        reporter = self.recording_reporter(integ, lambda: (m.x.getRealValue(),))
+        result = integ.solveWithSensitivities([m.c], [m.x])
+        self.assertEqual(result.getSampleEvent(1), 0)
+        self.assertRow(result.getEventTimeDerivatives(0), [1])
+        self.assertRow(result.getEventMatrix(0, False)[0], [2])
+        self.assertRow(result.getEventMatrix(0, True)[0], [4.75])
+        self.assertAlmostEqual(reporter.rows[-1][2], 1.671875)
+        with self.assertRaisesRegex(RuntimeError, "moving event"):
+            result.getMatrix(1)
+
+    def test_event_identity(self):
+        sim, m = self.event_simulation("identity")
+        integ = self.integrator(sim)
+        if not integ.hasForwardSensitivities():
+            self.skipTest("IDAS is not enabled")
+        reporter = self.recording_reporter(integ, lambda: ())
+        result = integ.solveWithSensitivities([m.a, m.c], [m.x, m.z], [m.x])
+        self.assertRow(result.getEventTimeDerivatives(0), [-0.125, 0.5, -0.25])
+        self.assertAlmostEqual(result.getEventRate(0), 2, delta=1e-9)
+        for side in (False, True):
+            self.assertRow(result.getEventMatrix(0, side)[1], [0, 1, 0])
+        for i, t in enumerate(result.getTimes()):
+            self.assertRow(result.getMatrix(i)[0], [t, 0, 1])
+            self.assertRow(result.getMatrix(i)[1], [t*t, 0, t])
+
+    def test_event_probe(self):
+        sim, m = self.event_simulation("probe")
+        integ = self.integrator(sim)
+        if not integ.hasForwardSensitivities():
+            self.skipTest("IDAS is not enabled")
+        reporter = self.recording_reporter(integ, lambda: (m.z.getRealValue(),))
+        result = integ.solveWithSensitivities([m.u, m.k, m.c, m.r], [m.x, m.z])
+        self.assertEqual(result.getNumEvents(), 1)
+        self.assertIn("z >= c", result.getEventName(0))
+        tau = math.log(2)
+        self.assertAlmostEqual(result.getEventTime(0), tau, delta=1e-9)
+        self.assertRow(result.getEventTimeDerivatives(0), [-1, -1-tau, 0.5, 0])
+        self.assertRow(result.getEventMatrix(0, False)[1], [0, 0, 1, 0])
+        self.assertRow(result.getEventMatrix(0, True)[1], [0, 0, 0.75, 2])
+        self.assertRow(result.getEventLimit(0, False)[1], [2, 2*(1+tau), 0, 0])
+        self.assertRow(result.getEventLimit(0, True)[1], [3, 3*(1+tau), -0.75, 2])
+        exact = 0.375 * math.exp(2)
+        self.assertAlmostEqual(reporter.rows[-1][2], exact, delta=1e-8)
+        self.assertRow(result.getMatrix(4)[1], [2*exact, 4*exact, -exact/2, exact/0.75])
+        del reporter, integ
+
+        # Perturb the entire simulation, including INITIAL and the root search.
+        def ordinary(name, delta):
+            fresh, model = self.event_simulation("probe")
+            var = getattr(model, name)
+            var.setRealValue(var.getRealValue() + delta)
+            solver = self.integrator(fresh)
+            rec = self.recording_reporter(solver, lambda: (model.x.getRealValue(), model.z.getRealValue()))
+            solver.solve()
+            events = [row for row in rec.rows if row[1] not in result.getTimes()]
+            self.assertTrue(events)
+            self.assertTrue(all(row[1] == events[0][1] for row in events))
+            return [events[0][1], *events[-1][2:], *rec.rows[-1][2:]]
+
+        for col, name in enumerate(("u", "k", "c", "r")):
+            for h in (1e-3, 2e-4):
+                with self.subTest(name=name, step=h):
+                    hi, lo = ordinary(name, h), ordinary(name, -h)
+                    fd = [(v-w)/(2*h) for v, w in zip(hi, lo)]
+                    rows = list(result.getEventMatrix(0, True)) + list(result.getMatrix(4))
+                    actual = [result.getEventTimeDerivatives(0)[col], *(row[col] for row in rows)]
+                    self.assertRow(actual, fd, tol=35*h*h + 1e-6)
+
+    def test_event_rejections(self):
+        for model in ("tie", "flat"):
+            sim, m = self.event_simulation(model)
+            integ = self.integrator(sim)
+            if not integ.hasForwardSensitivities():
+                self.skipTest("IDAS is not enabled")
+            reporter = self.recording_reporter(integ, lambda: ())
+            with self.assertRaises(RuntimeError):
+                integ.solveWithSensitivities([], [m.x], [m.x])
+            self.assertAlmostEqual(m.t.getRealValue(), 0.5, delta=1e-10)
+        for model in ("switch", "strict"):
+            sim, m = self.event_simulation(model)
+            m.c.setRealValue(0)
+            integ = self.integrator(sim)
+            reporter = self.recording_reporter(integ, lambda: ())
+            with self.assertRaises(RuntimeError):
+                integ.solveWithSensitivities([m.c], [m.x])
+            self.assertEqual(m.t.getRealValue(), 0)
 
     def test_prescribed_and_capability(self):
         import ascpy
