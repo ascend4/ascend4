@@ -320,6 +320,10 @@ struct A4SqpCSolve {
 	A4SqpProblem problem;
 	A4SqpUserDataPtr user_data;
 	struct A4SqpView view;
+	/* Fixed dimensions for this attempt. Coordinates can change at each x. */
+	A4SqpIndex *jac_rows, *jac_cols;
+	double *jac_values;
+	int32 *jac_next;
 	struct A4SqpQp qp;
 	struct A4SqpDenseHessian hess;
 	struct A4SqpDenseHessian bfgs_hess;
@@ -1052,52 +1056,6 @@ A4SqpBool GetA4SqpOptionInfoByName(char *keyword, struct A4SqpOptionInfo *info){
 	return A4SQP_FALSE;
 }
 
-static int a4sqp_c_view_alloc(struct A4SqpView *view){
-	if(view->n_var > 0){
-		view->var_value = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_var);
-		view->var_lower = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_var);
-		view->var_upper = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_var);
-		view->var_nominal = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_var);
-		view->var_fixed = A4SQP_NEW_ARRAY_OR_NULL(uint32,view->n_var);
-		view->var_scale = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_var);
-		view->scaled_var_value = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_var);
-		view->scaled_var_lower = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_var);
-		view->scaled_var_upper = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_var);
-		view->obj_gradient = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_var);
-		view->scaled_obj_gradient = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_var);
-		if(view->var_value == NULL
-			|| view->var_lower == NULL || view->var_upper == NULL
-			|| view->var_nominal == NULL || view->var_fixed == NULL
-			|| view->var_scale == NULL || view->scaled_var_value == NULL
-			|| view->scaled_var_lower == NULL || view->scaled_var_upper == NULL
-			|| view->obj_gradient == NULL || view->scaled_obj_gradient == NULL
-		){
-			return 1;
-		}
-	}
-	if(view->n_rel > 0){
-		view->rel_kind = A4SQP_NEW_ARRAY_OR_NULL(enum A4SqpRelKind,view->n_rel);
-		view->rel_residual = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_rel);
-		view->rel_lower = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_rel);
-		view->rel_upper = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_rel);
-		view->rel_nominal = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_rel);
-		view->rel_scale = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_rel);
-		view->scaled_rel_residual = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_rel);
-		view->scaled_rel_lower = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_rel);
-		view->scaled_rel_upper = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_rel);
-		view->jac_row_start = A4SQP_NEW_ARRAY_OR_NULL(int32,view->n_rel + 1);
-		if(view->rel_kind == NULL
-			|| view->rel_residual == NULL || view->rel_lower == NULL
-			|| view->rel_upper == NULL || view->rel_nominal == NULL || view->rel_scale == NULL
-			|| view->scaled_rel_residual == NULL || view->scaled_rel_lower == NULL
-			|| view->scaled_rel_upper == NULL || view->jac_row_start == NULL
-		){
-			return 1;
-		}
-	}
-	return 0;
-}
-
 /* Check the base before subtracting it, including for INT_MIN. */
 static int a4sqp_c_valid_index(int index, int base, int count){
 	return index >= base && index - base < count;
@@ -1120,23 +1078,59 @@ static int a4sqp_c_eval_jacobian(struct A4SqpProblemInfo *p, double *x, A4SqpBoo
 	return 1;
 }
 
+static int a4sqp_c_view_jacobian(struct A4SqpCSolve *solve, const double *x){
+	struct A4SqpProblemInfo *p = solve->problem;
+	struct A4SqpView *view = &solve->view;
+	if(a4sqp_view_prepare_jacobian(view,p->nele_jac))return 1;
+	/* Even an empty Jacobian needs a non-null values request. */
+	int size = p->nele_jac ? p->nele_jac : 1;
+	if(!solve->jac_rows)solve->jac_rows = A4SQP_NEW_ARRAY(A4SqpIndex,size);
+	if(!solve->jac_cols)solve->jac_cols = A4SQP_NEW_ARRAY(A4SqpIndex,size);
+	if(!solve->jac_values)solve->jac_values = A4SQP_NEW_ARRAY(double,size);
+	if(!solve->jac_next)solve->jac_next = A4SQP_NEW_ARRAY(int32,p->m);
+	if(!solve->jac_rows || !solve->jac_cols || !solve->jac_values || !solve->jac_next)return 1;
+	A4SqpIndex *irow = solve->jac_rows, *jcol = solve->jac_cols;
+	double *jac = solve->jac_values;
+	int32 *next = solve->jac_next;
+	int i, k;
+	if(!a4sqp_c_eval_jacobian(p,(double *)x,A4SQP_FALSE,irow,jcol,NULL,solve->user_data)
+		|| !a4sqp_c_eval_jacobian(p,(double *)x,A4SQP_FALSE,irow,jcol,jac,solve->user_data)
+	){
+		++view->derivative_errors;
+		solve->callback_error = 1;
+		return 0;
+	}
+	for(i = 0; i <= p->m; ++i){
+		view->jac_row_start[i] = 0;
+	}
+	for(k = 0; k < p->nele_jac; ++k){
+		int row = irow[k] - p->index_style;
+		++view->jac_row_start[row + 1];
+	}
+	for(i = 0; i < p->m; ++i){
+		view->jac_row_start[i + 1] += view->jac_row_start[i];
+	}
+	for(i = 0; i < p->m; ++i){
+		next[i] = view->jac_row_start[i];
+	}
+	for(k = 0; k < p->nele_jac; ++k){
+		int row = irow[k] - p->index_style;
+		int col = jcol[k] - p->index_style;
+		int pos = next[row]++;
+		view->jac_col_index[pos] = col;
+		view->jac_value[pos] = jac[k];
+		view->scaled_jac_value[pos] = view->rel_scale[row] * jac[k] * view->var_scale[col];
+	}
+	return 0;
+}
+
 static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int new_x){
 	struct A4SqpProblemInfo *p = solve->problem;
 	struct A4SqpView *view = &solve->view;
 	int i;
-	int k;
-	A4SqpIndex *irow = NULL;
-	A4SqpIndex *jcol = NULL;
-	double *jac = NULL;
 
 	solve->view_valid = 0;
-	a4sqp_view_destroy(view);
-	view->n_var = p->n;
-	view->n_rel = p->m;
-	view->jac_nnz = p->nele_jac;
-	if(a4sqp_c_view_alloc(view)){
-		return 1;
-	}
+	if(a4sqp_view_prepare(view,p->n,p->m,0))return 1;
 	for(i = 0; i < p->n; ++i){
 		double scale = p->x_scale ? p->x_scale[i] : 1.0;
 		if(solve->scale_start){
@@ -1229,65 +1223,8 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 			view->scaled_rel_lower[i] = a4sqp_core_is_lower_inf(lower) ? A4SQP_NO_LOWER_BOUND : lower * rscale;
 			view->scaled_rel_upper[i] = a4sqp_core_is_upper_inf(upper) ? A4SQP_NO_UPPER_BOUND : upper * rscale;
 		}
-		view->jac_col_index = A4SQP_NEW_ARRAY_OR_NULL(int32,p->nele_jac > 0 ? p->nele_jac : 1);
-		view->jac_value = A4SQP_NEW_ARRAY_OR_NULL(double,p->nele_jac > 0 ? p->nele_jac : 1);
-		view->scaled_jac_value = A4SQP_NEW_ARRAY_OR_NULL(double,p->nele_jac > 0 ? p->nele_jac : 1);
-		irow = A4SQP_NEW_ARRAY_OR_NULL(A4SqpIndex,p->nele_jac > 0 ? p->nele_jac : 1);
-		jcol = A4SQP_NEW_ARRAY_OR_NULL(A4SqpIndex,p->nele_jac > 0 ? p->nele_jac : 1);
-		jac = A4SQP_NEW_ARRAY_OR_NULL(double,p->nele_jac > 0 ? p->nele_jac : 1);
-		if(view->jac_col_index == NULL
-			|| view->jac_value == NULL || view->scaled_jac_value == NULL
-			|| irow == NULL || jcol == NULL || jac == NULL
-		){
-			A4SQP_FREE(irow);
-			A4SQP_FREE(jcol);
-			A4SQP_FREE(jac);
-			return 1;
-		}
-		if(!a4sqp_c_eval_jacobian(p,(double *)x,A4SQP_FALSE,irow,jcol,NULL,solve->user_data)
-			|| !a4sqp_c_eval_jacobian(p,(double *)x,A4SQP_FALSE,irow,jcol,jac,solve->user_data)
-		){
-			++view->derivative_errors;
-			solve->callback_error = 1;
-			A4SQP_FREE(irow);
-			A4SQP_FREE(jcol);
-			A4SQP_FREE(jac);
-			return 0;
-		}
-		for(i = 0; i <= p->m; ++i){
-			view->jac_row_start[i] = 0;
-		}
-		for(k = 0; k < p->nele_jac; ++k){
-			int row = irow[k] - p->index_style;
-			++view->jac_row_start[row + 1];
-		}
-		for(i = 0; i < p->m; ++i){
-			view->jac_row_start[i + 1] += view->jac_row_start[i];
-		}
-		{
-			int32 *next = A4SQP_NEW_ARRAY_OR_NULL(int32,p->m > 0 ? p->m : 1);
-			if(next == NULL){
-				A4SQP_FREE(irow);
-				A4SQP_FREE(jcol);
-				A4SQP_FREE(jac);
-				return 1;
-			}
-			for(i = 0; i < p->m; ++i){
-				next[i] = view->jac_row_start[i];
-			}
-			for(k = 0; k < p->nele_jac; ++k){
-				int row = irow[k] - p->index_style;
-				int col = jcol[k] - p->index_style;
-				int pos = next[row]++;
-				view->jac_col_index[pos] = col;
-				view->jac_value[pos] = jac[k];
-				view->scaled_jac_value[pos] = view->rel_scale[row] * jac[k] * view->var_scale[col];
-			}
-			A4SQP_FREE(next);
-		}
-		A4SQP_FREE(irow);
-		A4SQP_FREE(jcol);
-		A4SQP_FREE(jac);
+		if(a4sqp_c_view_jacobian(solve,x))return 1;
+		if(view->derivative_errors)return 0;
 	}
 	/* Explicit row scaling is authoritative. Explicit variable scaling can
 	 * still be combined with automatic row scaling, because the row 2-norm is
@@ -3452,6 +3389,10 @@ static void a4sqp_c_solve_state_destroy(struct A4SqpCSolve *solve){
 	solve->lambda = NULL;
 	a4sqp_core_multiplier_estimate_destroy(&solve->lambda_est);
 	a4sqp_qp_destroy(&solve->qp);
+	A4SQP_FREE(solve->jac_rows);
+	A4SQP_FREE(solve->jac_cols);
+	A4SQP_FREE(solve->jac_values);
+	A4SQP_FREE(solve->jac_next);
 	a4sqp_view_destroy(&solve->view);
 }
 

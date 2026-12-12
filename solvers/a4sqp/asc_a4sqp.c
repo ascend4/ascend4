@@ -192,6 +192,8 @@ static int a4sqp_destroy(slv_system_t server, SlvClientToken asys){
 	}
 
 	a4sqp_view_destroy(&sys->view);
+	A4SQP_FREE(sys->row_derivs);
+	A4SQP_FREE(sys->row_vars);
 	a4sqp_x_destroy(sys);
 	ASC_FREE(sys->start_nominals);
 	slv_destroy_parms(&sys->params);

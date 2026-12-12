@@ -18,6 +18,9 @@ struct A4SqpSystem {
 	struct slv_parameter param_data[A4SQP_PARAM_COUNT];
 	slv_status_t status;
 	struct A4SqpView view;
+	real64 *row_derivs;
+	int32 *row_vars;
+	int32 row_capacity;
 	real64 *x;
 	int32 x_n;
 	real64 *start_nominals;

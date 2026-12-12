@@ -1251,6 +1251,52 @@ static void test_a4sqp_second_order_correction(void){
 	(void)Asc_DynamicUnLoad(lib);
 }
 
+static void test_a4sqp_view_reuse(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	typedef int (*prepare_fn)(struct A4SqpView *,int32,int32,int);
+	typedef int (*jac_fn)(struct A4SqpView *,int32);
+	typedef void (*destroy_fn)(struct A4SqpView *);
+	prepare_fn prepare = (prepare_fn)Asc_DynamicFunction(lib,"a4sqp_view_prepare");
+	jac_fn jacobian = (jac_fn)Asc_DynamicFunction(lib,"a4sqp_view_prepare_jacobian");
+	destroy_fn destroy = (destroy_fn)Asc_DynamicFunction(lib,"a4sqp_view_destroy");
+	CU_ASSERT_FATAL(prepare && jacobian && destroy);
+	struct A4SqpView view = {0};
+	CU_ASSERT_FATAL(!prepare(&view,3,2,1));
+	CU_ASSERT_FATAL(!jacobian(&view,4));
+	real64 *values = view.var_value, *jac = view.jac_value;
+	CU_ASSERT_FATAL(values && jac && view.vars && view.jac_col_sindex);
+	view.derivative_errors = view.obj_calc_errors = 1;
+	view.obj_value = 42;
+	view.jac_max_row_nnz = 3;
+	CU_ASSERT_FATAL(!prepare(&view,3,2,1));
+	CU_ASSERT_FATAL(!jacobian(&view,4));
+	CU_ASSERT_PTR_EQUAL(view.var_value,values);
+	CU_ASSERT_PTR_EQUAL(view.jac_value,jac);
+	CU_ASSERT_EQUAL(view.derivative_errors,0);
+	CU_ASSERT_EQUAL(view.obj_calc_errors,0);
+	CU_ASSERT_EQUAL(view.obj_value,0);
+	CU_ASSERT_EQUAL(view.jac_max_row_nnz,0);
+	/* Incidence can change without changing the number of rows or columns. */
+	CU_ASSERT_FATAL(!jacobian(&view,0));
+	CU_ASSERT_PTR_NULL(view.jac_value);
+	CU_ASSERT_FATAL(!jacobian(&view,6));
+	CU_ASSERT_EQUAL(view.jac_nnz,6);
+	CU_ASSERT_FATAL(view.jac_value && view.jac_col_sindex);
+	view.jac_value[5] = 1;
+	CU_ASSERT_FATAL(!prepare(&view,1,1,0));
+	CU_ASSERT_PTR_NULL(view.vars);
+	CU_ASSERT_PTR_NULL(view.jac_col_sindex);
+	CU_ASSERT_FATAL(!jacobian(&view,0));
+	CU_ASSERT_EQUAL(view.jac_nnz,0);
+	CU_ASSERT(view.jac_col_index && view.scaled_jac_value);
+	CU_ASSERT_FATAL(!prepare(&view,2,0,0));
+	CU_ASSERT_PTR_NULL(view.jac_row_start);
+	CU_ASSERT_PTR_NULL(view.jac_value);
+	destroy(&view);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 static void test_a4sqp_register(void){
 	const SlvFunctionsT *solver;
 	int solver_index;
@@ -3076,6 +3122,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 
 #define TESTS(T) \
 	T(a4sqp_register) \
+	T(a4sqp_view_reuse) \
 	T(a4sqp_qp_highs_spike) \
 	T(a4sqp_hessian_dimensions) \
 	T(a4sqp_jacobian_validation) \
