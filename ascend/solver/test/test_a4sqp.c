@@ -1100,6 +1100,71 @@ static void test_a4sqp_feasibility_start(void){
 	(void)Asc_DynamicUnLoad(lib);
 }
 
+static A4SqpBool repair_linear_hessian(A4SqpIndex n, double *x, A4SqpBool fresh, double factor,
+		A4SqpIndex m, double *lambda, A4SqpBool new_lambda, A4SqpIndex nnz,
+		A4SqpIndex *row, A4SqpIndex *col, double *values, void *data){
+	if(values)values[0] = 0;
+	else row[0] = col[0] = 1;
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_attempt_history(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	a4sqp_add_num_option_fn set_num = (a4sqp_add_num_option_fn)Asc_DynamicFunction(lib,"AddA4SqpNumOption");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	a4sqp_termination_fn termination = (a4sqp_termination_fn)Asc_DynamicFunction(lib,"GetA4SqpTermination");
+	CU_ASSERT_FATAL(create && release && set_int && set_num && set_str && solve && termination);
+
+	/* Minimise x subject to y=50. Repair can move y to 50, but its remaining
+	 * two unit steps cannot minimise x from 8. Each ordinary attempt restarts
+	 * at (8,0) and cannot reach y=50 in eight unit steps. */
+	double lo[] = {0,-100}, hi[] = {10,100}, target = 50;
+	int linear = 0;
+	A4SqpProblem p = create(2,lo,hi,1,&target,&target,1,1,1,&repair_objective,
+		&repair_constraint,&repair_gradient,&repair_jacobian,&repair_linear_hessian);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+	CU_ASSERT(set_str(p,"hessian","EXACT_OBJ"));
+	CU_ASSERT(set_str(p,"scaleopt","AUTO"));
+	CU_ASSERT(set_int(p,"restoration",0));
+	CU_ASSERT(set_int(p,"kkt_convergence",1));
+	CU_ASSERT(set_int(p,"constraint_probe_limit",0));
+	CU_ASSERT(set_int(p,"max_iter",8));
+	CU_ASSERT(set_num(p,"trust_radius_max",1));
+
+	/* The second solve must forget the rejected trial and restore the
+	 * requested Hessian, scaling and iteration allowance. */
+	const char *hessian[] = {"BFGS_LAGRANGIAN","EXACT_OBJ","EXACT_OBJ","BFGS_LAGRANGIAN","BFGS_LAGRANGIAN"};
+	const char *rows[] = {"ROW_2NORM_T5","ROW_2NORM_T5","ROW_2NORM","ROW_2NORM","ROW_2NORM_T5"};
+	for(int start = 0; start < 2; ++start){
+		double x[] = {8,0}, g, obj;
+		struct A4SqpTermination t;
+		CU_ASSERT(set_str(p,"feasibility_start",start ? "OFF" : "FIRST"));
+		CU_ASSERT_EQUAL(solve(p,x,&g,&obj,NULL,NULL,NULL,&linear),A4SqpMaximumIterationsExceeded);
+		CU_ASSERT_FATAL(termination(p,0,&t));
+		CU_ASSERT_EQUAL(t.attempt,5-start);
+		CU_ASSERT_DOUBLE_EQUAL(x[1],8,1e-6);
+		CU_ASSERT_DOUBLE_EQUAL(g,x[1],1e-7);
+		CU_ASSERT_DOUBLE_EQUAL(obj,x[0],1e-7);
+		for(int i = start; i < 5; ++i){
+			int attempt = i-start+1;
+			CU_ASSERT_FATAL(termination(p,attempt,&t));
+			CU_ASSERT_EQUAL(t.attempt,attempt);
+			CU_ASSERT_EQUAL(t.status,A4SqpMaximumIterationsExceeded);
+			CU_ASSERT_EQUAL(t.iterations,i ? 8 : 2);
+			CU_ASSERT_STRING_EQUAL(t.hessian,hessian[i]);
+			CU_ASSERT_STRING_EQUAL(t.row_scaling,rows[i]);
+		}
+		CU_ASSERT(!termination(p,6-start,&t));
+	}
+	release(p);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 struct correction_test_data {
 	int accepted_point_visits;
 	int fail_on_revisit;
@@ -3018,6 +3083,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_constraint_curvature) \
 	T(a4sqp_supplied_scale_continuation) \
 	T(a4sqp_feasibility_start) \
+	T(a4sqp_attempt_history) \
 	T(a4sqp_second_order_correction) \
 	T(a4sqp_evaluation_domain) \
 	T(a4sqp_c_api_objective_only) \

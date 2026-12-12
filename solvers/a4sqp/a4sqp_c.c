@@ -3607,9 +3607,17 @@ static const char *a4sqp_c_termination_reason(const struct A4SqpCSolve *solve,
 	}
 }
 
+static int a4sqp_c_have_attempt_slots(const struct A4SqpProblemInfo *p, size_t needed){
+	return (size_t)p->attempt_count + needed <= sizeof(p->attempts)/sizeof(p->attempts[0]);
+}
+
 static enum A4SqpApplicationReturnStatus a4sqp_c_run_attempt(
 		struct A4SqpCSolve *solve, double *x, enum A4SqpAttemptMode mode){
 	struct A4SqpProblemInfo *p = solve->problem;
+	if(!a4sqp_c_have_attempt_slots(p,1)){
+		p->returned_attempt = 0;
+		return A4SqpInternalError;
+	}
 	enum A4SqpApplicationReturnStatus status = a4sqp_c_solve_impl(solve,x,mode);
 	struct A4SqpTermination *t = &p->attempts[p->attempt_count++];
 	p->returned_attempt = p->attempt_count;
@@ -3845,57 +3853,95 @@ done:
 	return reason;
 }
 
-static int a4sqp_c_try_repaired_solve(struct A4SqpCSolve *solve, const double *start,
-		double *x, double *g, double *obj, double *mult_g, enum A4SqpApplicationReturnStatus *status, int spent){
-	struct A4SqpProblemInfo *p = solve->problem;
+/* Caller-owned outputs and the original start survive individual SQP states.
+ * Ordinary retries replace the incumbent. Speculative trials commit only on
+ * success, acceptable termination or an explicit stop by the caller. */
+struct A4SqpRun {
+	struct A4SqpProblemInfo *p;
+	A4SqpUserDataPtr user;
+	double *x, *g, *obj, *mult_g;
+	double *initial;
+	char original_hessian[32], original_scaleopt[32];
+	int exact_restart_allowed;
+	int partial_recovery;
+	const double *scale_start;
+	enum A4SqpApplicationReturnStatus status;
+};
+
+static int a4sqp_c_restart(struct A4SqpRun *run, struct A4SqpCSolve *solve){
+	if(!run->initial || !a4sqp_c_have_attempt_slots(run->p,1))return 0;
+	a4sqp_c_solve_state_destroy(solve);
+	memcpy(run->x,run->initial,(size_t)run->p->n*sizeof(*run->x));
+	memset(&run->p->stats,0,sizeof(run->p->stats));
+	a4sqp_c_solve_state_init(solve,run->p,run->user,run->scale_start);
+	return 1;
+}
+
+static int a4sqp_c_trial(struct A4SqpRun *run, double *point, const double *scale_start,
+		const struct A4SqpCOptions *options, enum A4SqpAttemptMode mode, int *iterations){
+	struct A4SqpProblemInfo *p = run->p;
+	struct A4SqpCSolve trial;
+	struct A4SqpCOptions saved = p->opt;
+	struct A4SqpSolveStats incumbent = p->stats;
+	int previous = p->returned_attempt;
+	p->opt = *options;
+	memset(&p->stats,0,sizeof(p->stats));
+	a4sqp_c_solve_state_init(&trial,p,run->user,scale_start);
+	enum A4SqpApplicationReturnStatus res = a4sqp_c_run_attempt(&trial,point,mode);
+	if(iterations)*iterations = p->stats.iterations;
+	int keep = res == A4SqpSolveSucceeded || res == A4SqpSolvedToAcceptableLevel || res == A4SqpUserRequestedStop;
+	if(keep){
+		memcpy(run->x,point,(size_t)p->n*sizeof(*point));
+		run->status = res;
+		a4sqp_c_store_result(&trial,run->g,run->obj,run->mult_g);
+	}else{
+		/* Keep the rejected trial in the chronological history. */
+		p->stats = incumbent;
+		p->returned_attempt = previous;
+	}
+	a4sqp_c_solve_state_destroy(&trial);
+	p->opt = saved;
+	return keep;
+}
+
+static int a4sqp_c_try_repaired_solve(struct A4SqpRun *run, struct A4SqpCSolve *solve, int spent){
+	struct A4SqpProblemInfo *p = run->p;
+	/* FIRST needs a spare slot for ordinary SQP if repair is rejected. */
+	if(!a4sqp_c_have_attempt_slots(p,spent ? 1 : 2))return 0;
 	int budget = p->opt.max_iter - spent - A4SQP_REPAIR_ITER;
 	if(!solve->has_objective || p->n < 2 || p->n > A4SQP_REPAIR_VARS || !p->m || p->m > A4SQP_REPAIR_ROWS
 		|| !p->nele_jac || p->nele_jac > A4SQP_REPAIR_ROWS*A4SQP_REPAIR_VARS || budget < 1)return 0;
 	double point[A4SQP_REPAIR_VARS];
-	memcpy(point,start,(size_t)p->n*sizeof(*point));
+	memcpy(point,run->initial,(size_t)p->n*sizeof(*point));
 	a4sqp_c_project_x_to_bounds(p,point);
 	struct A4SqpRepair fit = {.p=p,.user=solve->user_data,.point=point,.scale_start=solve->scale_start};
 	const char *reason = a4sqp_repair_start(&fit);
 	int used = 0, iterations = 0;
 	if(!reason){
-		struct A4SqpCSolve trial;
 		struct A4SqpCOptions options = p->opt;
-		struct A4SqpSolveStats incumbent = p->stats;
-		int previous = p->returned_attempt;
-		p->opt.max_iter = budget < 50 ? budget : 50;
-		strcpy(p->opt.hessian,"BFGS_LAGRANGIAN");
-		p->opt.second_order_correction = 1;
-		p->opt.kkt_convergence = 1;
-		memset(&p->stats,0,sizeof(p->stats));
-		a4sqp_c_solve_state_init(&trial,p,solve->user_data,solve->scale_start);
-		enum A4SqpApplicationReturnStatus res = a4sqp_c_run_attempt(&trial,point,A4SQP_ORDINARY_ATTEMPT);
-		iterations = p->stats.iterations;
-		if(res == A4SqpSolveSucceeded || res == A4SqpSolvedToAcceptableLevel || res == A4SqpUserRequestedStop){
-			memcpy(x,point,(size_t)p->n*sizeof(*x));
-			*status = res;
-			a4sqp_c_store_result(&trial,g,obj,mult_g);
-			reason = res == A4SqpUserRequestedStop ? "stopped by caller" : "converged";
-			used = 1;
+		options.max_iter = budget < 50 ? budget : 50;
+		strcpy(options.hessian,"BFGS_LAGRANGIAN");
+		options.second_order_correction = 1;
+		options.kkt_convergence = 1;
+		used = a4sqp_c_trial(run,point,solve->scale_start,&options,A4SQP_ORDINARY_ATTEMPT,&iterations);
+		if(used){
+			reason = run->status == A4SqpUserRequestedStop ? "stopped by caller" : "converged";
 		}else{
-			p->stats = incumbent;
-			p->returned_attempt = previous;
 			reason = "SQP from the repaired point did not converge";
 		}
-		a4sqp_c_solve_state_destroy(&trial);
-		p->opt = options;
 	}
 	/* A discarded fallback can be the last evaluation in the solve. Restore
 	 * the callback point just as an ordinary new major iteration would. */
 	if(!used && spent && fit.g_calls > 1){
 		double restored_objective;
 		++fit.f_calls;
-		if(!p->eval_f(p->n,x,A4SQP_TRUE,&restored_objective,solve->user_data) || !isfinite(restored_objective)){
-			*status = A4SqpInvalidNumberDetected;
+		if(!p->eval_f(p->n,run->x,A4SQP_TRUE,&restored_objective,solve->user_data) || !isfinite(restored_objective)){
+			run->status = A4SqpInvalidNumberDetected;
 			struct A4SqpTermination *t = &p->attempts[p->returned_attempt-1];
-			t->status = *status;
+			t->status = run->status;
 			t->reason = "objective_value";
 			t->metrics_valid = 0;
-			a4sqp_c_store_result(solve,g,obj,mult_g);
+			a4sqp_c_store_result(solve,run->g,run->obj,run->mult_g);
 			reason = "objective evaluation failed when restoring the original point";
 			used = 1;
 		}
@@ -3917,6 +3963,63 @@ const char *GetA4SqpFeasibilityStartMessage(A4SqpProblem p){
 	return p && p->repair_message[0] ? p->repair_message : NULL;
 }
 
+static int a4sqp_c_should_repair_start(const struct A4SqpRun *run, const struct A4SqpCSolve *solve){
+	const struct A4SqpProblemInfo *p = run->p;
+	return a4sqp_c_streq(p->opt.feasibility_start,"FALLBACK") && p->opt.restoration && p->opt.kkt_convergence
+		&& run->status == A4SqpErrorInStepComputation && solve->terminal_step == A4SQP_CORE_STEP_LINE_SEARCH_ERROR
+		&& solve->view_valid && !solve->callback_error && !solve->accepted_step_count && p->stats.iterations == 1
+		&& (!run->exact_restart_allowed || p->opt.hess_fallback_ratio > 0)
+		&& p->stats.max_constraint_violation > fmax(p->opt.feas_tol,p->opt.acceptable_tol);
+}
+
+static void a4sqp_c_retry_scaling(struct A4SqpRun *run, struct A4SqpCSolve *solve){
+	struct A4SqpProblemInfo *p = run->p;
+	if(!a4sqp_c_should_retry_auto_scaling(solve,run->original_scaleopt,run->status))return;
+	const char *retry_rows = solve->retry_without_row_scaling ? "NONE" : "ROW_2NORM";
+	if(!a4sqp_c_restart(run,solve))return;
+	strcpy(p->opt.hessian,run->original_hessian);
+	int scaled_retry = a4sqp_c_streq(run->original_hessian,"BFGS_LAGRANGIAN")
+		&& a4sqp_c_set_retry_nominals(solve,run->initial);
+	strcpy(p->opt.scaleopt,scaled_retry ? "ROW_2NORM_T5" : retry_rows);
+	if(run->partial_recovery){
+		solve->monitor_exact_progress = p->opt.kkt_convergence;
+		solve->probe_calls_left = p->opt.constraint_probe_limit;
+	}
+	run->status = a4sqp_c_run_attempt(solve,run->x,A4SQP_SCALING_RETRY);
+	if(run->partial_recovery && p->opt.verbosity > 0 && solve->probe_calls_left < p->opt.constraint_probe_limit){
+		fprintf(stderr,"A4SQP: used %d extra constraint Jacobian calls on the exact-objective retry "
+			"(constraint_probe_limit=0 disables probes).\n",p->opt.constraint_probe_limit-solve->probe_calls_left);
+	}
+}
+
+static void a4sqp_c_retry_bfgs(struct A4SqpRun *run, struct A4SqpCSolve *solve){
+	struct A4SqpProblemInfo *p = run->p;
+	if(!a4sqp_c_should_restart_with_bfgs(p,run->status)
+		&& !(solve->stalled_exact_attempt && run->status == A4SqpMaximumIterationsExceeded))return;
+
+	/* When restoration supplied the initial direction and objective
+	 * curvature alone stalled, include constraint-gradient secants. */
+	int use_constraint_secants = solve->restored_stationary_start
+		&& a4sqp_c_streq(run->original_hessian,"EXACT_OBJ");
+	if(!a4sqp_c_restart(run,solve))return;
+	int lag_retry = p->m > 0 && !p->x_scale && !p->g_scale
+		&& a4sqp_c_streq(run->original_scaleopt,"AUTO")
+		&& (a4sqp_c_streq(run->original_hessian,"EXACT_LAGRANGIAN") || run->partial_recovery);
+	strcpy(p->opt.hessian,(lag_retry || use_constraint_secants) ? "BFGS_LAGRANGIAN" : "BFGS");
+	if(lag_retry && a4sqp_c_set_retry_nominals(solve,run->initial)){
+		strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
+	}
+	run->status = a4sqp_c_run_attempt(solve,run->x,A4SQP_ORDINARY_ATTEMPT);
+	/* Try thresholded rows with the original nominals only when this is
+	 * a distinct Lagrangian BFGS model. */
+	if(run->partial_recovery && a4sqp_c_should_retry_auto_scaling(solve,run->original_scaleopt,run->status)
+		&& (!a4sqp_c_streq(p->opt.scaleopt,"ROW_2NORM_T5") || solve->scale_start != run->scale_start)
+		&& a4sqp_c_restart(run,solve)){
+		strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
+		run->status = a4sqp_c_run_attempt(solve,run->x,A4SQP_ORDINARY_ATTEMPT);
+	}
+}
+
 enum A4SqpApplicationReturnStatus A4SqpSolve(
 	A4SqpProblem problem,
 	A4SqpNumber *x,
@@ -3929,11 +4032,8 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 ){
 	struct A4SqpProblemInfo *p = (struct A4SqpProblemInfo *)problem;
 	struct A4SqpCSolve solve;
-	enum A4SqpApplicationReturnStatus status;
-	A4SqpNumber *x_initial = NULL;
-	char original_hessian[32];
-	char original_scaleopt[32];
-	int exact_restart_allowed;
+	struct A4SqpRun run = {.p=p,.user=user_data,.x=x,.g=g,.obj=obj_val,.mult_g=mult_g};
+	int continue_with_secants = 0;
 	int i;
 	if(p){
 		p->attempt_count = p->returned_attempt = 0;
@@ -3942,128 +4042,51 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 	if(p == NULL || (p->n > 0 && x == NULL)){
 		return A4SqpInvalidProblemDefinition;
 	}
-	original_hessian[0] = '\0';
-	original_scaleopt[0] = '\0';
-	strcpy(original_hessian,p->opt.hessian);
-	strcpy(original_scaleopt,p->opt.scaleopt);
-	exact_restart_allowed = a4sqp_c_uses_exact_hessian(p);
+	strcpy(run.original_hessian,p->opt.hessian);
+	strcpy(run.original_scaleopt,p->opt.scaleopt);
+	run.exact_restart_allowed = a4sqp_c_uses_exact_hessian(p);
 	if(p->n > 0){
-		x_initial = A4SQP_NEW_ARRAY_OR_NULL(A4SqpNumber,p->n);
-		if(x_initial == NULL){
+		run.initial = A4SQP_NEW_ARRAY_OR_NULL(A4SqpNumber,p->n);
+		if(run.initial == NULL){
 			return A4SqpInsufficientMemory;
 		}
-		memcpy(x_initial,x,(size_t)p->n * sizeof(*x_initial));
+		memcpy(run.initial,x,(size_t)p->n * sizeof(*run.initial));
 	}
-	const double *scale_start = a4sqp_c_streq(p->opt.variable_scale_priority,"START")
-		&& !a4sqp_c_streq(original_scaleopt,"NONE") ? x_initial : NULL;
+	run.scale_start = a4sqp_c_streq(p->opt.variable_scale_priority,"START")
+		&& !a4sqp_c_streq(run.original_scaleopt,"NONE") ? run.initial : NULL;
 	memset(&p->stats,0,sizeof(p->stats));
-	if(a4sqp_c_streq(original_scaleopt,"AUTO")){
+	if(a4sqp_c_streq(run.original_scaleopt,"AUTO")){
 		strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
 	}
-	a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
-	int partial_recovery = p->m > 0 && solve.has_objective && !p->x_scale && !p->g_scale
-		&& a4sqp_c_streq(original_hessian,"EXACT_OBJ") && a4sqp_c_streq(original_scaleopt,"AUTO")
-		&& exact_restart_allowed && p->opt.hess_fallback_ratio > 0;
-	solve.monitor_exact_progress = partial_recovery && p->opt.kkt_convergence;
+	a4sqp_c_solve_state_init(&solve,p,user_data,run.scale_start);
+	run.partial_recovery = p->m > 0 && solve.has_objective && !p->x_scale && !p->g_scale
+		&& a4sqp_c_streq(run.original_hessian,"EXACT_OBJ") && a4sqp_c_streq(run.original_scaleopt,"AUTO")
+		&& run.exact_restart_allowed && p->opt.hess_fallback_ratio > 0;
+	solve.monitor_exact_progress = run.partial_recovery && p->opt.kkt_convergence;
 	if(a4sqp_c_streq(p->opt.feasibility_start,"FIRST") &&
-		a4sqp_c_try_repaired_solve(&solve,x_initial,x,g,obj_val,mult_g,&status,0))goto finished;
-	status = a4sqp_c_run_attempt(&solve,x,A4SQP_ORDINARY_ATTEMPT);
-	if(a4sqp_c_streq(p->opt.feasibility_start,"FALLBACK") && p->opt.restoration && p->opt.kkt_convergence
-		&& status == A4SqpErrorInStepComputation && solve.terminal_step == A4SQP_CORE_STEP_LINE_SEARCH_ERROR
-		&& solve.view_valid && !solve.callback_error && !solve.accepted_step_count && p->stats.iterations == 1
-		&& (!exact_restart_allowed || p->opt.hess_fallback_ratio > 0)
-		&& p->stats.max_constraint_violation > fmax(p->opt.feas_tol,p->opt.acceptable_tol)
-		&& a4sqp_c_try_repaired_solve(&solve,x_initial,x,g,obj_val,mult_g,&status,1))goto finished;
-	if(
-		a4sqp_c_should_retry_auto_scaling(&solve,original_scaleopt,status)
-		&& x_initial != NULL
-	){
-		const char *retry_rows = solve.retry_without_row_scaling ? "NONE" : "ROW_2NORM";
-		a4sqp_c_solve_state_destroy(&solve);
-		memcpy(x,x_initial,(size_t)p->n * sizeof(*x));
-		memset(&p->stats,0,sizeof(p->stats));
-		strcpy(p->opt.hessian,original_hessian);
-		a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
-		int scaled_retry = a4sqp_c_streq(original_hessian,"BFGS_LAGRANGIAN")
-			&& a4sqp_c_set_retry_nominals(&solve,x_initial);
-		strcpy(p->opt.scaleopt,scaled_retry ? "ROW_2NORM_T5" : retry_rows);
-		if(partial_recovery){
-			solve.monitor_exact_progress = p->opt.kkt_convergence;
-			solve.probe_calls_left = p->opt.constraint_probe_limit;
-		}
-		status = a4sqp_c_run_attempt(&solve,x,A4SQP_SCALING_RETRY);
-		if(partial_recovery && p->opt.verbosity > 0 && solve.probe_calls_left < p->opt.constraint_probe_limit){
-			fprintf(stderr,"A4SQP: used %d extra constraint Jacobian calls on the exact-objective retry "
-				"(constraint_probe_limit=0 disables probes).\n",p->opt.constraint_probe_limit-solve.probe_calls_left);
-		}
-	}
-	if(
-		exact_restart_allowed
-		&& (a4sqp_c_should_restart_with_bfgs(p,status)
-			|| (solve.stalled_exact_attempt && status == A4SqpMaximumIterationsExceeded))
-		&& x_initial != NULL
-	){
-		/* When restoration supplied the initial direction and objective
-		 * curvature alone stalled, include constraint-gradient secants. */
-		int use_constraint_secants = solve.restored_stationary_start
-			&& a4sqp_c_streq(original_hessian,"EXACT_OBJ");
-		a4sqp_c_solve_state_destroy(&solve);
-		memcpy(x,x_initial,(size_t)p->n * sizeof(*x));
-		memset(&p->stats,0,sizeof(p->stats));
-		a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
-		int lag_retry = p->m > 0 && !p->x_scale && !p->g_scale
-			&& a4sqp_c_streq(original_scaleopt,"AUTO")
-			&& (a4sqp_c_streq(original_hessian,"EXACT_LAGRANGIAN") || partial_recovery);
-		strcpy(p->opt.hessian,(lag_retry || use_constraint_secants) ? "BFGS_LAGRANGIAN" : "BFGS");
-		if(lag_retry && a4sqp_c_set_retry_nominals(&solve,x_initial)){
-			strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
-		}
-		status = a4sqp_c_run_attempt(&solve,x,A4SQP_ORDINARY_ATTEMPT);
-		/* Try thresholded rows with the original nominals only when this is
-		 * a distinct Lagrangian BFGS model. */
-		if(partial_recovery && a4sqp_c_should_retry_auto_scaling(&solve,original_scaleopt,status)
-			&& (!a4sqp_c_streq(p->opt.scaleopt,"ROW_2NORM_T5") || solve.scale_start != scale_start)){
-			a4sqp_c_solve_state_destroy(&solve);
-			memcpy(x,x_initial,(size_t)p->n*sizeof(*x));
-			memset(&p->stats,0,sizeof(p->stats));
-			a4sqp_c_solve_state_init(&solve,p,user_data,scale_start);
-			strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
-			status = a4sqp_c_run_attempt(&solve,x,A4SQP_ORDINARY_ATTEMPT);
-		}
-		strcpy(p->opt.hessian,original_hessian);
-	}else{
-		strcpy(p->opt.hessian,original_hessian);
-	}
+		a4sqp_c_try_repaired_solve(&run,&solve,0))goto finished;
+	run.status = a4sqp_c_run_attempt(&solve,x,A4SQP_ORDINARY_ATTEMPT);
+	if(a4sqp_c_should_repair_start(&run,&solve) && a4sqp_c_try_repaired_solve(&run,&solve,1))goto finished;
+	a4sqp_c_retry_scaling(&run,&solve);
+	if(run.exact_restart_allowed)a4sqp_c_retry_bfgs(&run,&solve);
+	strcpy(p->opt.hessian,run.original_hessian);
 	/* The ordinary attempts have finished. Continue from their endpoint only
 	 * when constrained exact-objective SQP exhausted its iteration allowance. */
-	int continue_with_secants = status == A4SqpMaximumIterationsExceeded
-		&& p->x_scale && p->g_scale && a4sqp_c_streq(original_scaleopt,"AUTO")
-		&& a4sqp_c_streq(original_hessian,"EXACT_OBJ") && a4sqp_c_should_restart_with_bfgs(p,status);
+	continue_with_secants = run.status == A4SqpMaximumIterationsExceeded
+		&& p->x_scale && p->g_scale && a4sqp_c_streq(run.original_scaleopt,"AUTO")
+		&& a4sqp_c_streq(run.original_hessian,"EXACT_OBJ") && a4sqp_c_should_restart_with_bfgs(p,run.status);
 	a4sqp_c_store_result(&solve,g,obj_val,mult_g);
-	if(continue_with_secants){
-		struct A4SqpSolveStats incumbent_stats = p->stats;
-		int incumbent_attempt = p->returned_attempt;
-		/* Reuse the starting-point buffer for the trial. The incumbent outputs
-		 * survive a rejected trial without retaining a second dense SQP state. */
-		memcpy(x_initial,x,(size_t)p->n * sizeof(*x));
-		a4sqp_c_solve_state_destroy(&solve);
-		a4sqp_c_solve_state_init(&solve,p,user_data,NULL);
-		memset(&p->stats,0,sizeof(p->stats));
-		strcpy(p->opt.hessian,"BFGS_LAGRANGIAN");
-		enum A4SqpApplicationReturnStatus trial = a4sqp_c_run_attempt(&solve,x_initial,A4SQP_CURVATURE_CONTINUATION);
-		if(trial == A4SqpSolveSucceeded || trial == A4SqpSolvedToAcceptableLevel || trial == A4SqpUserRequestedStop){
-			/* An explicit stop returns the point at which the callback stopped. */
-			status = trial;
-			memcpy(x,x_initial,(size_t)p->n * sizeof(*x));
-			a4sqp_c_store_result(&solve,g,obj_val,mult_g);
-		}else{
-			p->stats = incumbent_stats;
-			p->returned_attempt = incumbent_attempt;
-		}
-		strcpy(p->opt.hessian,original_hessian);
-	}
 finished:
-	strcpy(p->opt.scaleopt,original_scaleopt);
+	a4sqp_c_solve_state_destroy(&solve);
+	if(continue_with_secants && a4sqp_c_have_attempt_slots(p,1)){
+		/* The initial point is no longer needed. Reuse its buffer and release
+		 * the previous dense state before trying the continuation. */
+		memcpy(run.initial,x,(size_t)p->n*sizeof(*x));
+		struct A4SqpCOptions options = p->opt;
+		strcpy(options.hessian,"BFGS_LAGRANGIAN");
+		a4sqp_c_trial(&run,run.initial,NULL,&options,A4SQP_CURVATURE_CONTINUATION,NULL);
+	}
+	strcpy(p->opt.scaleopt,run.original_scaleopt);
 	if(mult_x_L != NULL){
 		for(i = 0; i < p->n; ++i){
 			mult_x_L[i] = 0.0;
@@ -4074,9 +4097,8 @@ finished:
 			mult_x_U[i] = 0.0;
 		}
 	}
-	a4sqp_c_solve_state_destroy(&solve);
-	A4SQP_FREE(x_initial);
-	return status;
+	A4SQP_FREE(run.initial);
+	return run.status;
 }
 
 A4SqpBool GetA4SqpSolveStatistics(A4SqpProblem problem, struct A4SqpSolveStats *stats){
