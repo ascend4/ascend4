@@ -141,6 +141,14 @@ ASC_DLLSPEC Element* RelationEvaluateResidualGradientRevSafe(CONST struct relati
 /** Release a reverse AD tape returned by either function above. Accepts NULL. */
 ASC_DLLSPEC void RelationFreeADTape(Element *tape);
 
+/** Compute H * direction on a retained tape for r at its recorded point.
+ * Both arrays have NumberVariables(r) entries in relation incidence order.
+ * The tape remains owned by the caller. For safe evaluation pass a pointer
+ * to a safe_ok status and check it as well as the return code. Pass NULL
+ * for ordinary arithmetic. Returns zero if the sweep ran. */
+ASC_DLLSPEC int RelationEvaluateHessianVector(const struct relation *r, Element *tape,
+		const double *direction, double *product, enum safe_err *serr);
+
 /**------------- Second Derivative Calculations-------------*/
 
 /**

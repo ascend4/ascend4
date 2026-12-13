@@ -74,11 +74,8 @@ static void PrintTape(Element *trace);
 static Element* TapeRewind(Element *trace);
 #endif
 
-static Element* TapeRewindInitFwd(Element *trace,unsigned long var_index);
 static int ReturnSweep2ndDeriv(Element *trace);
-static int AccumulateDeriv2nd(Element *trace,double *deriv2nd,unsigned long num_var,int hessian_calc);
 static int ReturnSweep2ndDerivSafe(Element *trace,enum safe_err *serr);
-static int AccumulateDeriv2ndSafe(Element *trace,double *deriv2nd,unsigned long num_var,int hessian_calc,enum safe_err *serr);
 /* extra stuff from relation_util.c, just copied temporarily -- JP */
 #ifndef NDEBUG
 # define CHECK_INST_RES(i,res,retval) if(!check_inst_and_res(i,res)){return retval;}
@@ -968,51 +965,8 @@ static void PrintTape(Element *trace){
 
 /**----------------------Second Derivative Routines -----------------------------*/
 
-int RelationEvaluateSecondDeriv(CONST struct relation *r,
-								double *deriv2nd,
-								unsigned long var_index,
-  								int hessian_calc,
-  								Element* tape)
-{
-	unsigned long num_var; /* the number of variables in the relation r */
-	unsigned long i;
-	double residual;
-	Element	*grad_tape,*temp_tape;
-	CONST struct Func *fxnptr;
-
-	//CONSOLE_DEBUG("IN FUNCTION RelationEvaluateSecondDeriv");
-
-	if(!hessian_calc && tape==NULL){
-		grad_tape = RelationEvaluateResidualGradientRev(r
-														,&residual
-														,NULL
-														,1);
-		
-//		CONSOLE_DEBUG("Printing the Contents of the Tape after evaluation of Gradients, Row Index : %lu",var_index);
-	
-//		PrintTape(grad_tape);
-
-		if(grad_tape==NULL){
-			ERROR_REPORTER_HERE(ASC_PROG_FATAL,"Gradient Tape is NULL");
-		}
-		num_var = NumberVariables(r);
-	}
-	else{
-		grad_tape = tape;
-		num_var = var_index + 1;
-	}
-	
-	for( i = 0; i < num_var; i++ ) deriv2nd[i] = 0.0;
-	
-	/** Repostion Tape here to the end of the tape list*/
-	
-	temp_tape = TapeRewindInitFwd(grad_tape,var_index);
-	if(temp_tape == NULL){
-		ERROR_REPORTER_HERE(ASC_PROG_FATAL,"Gradient Tape is NULL");
-	}
-	 
-	
-	/** Need to Initialize all Dot Components and Bar.Dot Components to zero*/
+static void ForwardSecondDeriv(Element *temp_tape){
+	const struct Func *fxnptr;
 #define u temp_tape->arg1->val.val
 #define v temp_tape->arg2->val.val
 #define du temp_tape->arg1->val.dot
@@ -1045,19 +999,13 @@ int RelationEvaluateSecondDeriv(CONST struct relation *r,
 				break;
 			case e_power:
 				/*  d(u^v) = v * u^(v-1) * du + ln(u) * u^v * dv  */
-				temp_tape->val.dot = v * pow(u,(v-1)) * du + FuncEval(LookupFuncById(F_LN),u) * pow(u,v) * dv;	
+				temp_tape->val.dot = v * pow(u,(v-1)) * du + FuncEval(LookupFuncById(F_LN),u) * pow(u,v) * dv;
 				break;
 			case e_ipower:
 				/* The integer exponent is constant when differentiating. */
 				temp_tape->val.dot = asc_d1ipow(u,(int)v) * du;
 				break;
 			case e_func:
-      /*
-				funcptr = TermFunc(term);
-				for (v = 0; v < num_var; v++) {
-				grad_stack(v,s) = FuncDeriv(funcptr, grad_stack(v,s));
-		}
-				res_stack(s) = FuncEval(funcptr, res_stack(s));  */
 				fxnptr = temp_tape->fxnptr;
 				temp_tape->val.dot = FuncDeriv(fxnptr, u) * du;
 				break;
@@ -1079,76 +1027,10 @@ int RelationEvaluateSecondDeriv(CONST struct relation *r,
 #undef v
 #undef du
 #undef dv
-	
-	ReturnSweep2ndDeriv(grad_tape);
-	
-	AccumulateDeriv2nd(grad_tape,deriv2nd,num_var,hessian_calc);
-
-//	CONSOLE_DEBUG("Printing the Contents of the Tape after evaluation of Second Derivatives, Row Index : %lu",var_index);
-
-//	PrintTape(grad_tape);	
-
-	
-	if(!hessian_calc && tape==NULL){
-/*		while(grad_tape!=NULL){
-			temp_tape = grad_tape;
-			grad_tape =  grad_tape->next;
-			ASC_FREE(temp_tape);
-		}*/
-		RelationFreeADTape(grad_tape);
-	}
-	
-	return 0;
 }
 
-int RelationEvaluateSecondDerivSafe(CONST struct relation *r,
-									double *deriv2nd,
-									unsigned long var_index,
-  									int hessian_calc,
-  									Element* tape,
-								    enum safe_err *serr)
-{
-	unsigned long num_var; /* the number of variables in the relation r */
-	unsigned long i;
-	double residual;
-	Element	*grad_tape,*temp_tape;
-	CONST struct Func *fxnptr;
-
-	//CONSOLE_DEBUG("IN FUNCTION RelationEvaluateSecondDerivSafe");
-
-	if(!hessian_calc && tape==NULL){
-		grad_tape = RelationEvaluateResidualGradientRevSafe(r
-															,&residual
-															,NULL
-															,1
-														   	,serr);
-		safe_error_to_stderr(serr);
-	
-//		CONSOLE_DEBUG("Printing the Contents of the Tape after evaluation of Gradients, Row Index : %lu",var_index);
-	
-//		PrintTape(grad_tape);
-
-		if(grad_tape==NULL){
-			ERROR_REPORTER_HERE(ASC_PROG_FATAL,"Gradient Tape is NULL");
-		}
-		num_var = NumberVariables(r);
-	}
-	else{
-		grad_tape = tape;
-		num_var = var_index + 1;
-	}
-	
-	for( i = 0; i < num_var; i++ ) deriv2nd[i] = 0.0;
-	
-	/** Repostion Tape here to the end of the tape list*/
-	/** Need to Initialize all Dot Components and Bar.Dot Components to zero*/
-
-	temp_tape = TapeRewindInitFwd(grad_tape,var_index);
-	if(temp_tape == NULL){
-		ERROR_REPORTER_HERE(ASC_PROG_FATAL,"Gradient Tape is NULL");
-	}
-	 
-	
+static void ForwardSecondDerivSafe(Element *temp_tape, enum safe_err *serr){
+	const struct Func *fxnptr;
 #define u temp_tape->arg1->val.val
 #define v temp_tape->arg2->val.val
 #define du temp_tape->arg1->val.dot
@@ -1181,19 +1063,13 @@ int RelationEvaluateSecondDerivSafe(CONST struct relation *r,
 				break;
 			case e_power:
 				/*  d(u^v) = v * u^(v-1) * du + ln(u) * u^v * dv  */
-				temp_tape->val.dot = safe_add_D0(safe_mul_D0(safe_mul_D0(v,safe_pow_D0(u,v-1,serr),serr),du,serr), safe_mul_D0(safe_mul_D0(safe_ln_D0(u,serr),safe_pow_D0(u,v,serr),serr),dv,serr),serr);	
+				temp_tape->val.dot = safe_add_D0(safe_mul_D0(safe_mul_D0(v,safe_pow_D0(u,v-1,serr),serr),du,serr), safe_mul_D0(safe_mul_D0(safe_ln_D0(u,serr),safe_pow_D0(u,v,serr),serr),dv,serr),serr);
 				break;
 			case e_ipower:
 				/* The integer exponent is constant when differentiating. */
 				temp_tape->val.dot = safe_mul_D0(safe_ipow_D1(u,v,0,serr),du,serr);
 				break;
 			case e_func:
-      /*
-				funcptr = TermFunc(term);
-				for (v = 0; v < num_var; v++) {
-				grad_stack(v,s) = FuncDeriv(funcptr, grad_stack(v,s));
-		}
-				res_stack(s) = FuncEval(funcptr, res_stack(s));  */
 				fxnptr = temp_tape->fxnptr;
 				temp_tape->val.dot = safe_mul_D0(FuncDerivSafe(fxnptr, u,serr),du,serr);
 				break;
@@ -1215,25 +1091,70 @@ int RelationEvaluateSecondDerivSafe(CONST struct relation *r,
 #undef v
 #undef du
 #undef dv
-	
-	ReturnSweep2ndDerivSafe(grad_tape,serr);
-	
-	AccumulateDeriv2ndSafe(grad_tape,deriv2nd,num_var,hessian_calc,serr);
+}
 
-//	CONSOLE_DEBUG("Printing the Contents of the Tape after evaluation of Second Derivatives, Row Index : %lu",var_index);
-
-//	PrintTape(grad_tape);	
-
-	if(!hessian_calc && tape==NULL){
-// 		while(grad_tape!=NULL){
-// 			temp_tape = grad_tape;
-// 			grad_tape =  grad_tape->next;
-// 			ASC_FREE(temp_tape);
-// 		}
-		RelationFreeADTape(grad_tape);
+/* A coordinate sweep and a Hessian-vector product differ only in the
+ * direction seeded on the tape and the number of outputs requested. */
+static int second_derivative_sweep(Element *tape, unsigned long index,
+		const double *direction, double *out, unsigned long count, enum safe_err *serr){
+	if(!tape || !out)return 1;
+	Element *first = tape;
+	for(Element *node = tape; node; node = node->next){
+		node->bar.dot = node->val.dot = 0.0;
+		if(node->expr_type == e_var){
+			if(direction && node->sindex >= count)return 1;
+			node->val.dot = direction ? direction[node->sindex] : (node->sindex == index);
+		}
+		first = node;
 	}
-	
+	for(unsigned long i = 0; i < count; ++i)out[i] = 0.0;
+	if(serr){
+		ForwardSecondDerivSafe(first,serr);
+		ReturnSweep2ndDerivSafe(tape,serr);
+	}else{
+		ForwardSecondDeriv(first);
+		ReturnSweep2ndDeriv(tape);
+	}
+	for(Element *node = tape; node; node = node->next){
+		if(node->expr_type != e_var || node->sindex >= count)continue;
+		double *component = &out[node->sindex];
+		*component = serr ? safe_add_D0(*component,node->bar.dot,serr) : *component + node->bar.dot;
+	}
 	return 0;
+}
+
+int RelationEvaluateHessianVector(const struct relation *r, Element *tape,
+		const double *direction, double *product, enum safe_err *serr){
+	if(!r || !direction)return 1;
+	return second_derivative_sweep(tape,0,direction,product,NumberVariables(r),serr);
+}
+
+static int second_derivative_row(const struct relation *r, double *out, unsigned long index,
+		int hessian_calc, Element *tape, enum safe_err *serr){
+	if((!r && !tape) || (r && index >= NumberVariables(r)))return 1;
+	if(hessian_calc || tape){
+		return second_derivative_sweep(tape,index,NULL,out,index+1,serr);
+	}
+	double residual;
+	if(serr){
+		tape = RelationEvaluateResidualGradientRevSafe(r,&residual,NULL,1,serr);
+		safe_error_to_stderr(serr);
+	}else{
+		tape = RelationEvaluateResidualGradientRev(r,&residual,NULL,1);
+	}
+	int rc = second_derivative_sweep(tape,index,NULL,out,NumberVariables(r),serr);
+	RelationFreeADTape(tape);
+	return rc;
+}
+
+int RelationEvaluateSecondDeriv(const struct relation *r, double *out, unsigned long index,
+		int hessian_calc, Element *tape){
+	return second_derivative_row(r,out,index,hessian_calc,tape,NULL);
+}
+
+int RelationEvaluateSecondDerivSafe(const struct relation *r, double *out, unsigned long index,
+		int hessian_calc, Element *tape, enum safe_err *serr){
+	return second_derivative_row(r,out,index,hessian_calc,tape,serr);
 }
 
 /**
@@ -1465,96 +1386,6 @@ static Element* TapeRewind(Element* trace){
 }
 #endif
 
-/**
-	Rewinds the tape & prepares it for a forward sweep by clearing values for
-	val.dot and bar.dot fields corresponding to the variable w.r.t which
-	the row of the hessian is being evaluated.
-	@param trace is the tape on which trace information has been recorded
-	@param var_index is the index of the variable wrt which the row is calculated
-*/
-static Element* TapeRewindInitFwd(Element* trace,unsigned long var_index){
-	Element* head = trace;
-	if(head == NULL){
-		ERROR_REPORTER_HERE(ASC_PROG_FATAL,"Pointer to Tape is NULL");
-	}
-	
-	while(1){
-		head->bar.dot = 0.0;
-
-		if(head->expr_type == e_var && head->sindex==var_index){
-			head->val.dot = 1.0;
-		}
-		else{
-			head->val.dot = 0.0;
-		}
-
-		if(head->next!=NULL){
-			head = head->next;
-		}
-		else{
-			return head;
-		}
-
-	}
-
-	return NULL;
-}
-
-
-/**
-	Accumulates the Second Partial Value for each row of the Hessian.
-	@param trace is the tape on which trace information is logged
-	@param deriv2nd is the array on which the second partials are accumulated
-	@param hessian_calc indicates if it is a Full hessian or LT or UT Matrix Hessian
-						1 indicates LT or UT
-						0 indicates Full Hessian (i.e.) full row
-	@return Not significant
-*/
-static int AccumulateDeriv2nd(Element *trace,double *deriv2nd,unsigned long num_var,int hessian_calc)
-{
-	Element *head = trace;
-	while(head!=NULL){
-		if(head->expr_type == e_var){
-			if(hessian_calc && head->sindex<num_var){
-				deriv2nd[head->sindex] += head->bar.dot;
-			}
-			else if (!hessian_calc){
-				deriv2nd[head->sindex] += head->bar.dot;
-			}
-		}
-		head = head->next;
-	}
-	return 0;
-}
-
-
-/**
-	Accumulates the Second Partial Value for each row of the Hessian.
-	@param trace is the tape on which trace information is logged
-	@param deriv2nd is the array on which the second partials are accumulated
-	@param hessian_calc indicates if it is a Full hessian or LT or UT Matrix Hessian
-						1 indicates LT or UT
-						0 indicates Full Hessian (i.e.) full row
-	@return Not significant
-	@note Safe Version
-*/
-static int AccumulateDeriv2ndSafe(Element *trace,double *deriv2nd,unsigned long num_var,int hessian_calc,enum safe_err *serr)
-{
-	Element *head = trace;
-	while(head!=NULL){
-		if(head->expr_type == e_var){
-			if (hessian_calc && head->sindex<num_var){
-				deriv2nd[head->sindex] = safe_add_D0(deriv2nd[head->sindex],head->bar.dot,serr);
-			}
-			else if (!hessian_calc){
-				deriv2nd[head->sindex] = safe_add_D0(deriv2nd[head->sindex],head->bar.dot,serr);
-			}
-		}
-		head = head->next;
-	}
-	return 0;
-}
-
 /**---------------------Hessian Calculation Routines--------------------------*/
 
 /**
@@ -1590,7 +1421,7 @@ int RelationEvaluateHessianMtx(CONST struct relation *r,
 		/** TODO When the Matrix is full or Upper triagnfular,
 			Need to pass in information about the length and 
 			for which indices accumulation should occur in 
-			AccumulateDeriv2nd	
+			second_derivative_sweep
 		*/
 		row_pointer = ltmatrix_get_row_pointer(hess_mtx,i);
 		RelationEvaluateSecondDeriv(r,row_pointer,i,1,hess_tape); //FIXME works currently only for LT. Refer TODO above
@@ -1632,7 +1463,7 @@ int RelationEvaluateHessianMtxSafe(CONST struct relation *r,
 		/** TODO When the Matrix is full or Upper triagnfular,
 			Need to pass in information about the length and 
 			for which indices accumulation should occur in 
-			AccumulateDeriv2nd	
+			second_derivative_sweep
 		*/
 		row_pointer = ltmatrix_get_row_pointer(hess_mtx,i);
 		RelationEvaluateSecondDerivSafe(r,row_pointer,i,1,hess_tape,serr); //FIXME works currently only for LT. Refer TODO above
