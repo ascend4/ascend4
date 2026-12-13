@@ -1,0 +1,38 @@
+REQUIRE "system.a4l";
+REQUIRE "atoms.a4l";
+IMPORT "a4sqp";
+
+(* The x[1],x[2] mixed derivative vanishes at the start but becomes
+   nonzero after the x[2],x[3] term moves x[2]. The active constraint
+   contributes one further pair only to the Lagrangian Hessian. *)
+MODEL sparse_hessian;
+	x[1..8], gain IS_A solver_var;
+
+	load: x[4] * x[5] >= 1;
+	cost: MINIMIZE 0.5 * SUM[(x[i]-1)^2 | i IN [1..8]]
+		+ 0.5 * (x[4]+x[5])
+		+ 0.25 * gain * SUM[(x[i]-x[i+1])^4 | i IN [1..2]]
+		+ (exp(x[6]-x[7])-1)^2 / (1+x[8]^2);
+
+METHODS
+METHOD on_load_test;
+	FIX gain;
+	gain := 1;
+	FOR i IN [1..8] DO
+		x[i].lower_bound := -5;
+		x[i].upper_bound := 5;
+		x[i] := 1.0;
+	END FOR;
+	x[1] := 0;
+	x[2] := 0;
+	x[4] := 1.2;
+	x[5] := 1.1;
+	x[6] := 1.2;
+END on_load_test;
+
+METHOD self_test;
+	FOR i IN [1..8] DO
+		ASSERT abs(x[i]-1) < 1e-4;
+	END FOR;
+END self_test;
+END sparse_hessian;

@@ -66,12 +66,74 @@ Each deferred backup BFGS update costs two n-vectors. If a backup is needed
 or the next pair would exceed half a dense matrix, A4SQP replays the pairs
 in order into a dense model. Wide or indefinite Hessians, some curvature
 corrections and ordinary BFGS still use dense storage. Constraint projection
-can also fill in. Native ASCEND still declares the entire lower triangle,
-even though assembly now writes directly into that triangle. Variable
-ordering matters. A sparse matrix with distant couplings can have a large
-bandwidth.
+can also fill in. Variable ordering matters. A sparse matrix with distant
+couplings can have a large bandwidth.
 
 The CUnit cases `solver_a4sqp.a4sqp_banded_exact` and
 `solver_a4sqp.a4sqp_projection_basis` check numerical behavior separately
 from timing. The first case also forces an indefinite step and checks the
 replayed secant slope before exact Newton resumes.
+
+## Native ASCEND comparison
+
+[The native chain](native_chain.a4c) uses the same objective with a uniform
+start of 0.1. Run it from the repository root after building both ASCEND and
+the solver. Change `n` in the model to try another dimension.
+
+```sh
+./a4 run solvers/a4sqp/benchmarks/native_chain.a4c
+./a4 cutest solver_a4sqp.a4sqp_native_sparse_hessian solver_a4sqp.a4sqp_sparse_hessian_assembly
+```
+
+The [native structure pass](../asc_a4sqp_hessian.c) reads the compiled
+postfix expressions once per solve. Addition preserves pairs already
+identified inside its operands. Multiplication adds cross pairs, division
+also couples denominator variables, and functions and powers conservatively
+couple their inputs. All diagonals remain present, including for linear
+terms. The solver never uses numerical zeros to eliminate structural entries.
+Unsupported patterns and nearly full triangles use dense packing. The
+pattern cannot make second derivatives available for unsupported relations.
+
+The adapter builds one reverse AD tape per contributing relation at each
+Hessian evaluation. It reuses the tape for successive rows and releases it
+before returning. The solver still sweeps the whole expression for each row.
+On this chain the callback storage grows linearly and the differentiation
+work remains quadratic.
+
+### Local checks against 091fca40
+
+Elapsed seconds from presolve to solver return, with the least-squares
+presolve disabled. These are single local runs of the native model using
+ascpy. To separate allocation tracing overhead from differentiation cost,
+the reverse AD translation unit used the ordinary allocator in all three
+builds. The rest of this ASCEND build had memory debugging enabled. The
+middle column of timings includes caching the variable column map per
+relation evaluation. All three builds took four steps with matching
+nonzero Hessian entries and final values.
+
+| Variables | Full entries | Sparse entries | Baseline (s) | Sparse and mapped (s) | With tape reuse (s) |
+|---|---:|---:|---:|---:|---:|
+| 512 | 131,328 | 1,023 | 1.51 | 1.00 | 0.27 |
+| 1,024 | 524,800 | 2,047 | 7.95 | 4.07 | 1.08 |
+
+A separate regression comparison ran both exact modes on 32 native
+models with `try_lsq=OFF`. All 64 runs matched on solver convergence
+status, final model audit and the sequence of hashes of nonzero Hessian
+coordinates and values across 5,766 evaluations. Both versions reported
+convergence on 50 runs. The table shows how many entries the callback
+declared per evaluation, including potential zeros.
+
+| Model | Full lower triangle | Exact objective | Exact Lagrangian |
+|---|---:|---:|---:|
+| CONT6_QQ | 8,001 | 175 | 175 |
+| AIRPORT | 3,570 | 1,806 | 1,806 |
+| DALLASS | 1,081 | 46 | 46 |
+| DISC2 | 406 | 28 | 48 |
+| DEMBO7 | 153 | 17 | 36 |
+
+The checked-in ACOPP14 and ACOPP30 models failed to instantiate on this
+build and are excluded. Separate tests with expanded topology used the
+same 15-iteration limit per attempt for both builds. The objective and
+Lagrangian patterns respectively used 38 and 132 entries out of 741 on
+ACOPP14, and 72 and 266 out of 2,628 on ACOPP30. These checks compare
+derivatives and endpoints independently of whether an optimum was reached.

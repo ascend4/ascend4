@@ -11,10 +11,12 @@
 #include <stddef.h>
 #include <string.h>
 
-struct A4SqpHessianDenseBuild {
+struct A4SqpHessianBuild {
 	int32 n;
 	real64 coeff;
 	real64 *lower;
+	int32 nnz;
+	const int32 *positions;
 };
 
 int32 a4sqp_hessian_lower_triangle_nnz(int32 n){
@@ -48,8 +50,8 @@ int a4sqp_hessian_lower_triangle_structure(
 	return 0;
 }
 
-static int a4sqp_hessian_dense_build_entry(void *ctx, int32 row, int32 col, real64 value){
-	struct A4SqpHessianDenseBuild *build = (struct A4SqpHessianDenseBuild *)ctx;
+static int a4sqp_hessian_build_entry(void *ctx, int32 row, int32 col, real64 value){
+	struct A4SqpHessianBuild *build = (struct A4SqpHessianBuild *)ctx;
 	real64 weighted;
 	if(
 		build == NULL
@@ -70,8 +72,20 @@ static int a4sqp_hessian_dense_build_entry(void *ctx, int32 row, int32 col, real
 	 * contribute to the same location in the caller's lower triangle. */
 	int32 first = row < col ? row : col;
 	int32 last = row < col ? col : row;
-	size_t start = (size_t)first * (2*(size_t)build->n - first + 1) / 2;
-	build->lower[start + (last-first)] += weighted;
+	int32 pos = a4sqp_hessian_position(build->n,last,first);
+	if(build->positions){
+		int32 lo = 0, hi = build->nnz;
+		while(lo < hi){
+			int32 mid = lo + (hi-lo)/2;
+			if(build->positions[mid] < pos)lo = mid+1;
+			else hi = mid;
+		}
+		/* A missing nonzero invalidates this evaluation. Never silently
+		 * discard curvature if the structure disagrees with AD. */
+		if(lo == build->nnz || build->positions[lo] != pos)return 1;
+		pos = lo;
+	}
+	build->lower[pos] += weighted;
 	return 0;
 }
 
@@ -84,26 +98,38 @@ int a4sqp_hessian_build_dense_lower_from_relations(
 	void *ctx,
 	real64 *values
 ){
-	struct A4SqpHessianDenseBuild build;
+	return a4sqp_hessian_build_lower_from_relations(n,m,obj_factor,lambda,
+		eval_relation_hessian,ctx,a4sqp_hessian_lower_triangle_nnz(n),NULL,values);
+}
+
+int a4sqp_hessian_build_lower_from_relations(
+	int32 n, int32 m, real64 obj_factor, const real64 *lambda,
+	A4SqpRelationHessianEvalFn eval_relation_hessian, void *ctx,
+	int32 nnz, const int32 *positions, real64 *values
+){
+	struct A4SqpHessianBuild build;
 	int32 rel;
 	int status = 0;
-	int32 nnz = a4sqp_hessian_lower_triangle_nnz(n);
-	if(nnz < 0 || (size_t)nnz > SIZE_MAX / sizeof(*values)
+	int32 full = a4sqp_hessian_lower_triangle_nnz(n);
+	if(nnz < 0 || nnz > full || (!positions && nnz != full)
+		|| (size_t)nnz > SIZE_MAX / sizeof(*values)
 		|| m < 0 || eval_relation_hessian == NULL || (n > 0 && values == NULL)){
 		return 1;
 	}
 	if(nnz)memset(values,0,(size_t)nnz * sizeof(*values));
 	build.n = n;
 	build.lower = values;
+	build.nnz = nnz;
+	build.positions = positions;
 	if(isfinite(obj_factor) && fabs(obj_factor) > 1e-18){
 		build.coeff = obj_factor;
-		status = eval_relation_hessian(ctx,-1,&build,a4sqp_hessian_dense_build_entry);
+		status = eval_relation_hessian(ctx,-1,&build,a4sqp_hessian_build_entry);
 	}
 	if(!status && lambda != NULL){
 		for(rel = 0; rel < m; ++rel){
 			if(isfinite(lambda[rel]) && fabs(lambda[rel]) > 1e-18){
 				build.coeff = lambda[rel];
-				status = eval_relation_hessian(ctx,rel,&build,a4sqp_hessian_dense_build_entry);
+				status = eval_relation_hessian(ctx,rel,&build,a4sqp_hessian_build_entry);
 				if(status){
 					break;
 				}

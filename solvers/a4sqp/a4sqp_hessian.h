@@ -87,6 +87,18 @@ A4SQP_CORE_EXPORT int a4sqp_hessian_lower_triangle_structure(
 	int32 *irow,
 	int32 *jcol
 );
+/* Column-major position in the lower triangle, for 0 <= col <= row < n
+ * and a dimension accepted by a4sqp_hessian_lower_triangle_nnz. */
+static inline int32 a4sqp_hessian_position(int32 n, int32 row, int32 col){
+	return (int32)((int64_t)col * (2*(int64_t)n - col + 1) / 2 + (row-col));
+}
+
+/* positions are strictly increasing packed indices, or NULL for dense. */
+A4SQP_CORE_EXPORT int a4sqp_hessian_build_lower_from_relations(
+	int32 n, int32 m, real64 obj_factor, const real64 *lambda,
+	A4SqpRelationHessianEvalFn eval_relation_hessian, void *ctx,
+	int32 nnz, const int32 *positions, real64 *values
+);
 A4SQP_CORE_EXPORT int a4sqp_hessian_build_dense_lower_from_relations(
 	int32 n,
 	int32 m,

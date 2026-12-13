@@ -31,6 +31,7 @@
 #include <solvers/a4sqp/a4sqp_c.h>
 #include <solvers/a4sqp/benchmarks/chain.h>
 #include <solvers/a4sqp/a4sqp_lsq.h>
+#include <solvers/a4sqp/a4sqp_hessian.h>
 #include <solvers/a4sqp/a4sqp_qp_highs.h>
 
 #include <test/common.h>
@@ -641,6 +642,32 @@ static A4SqpBool balance_jacobian(A4SqpIndex n, double *x, A4SqpBool new_x, A4Sq
 	if(values) values[0] = test->kind == CURVED_BALANCE ? 1.0 + 2.0*x[0] : 1.0;
 	else row[0] = col[0] = 0;
 	return A4SQP_TRUE;
+}
+
+static int emit_test_hessian(void *ctx, int row, void *data, A4SqpHessianEntryFn entry){
+	(void)ctx;
+	/* Supply the same pair from opposite triangles. */
+	return row < 0 ? entry(data,2,0,4.0) : entry(data,0,2,1.5);
+}
+
+static void test_a4sqp_sparse_hessian_assembly(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){
+		CU_SKIP("A4SQP core library unavailable");
+		return;
+	}
+	typedef int (*assemble_fn)(int,int,double,const double *,A4SqpRelationHessianEvalFn,
+		void *,int,const int *,double *);
+	assemble_fn assemble = (assemble_fn)Asc_DynamicFunction(lib,"a4sqp_hessian_build_lower_from_relations");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(assemble);
+	double v[6], lambda = -2;
+	const int positions[] = {0,2,3,5}, missing[] = {0,3,5};
+	CU_ASSERT_EQUAL(assemble(3,1,2,&lambda,&emit_test_hessian,NULL,4,positions,v),0);
+	CU_ASSERT_DOUBLE_EQUAL(v[1],5.0,1e-14);
+	CU_ASSERT_EQUAL(assemble(3,1,2,&lambda,&emit_test_hessian,NULL,6,NULL,v),0);
+	CU_ASSERT_DOUBLE_EQUAL(v[2],5.0,1e-14);
+	CU_ASSERT_NOT_EQUAL(assemble(3,1,2,&lambda,&emit_test_hessian,NULL,3,missing,v),0);
+	(void)Asc_DynamicUnLoad(lib);
 }
 
 static void test_a4sqp_hessian_dimensions(void){
@@ -1880,6 +1907,57 @@ cleanup:
 		system_free_reused_mem();
 	}
 	if(sim) sim_destroy(sim);
+	solver_destroy_engines();
+	Asc_CompilerDestroy();
+}
+
+static void test_a4sqp_native_sparse_hessian(void){
+	int status;
+	struct Instance *sim = NULL;
+	slv_system_t sys = NULL;
+	Asc_CompilerInit(1);
+	CU_TEST(0 == Asc_PutEnv(ASC_ENV_LIBRARY "=models"));
+	CU_TEST(0 == Asc_PutEnv(ASC_ENV_SOLVERS "=solvers/a4sqp"));
+	solver_destroy_engines();
+	if(package_load("a4sqp",NULL)){
+		CU_SKIP("A4SQP solver unavailable");
+		goto cleanup;
+	}
+	Asc_OpenModule("test/a4sqp/sparse_hessian.a4c",&status);
+	CU_ASSERT_FATAL(status == 0 && zz_parse() == 0);
+	sim = SimsCreateInstance(AddSymbol("sparse_hessian"),AddSymbol("sparse"),e_normal,NULL);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(sim);
+	struct Instance *root = GetSimulationRoot(sim);
+	const char *modes[] = {"EXACT_OBJ","EXACT_LAGRANGIAN","AUTO"};
+	for(int i = 0; i < 3; ++i){
+		CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol("on_load_test")),"sparse",
+			ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
+		sys = system_build(root);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(sys);
+		CU_ASSERT_FATAL(slv_select_solver(sys,slv_lookup_client("A4SQP")) != -1);
+		slv_parameters_t params;
+		slv_get_parameters(sys,&params);
+		SLV_PARAM_BOOL(&params,A4SQP_PARAM_SAFE_CALC) = i != 1;
+		slv_set_char_parameter(&SLV_PARAM_CHAR(&params,A4SQP_PARAM_TRY_LSQ),"OFF");
+		slv_set_char_parameter(&SLV_PARAM_CHAR(&params,A4SQP_PARAM_HESS_MODE),modes[i]);
+		slv_set_parameters(sys,&params);
+		CU_ASSERT_EQUAL(slv_solve(sys),0);
+		struct A4SqpSystem *a4sys = slv_get_client_token(sys);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(a4sys);
+		CU_ASSERT(a4sys->status.converged);
+		CU_ASSERT_EQUAL(a4sys->view.n_var,8);
+		/* Eight diagonal entries, two neighbour pairs and three pairs
+		 * from the quotient. Only the Lagrangian includes x[4]*x[5]. */
+		CU_ASSERT_EQUAL(a4sys->hessian_nnz,i == 0 ? 13 : 14);
+		CU_ASSERT(Initialize(root,CreateIdName(AddSymbol("self_test")),"sparse",
+			ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
+		system_destroy(sys);
+		sys = NULL;
+	}
+cleanup:
+	if(sys)system_destroy(sys);
+	system_free_reused_mem();
+	if(sim)sim_destroy(sim);
 	solver_destroy_engines();
 	Asc_CompilerDestroy();
 }
@@ -3250,6 +3328,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_qp_highs_spike) \
 	T(a4sqp_projection_basis) \
 	T(a4sqp_banded_exact) \
+	T(a4sqp_sparse_hessian_assembly) \
 	T(a4sqp_hessian_dimensions) \
 	T(a4sqp_jacobian_validation) \
 	T(a4sqp_feasible_restart) \
@@ -3258,6 +3337,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_feasibility_start) \
 	T(a4sqp_attempt_history) \
 	T(a4sqp_second_order_correction) \
+	T(a4sqp_native_sparse_hessian) \
 	T(a4sqp_evaluation_domain) \
 	T(a4sqp_c_api_objective_only) \
 	T(a4sqp_basic_view_presolve) \

@@ -12,6 +12,11 @@
 #include <ascend/system/slv_client.h>
 #include <ascend/system/slv_common.h>
 
+struct var_variable;
+int32 a4sqp_view_var_col_from_var(const struct A4SqpView *view, const struct var_variable *var);
+int32 asc_a4sqp_hessian_pattern(const struct A4SqpView *view, const char *mode, int32 **positions);
+void asc_a4sqp_hessian_coordinates(int32 n, int32 nnz, const int32 *positions, int32 *rows, int32 *cols);
+
 struct A4SqpSystem {
 	slv_system_t server;
 	slv_parameters_t params;
@@ -23,6 +28,7 @@ struct A4SqpSystem {
 	int32 row_capacity;
 	real64 *x;
 	int32 x_n;
+	int32 hessian_nnz; /* Native exact callback structure for this solve. */
 	real64 *start_nominals;
 	int32 start_nominals_n;
 	struct A4SqpCoreBoundStats bound_stats;
