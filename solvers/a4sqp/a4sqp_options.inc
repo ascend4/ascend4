@@ -65,8 +65,8 @@ A4SQP_OPTION(ACCEPTABLE_ITER,INT,acceptable_iter,"Acceptable iterations",1,
 		"Number of consecutive acceptable iterations required before accepting a relaxed solve.",
 		0,0,10000,A4SQP_TRUE)
 A4SQP_OPTION(KKT_CONVERGENCE,BOOL,kkt_convergence,"KKT convergence",2,
-		"Use the core KKT residual, rather than constrained small-step acceptance, for objective stationarity convergence.",
-		0,A4SQP_TRUE)
+		"Check the KKT residual for objective stationarity. Disable to allow convergence on a small constrained step.",
+		1,A4SQP_TRUE)
 A4SQP_OPTION(MERIT_TOL,NUM,merit_tol,"Merit tolerance",2,
 		"Minimum merit decrease regarded as meaningful by the line search.",
 		1e-14,0.0,1e3,A4SQP_TRUE)

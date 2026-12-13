@@ -573,7 +573,7 @@ static void test_a4sqp_c_api_objective_only(void){
 	CU_ASSERT(!stop.metrics_valid && stop.attempt == 1);
 
 	/* The full step changes the gradient while both objective values round
-	 * to the same double. Require strict stationarity from the public API. */
+	 * to the same double. Check stationarity with the C API defaults. */
 	{
 		struct a4sqp_quadratic_test_data data = {1e8,0.0};
 		free_problem(problem);
@@ -582,9 +582,10 @@ static void test_a4sqp_c_api_objective_only(void){
 		CU_ASSERT_PTR_NOT_NULL_FATAL(problem);
 		CU_ASSERT(add_int_option(problem,"acceptable_iter",0));
 		x[0] = 1.0 + 1e-5;
-		CU_ASSERT(add_int_option(problem,"kkt_convergence",1));
 		status = solve(problem,x,NULL,&obj,NULL,NULL,NULL,&data);
 		CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
+		CU_ASSERT_FATAL(termination(problem,0,&stop));
+		CU_ASSERT_STRING_EQUAL(stop.criterion,"kkt");
 		CU_ASSERT_EQUAL(obj,data.offset);
 		CU_ASSERT_DOUBLE_EQUAL(x[0],1.0,1e-7);
 
@@ -1691,7 +1692,7 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT_EQUAL(SLV_PARAM_BOOL(&params,filter_accept_idx),0);
 	CU_ASSERT_DOUBLE_EQUAL(SLV_PARAM_REAL(&params,filter_margin_idx),1e-4,1e-14);
 	CU_ASSERT_EQUAL(SLV_PARAM_BOOL(&params,trust_unconstrained_idx),0);
-	CU_ASSERT_EQUAL(SLV_PARAM_BOOL(&params,kkt_convergence_idx),0);
+	CU_ASSERT_EQUAL(SLV_PARAM_BOOL(&params,kkt_convergence_idx),1);
 	CU_ASSERT_EQUAL(SLV_PARAM_INT(&params,qp_iteration_limit_idx),2000);
 	CU_ASSERT_STRING_EQUAL(SLV_PARAM_CHAR(&params,try_lsq_idx),"LM");
 	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,scale_idx)),"NONE");
