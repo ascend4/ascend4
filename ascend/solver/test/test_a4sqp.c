@@ -1532,6 +1532,7 @@ static void test_a4sqp_basic_view_presolve(void){
 	int filter_margin_idx;
 	int trust_unconstrained_idx;
 	int kkt_convergence_idx;
+	int qp_iteration_limit_idx;
 	int try_lsq_idx;
 	slv_parameters_t params;
 
@@ -1671,6 +1672,7 @@ static void test_a4sqp_basic_view_presolve(void){
 	filter_margin_idx = find_param_index(&params,"filter_margin");
 	trust_unconstrained_idx = find_param_index(&params,"trust_unconstrained");
 	kkt_convergence_idx = find_param_index(&params,"kkt_convergence");
+	qp_iteration_limit_idx = find_param_index(&params,"qp_iteration_limit");
 	try_lsq_idx = find_param_index(&params,"try_lsq");
 	CU_ASSERT_EQUAL(find_param_index(&params,"active_bound_restoration"),A4SQP_PARAM_ACTIVE_BOUND_RESTORATION);
 	CU_ASSERT_EQUAL(find_param_index(&params,"active_bound_release"),A4SQP_PARAM_ACTIVE_BOUND_RELEASE);
@@ -1682,6 +1684,7 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT_FATAL(filter_margin_idx != -1);
 	CU_ASSERT_FATAL(trust_unconstrained_idx != -1);
 	CU_ASSERT_FATAL(kkt_convergence_idx != -1);
+	CU_ASSERT_FATAL(qp_iteration_limit_idx != -1);
 	CU_ASSERT_FATAL(try_lsq_idx != -1);
 	CU_ASSERT_DOUBLE_EQUAL(SLV_PARAM_REAL(&params,acceptable_tol_idx),1e-5,1e-14);
 	CU_ASSERT_EQUAL(SLV_PARAM_INT(&params,acceptable_iter_idx),0);
@@ -1689,6 +1692,7 @@ static void test_a4sqp_basic_view_presolve(void){
 	CU_ASSERT_DOUBLE_EQUAL(SLV_PARAM_REAL(&params,filter_margin_idx),1e-4,1e-14);
 	CU_ASSERT_EQUAL(SLV_PARAM_BOOL(&params,trust_unconstrained_idx),0);
 	CU_ASSERT_EQUAL(SLV_PARAM_BOOL(&params,kkt_convergence_idx),0);
+	CU_ASSERT_EQUAL(SLV_PARAM_INT(&params,qp_iteration_limit_idx),2000);
 	CU_ASSERT_STRING_EQUAL(SLV_PARAM_CHAR(&params,try_lsq_idx),"LM");
 	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,scale_idx)),"NONE");
 	slv_set_char_parameter(&(SLV_PARAM_CHAR(&params,priority_idx)),"START");

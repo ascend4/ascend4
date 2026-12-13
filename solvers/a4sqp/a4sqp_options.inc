@@ -165,8 +165,8 @@ A4SQP_OPTION(QP_TIME_LIMIT,NUM,qp_time_limit,"QP time limit",3,
 		"Per-QP HiGHS time limit in seconds; zero leaves HiGHS unbounded.",
 		0.0,0.0,1e12,A4SQP_TRUE)
 A4SQP_OPTION(QP_ITERATION_LIMIT,INT,qp_iteration_limit,"QP iteration limit",3,
-		"Per-QP HiGHS iteration limit; zero leaves HiGHS unbounded.",
-		0,0,100000000,A4SQP_TRUE)
+		"Maximum HiGHS iterations per QP. Set to zero to disable this limit.",
+		2000,0,100000000,A4SQP_TRUE)
 A4SQP_OPTION(NLP_LOWER_BOUND_INF,NUM,nlp_lower_bound_inf,"NLP lower infinity",3,
 		"Values less than or equal to this are treated as absent lower bounds.",
 		A4SQP_C_DEFAULT_LOWER_INF,-1e300,0.0,A4SQP_TRUE)
