@@ -1949,6 +1949,8 @@ static void test_a4sqp_native_sparse_hessian(void){
 		/* Eight diagonal entries, two neighbour pairs and three pairs
 		 * from the quotient. Only the Lagrangian includes x[4]*x[5]. */
 		CU_ASSERT_EQUAL(a4sys->hessian_nnz,i == 0 ? 13 : 14);
+		CU_ASSERT_EQUAL(a4sys->hessian_colors,3);
+		CU_ASSERT(a4sys->colored_evaluations > 0);
 		CU_ASSERT(Initialize(root,CreateIdName(AddSymbol("self_test")),"sparse",
 			ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
 		system_destroy(sys);
@@ -2220,6 +2222,8 @@ static void test_a4sqp_rosenbr_exact_obj_hessian(void){
 
 	a4sys = (struct A4SqpSystem *)slv_get_client_token(sys);
 	CU_ASSERT_PTR_NOT_NULL_FATAL(a4sys);
+	CU_ASSERT_EQUAL(a4sys->hessian_colors,0);
+	CU_ASSERT_EQUAL(a4sys->colored_evaluations,0);
 	CU_ASSERT_EQUAL(a4sys->view.n_rel,0);
 	CU_ASSERT(fabs(a4sys->view.var_value[0] - 1.0) < 1e-4);
 	CU_ASSERT(fabs(a4sys->view.var_value[1] - 1.0) < 1e-4);

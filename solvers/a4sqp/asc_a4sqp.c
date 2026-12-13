@@ -304,6 +304,7 @@ struct A4SqpAscendProblemCtx {
 	struct A4SqpSystem *sys;
 	A4SqpProblem problem;
 	int32 *hessian_positions;
+	struct A4SqpColoring coloring;
 };
 
 static int asc_a4sqp_view_matches_x(const struct A4SqpSystem *sys, A4SqpIndex n, const A4SqpNumber *x){
@@ -452,7 +453,8 @@ static int asc_a4sqp_eval_relation_hessian_entries(
 	void *entry_ctx,
 	A4SqpHessianEntryFn entry
 ){
-	struct A4SqpSystem *sys = (struct A4SqpSystem *)vctx;
+	struct A4SqpAscendProblemCtx *ctx = vctx;
+	struct A4SqpSystem *sys = ctx ? ctx->sys : NULL;
 	struct rel_relation *rel;
 	const struct var_variable **incidence;
 	real64 *row2nd = NULL;
@@ -489,7 +491,7 @@ static int asc_a4sqp_eval_relation_hessian_entries(
 	const struct relation *r = GetInstanceRelation(rel_instance(rel),&type);
 	if(!r || type != e_token || NumberVariables(r) != (unsigned long)len)return 1;
 	/* Reuse a single reverse AD tape within this relation evaluation.
-	 * Each sweep fills just columns 0..i of the local lower triangle. */
+	 * Try compressed products before falling back to lower-triangle rows. */
 	enum safe_err serr = safe_ok;
 	double residual;
 	Element *tape = NULL;
@@ -502,6 +504,13 @@ static int asc_a4sqp_eval_relation_hessian_entries(
 	tape = safe ? RelationEvaluateResidualGradientRevSafe(r,&residual,NULL,1,&serr)
 		: RelationEvaluateResidualGradientRev(r,&residual,NULL,1);
 	if(!tape || serr != safe_ok)goto cleanup;
+	int colored = asc_a4sqp_colored_hessian(&ctx->coloring,r,tape,columns,len,safe,sign,
+		row2nd,entry,entry_ctx);
+	if(colored >= 0){
+		if(!colored)++sys->colored_evaluations;
+		status = colored;
+		goto cleanup;
+	}
 	for(i = 0; i < len; ++i){
 		int32 row = columns[i];
 		if(safe){
@@ -570,7 +579,7 @@ static A4SqpBool asc_a4sqp_eval_h(
 		obj_factor,
 		lambda,
 		asc_a4sqp_eval_relation_hessian_entries,
-		ctx->sys,
+		ctx,
 		nele_hess,ctx->hessian_positions,
 		values
 	) ? A4SQP_FALSE : A4SQP_TRUE;
@@ -1384,7 +1393,7 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 	memset(&stats,0,sizeof(stats));
 	ctx.server = server;
 	ctx.sys = sys;
-	sys->hessian_nnz = 0;
+	sys->hessian_nnz = sys->hessian_colors = sys->colored_evaluations = 0;
 
 	{
 		int lsq_status = asc_a4sqp_try_lsq_solve(server,sys);
@@ -1447,7 +1456,10 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 		goto setup_failed;
 	}
 	SetA4SqpIntermediateCallback(problem,asc_a4sqp_intermediate_cb);
+	asc_a4sqp_build_coloring(&ctx.coloring,sys->view.n_var,sys->hessian_nnz,ctx.hessian_positions);
+	sys->hessian_colors = ctx.coloring.count;
 	solve_status = A4SqpSolve(problem,sys->x,g,&obj_value,NULL,NULL,NULL,&ctx);
+	asc_a4sqp_free_coloring(&ctx.coloring);
 	A4SQP_FREE(ctx.hessian_positions);
 	GetA4SqpSolveStatistics(problem,&stats);
 	const char *repair_message = GetA4SqpFeasibilityStartMessage(problem);

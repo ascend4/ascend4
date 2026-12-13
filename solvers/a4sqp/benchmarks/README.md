@@ -82,7 +82,7 @@ the solver. Change `n` in the model to try another dimension.
 
 ```sh
 ./a4 run solvers/a4sqp/benchmarks/native_chain.a4c
-./a4 cutest solver_a4sqp.a4sqp_native_sparse_hessian solver_a4sqp.a4sqp_sparse_hessian_assembly
+./a4 cutest compiler_relation.hessian_vector solver_a4sqp.a4sqp_native_sparse_hessian solver_a4sqp.a4sqp_sparse_hessian_assembly
 ```
 
 The [native structure pass](../asc_a4sqp_hessian.c) reads the compiled
@@ -95,10 +95,9 @@ Unsupported patterns and nearly full triangles use dense packing. The
 pattern cannot make second derivatives available for unsupported relations.
 
 The adapter builds one reverse AD tape per contributing relation at each
-Hessian evaluation. It reuses the tape for successive rows and releases it
-before returning. The solver still sweeps the whole expression for each row.
-On this chain the callback storage grows linearly and the differentiation
-work remains quadratic.
+Hessian evaluation. It reuses the tape for successive directions and
+releases it before returning. With one direction per row, storage on
+this chain grows linearly but differentiation work remains quadratic.
 
 ### Local checks against 091fca40
 
@@ -137,3 +136,55 @@ same 15-iteration limit per attempt for both builds. The objective and
 Lagrangian patterns respectively used 38 and 132 entries out of 741 on
 ACOPP14, and 72 and 266 out of 2,628 on ACOPP30. These checks compare
 derivatives and endpoints independently of whether an optimum was reached.
+
+### Hessian colouring experiment against 354da451
+
+The native adapter greedily colours the symmetric sparsity graph once per
+solve. Columns that share a structural row must have different colours.
+For each colour, seed its variables with one and the rest with zero.
+Each component of the resulting Hessian-vector product then contains at
+most one contribution. On the chain, columns 1, 4, 7, … can share a seed,
+as can 2, 5, 8, … and 3, 6, 9, …. Three sweeps recover the entire matrix.
+The compiler supplies the product on a retained tape. The solver handles
+colouring, fixed variables and assembly.
+
+The prototype uses the combined pattern for the selected Hessian mode.
+It skips small or dense graphs and bounds the work of visiting neighbours
+of neighbours. Each relation needs at least eight incidences and at least
+twice as many incidences as colours. Small relations can therefore still
+use individual rows within a coloured Lagrangian. Products are buffered
+until recovery succeeds so a failed sweep can retry with individual rows.
+Correct recovery relies on the symbolic pattern including every possible
+nonzero. A missing pair could alias another entry of the same colour.
+
+Local medians of three runs per build, in milliseconds from presolve
+through solver return. The last two columns time just the Hessian value
+callbacks summed over a solve. Both builds used the allocator settings
+described above, `EXACT_OBJ` and `try_lsq=OFF`. Timings include the cost
+of setting up the graph in the solve columns. Each chain solve evaluated
+four Hessians and DALLASS evaluated 18.
+
+| Model | Sweeps per Hessian | Solve, rows | Solve, colours | Hessian, rows | Hessian, colours |
+|---|---:|---:|---:|---:|---:|
+| Chain 128 | 128 → 3 | 16.9 | 2.55 | 14.8 | 0.71 |
+| Chain 512 | 512 → 3 | 257 | 9.26 | 251 | 3.14 |
+| Chain 1,024 | 1,024 → 3 | 1,067 | 17.5 | 1,055 | 6.12 |
+| Chain 2,048 | 2,048 → 3 | 4,502 | 36.4 | 4,474 | 13.1 |
+| DALLASS | 46 → 1 | 59.4 | 44.0 | 11.2 | 0.91 |
+
+The chain favours this method because one long, sparse objective dominates
+the solve. Across the same 64 native runs as above, 12 used colouring.
+The total dropped from 122,546 row sweeps to 77,198 row sweeps and 1,876
+products. Sweep costs vary with expression length. CONT6_QQ in exact
+objective mode alone accounted for 37,440 of the 43,472 sweeps saved.
+In a separate CONT6_QQ run limited to ten iterations per attempt,
+Hessian time fell from 4.74 ms to 0.49 ms, while total time stayed near
+1.25 seconds. Other work dominated.
+
+All 5,766 Hessian callback hashes, final audits and convergence flags
+matched. Additional 64-variable checks took one sweep for a diagonal
+objective and seven for an 8 by 8 grid. A star, a dense objective and
+the two expanded ACOPP models retained individual rows. Twelve generated
+32-variable models with shuffled incidence order, fixed coefficients
+and mixed nonlinear terms matched in both exact modes over five iterations
+per attempt. These short runs checked derivative recovery and endpoints.

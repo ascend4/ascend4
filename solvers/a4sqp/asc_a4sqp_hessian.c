@@ -5,6 +5,7 @@
 #include "a4sqp_hessian.h"
 
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 #include <ascend/compiler/mathinst.h>
 #include <ascend/compiler/relation_util.h>
@@ -168,4 +169,148 @@ void asc_a4sqp_hessian_coordinates(int32 n, int32 nnz, const int32 *positions, i
 		rows[k] = col + (positions[k]-start);
 		cols[k] = col;
 	}
+}
+
+/* The sparsity pattern is symmetric and contains every diagonal. Two
+ * columns may share a seed only if they have no common row. Build the
+ * undirected adjacency once per solve, without forming the squared graph. */
+void asc_a4sqp_free_coloring(struct A4SqpColoring *g){
+	A4SQP_FREE(g->start);
+	A4SQP_FREE(g->neighbor);
+	A4SQP_FREE(g->color);
+	A4SQP_FREE(g->local);
+	A4SQP_FREE(g->value);
+	memset(g,0,sizeof(*g));
+}
+
+static int build_graph(struct A4SqpColoring *g, int32 n, int32 nnz, const int32 *positions){
+	int32 *rows = A4SQP_NEW_ARRAY(int32,2*(size_t)nnz);
+	if(!rows)return 1;
+	int32 *cols = rows+nnz;
+	asc_a4sqp_hessian_coordinates(n,nnz,positions,rows,cols);
+	for(int32 k = 0; k < nnz; ++k){
+		++g->start[rows[k]+1];
+		if(rows[k] != cols[k])++g->start[cols[k]+1];
+	}
+	/* Limit distance-two work even for sparse patterns with a hub. */
+	int64_t visits = 0;
+	for(int32 i = 0; i < n; ++i){
+		int32 degree = g->start[i+1];
+		visits += (int64_t)degree * degree;
+		g->start[i+1] += g->start[i];
+		g->local[i] = g->start[i];
+	}
+	if(visits > 128*(int64_t)n){
+		A4SQP_FREE(rows);
+		return 1;
+	}
+	for(int32 k = 0; k < nnz; ++k){
+		int32 i = rows[k], j = cols[k];
+		g->neighbor[g->local[i]++] = j;
+		if(i != j)g->neighbor[g->local[j]++] = i;
+	}
+	A4SQP_FREE(rows);
+	return 0;
+}
+
+void asc_a4sqp_build_coloring(struct A4SqpColoring *g, int32 n, int32 nnz, const int32 *positions){
+	/* Skip tiny or relatively dense problems. Allocation failure simply
+	 * retains the ordinary single-row sweeps. */
+	if(!positions || n < 8 || nnz < n || nnz > 8*(int64_t)n)return;
+	g->start = A4SQP_NEW_ARRAY_CLEAR(int32,(size_t)n+1);
+	g->neighbor = A4SQP_NEW_ARRAY(int32,2*(size_t)nnz-n);
+	g->color = A4SQP_NEW_ARRAY(int32,n);
+	g->local = A4SQP_NEW_ARRAY(int32,n);
+	if(!g->start || !g->neighbor || !g->color || !g->local || build_graph(g,n,nnz,positions))goto fallback;
+	/* Use local as a timestamp array for forbidden colors during setup. */
+	for(int32 i = 0; i < n; ++i)g->local[i] = -1;
+	for(int32 i = 0; i < n; ++i){
+		for(int32 k = g->start[i]; k < g->start[i+1]; ++k){
+			int32 row = g->neighbor[k];
+			for(int32 j = g->start[row]; j < g->start[row+1]; ++j){
+				int32 col = g->neighbor[j];
+				if(col < i)g->local[g->color[col]] = i;
+			}
+		}
+		int32 c = 0;
+		while(c < g->count && g->local[c] == i)++c;
+		g->color[i] = c;
+		if(c == g->count)++g->count;
+		if(g->count > n/2)goto fallback;
+	}
+	for(int32 i = 0; i < n; ++i)g->local[i] = -1;
+	g->value = A4SQP_NEW_ARRAY(real64,g->start[n]);
+	if(g->value)return;
+fallback:
+	asc_a4sqp_free_coloring(g);
+}
+
+/* Map each local output to its unique contributing column for this seed.
+ * Buffer all products before calling entry, so a failed compressed sweep
+ * can be retried row by row without double-counting any contributions. */
+static int color_products(struct A4SqpColoring *g, const struct relation *r, Element *tape,
+		const int32 *columns, int32 len, int safe, double *product, double *seed, int32 *slot){
+	for(int32 c = 0; c < g->count; ++c){
+		int used = 0;
+		for(int32 i = 0; i < len; ++i)slot[i] = -1;
+		for(int32 i = 0; i < len; ++i){
+			int32 col = columns[i];
+			seed[i] = col >= 0 && g->color[col] == c;
+			if(!seed[i])continue;
+			used = 1;
+			for(int32 k = g->start[col]; k < g->start[col+1]; ++k){
+				int32 j = g->local[g->neighbor[k]];
+				if(j < 0)continue;
+				if(slot[j] != -1)return 1;
+				slot[j] = k;
+			}
+		}
+		if(!used)continue;
+		enum safe_err error = safe_ok;
+		if(RelationEvaluateHessianVector(r,tape,seed,product,safe ? &error : NULL)
+			|| error != safe_ok)return 1;
+		for(int32 i = 0; i < len; ++i){
+			if(columns[i] < 0)continue;
+			if(!isfinite(product[i]))return 1;
+			if(slot[i] >= 0)g->value[slot[i]] = product[i];
+			else if(product[i] != 0.0)return 1;
+		}
+	}
+	return 0;
+}
+
+int asc_a4sqp_colored_hessian(struct A4SqpColoring *g, const struct relation *r, Element *tape,
+		const int32 *columns, int32 len, int safe, double sign, double *product,
+		A4SqpHessianEntryFn entry, void *entry_ctx){
+	if(!g->count || len < 8 || g->count > len/2)return -1;
+	double *seed = A4SQP_NEW_ARRAY(double,len);
+	int32 *slot = A4SQP_NEW_ARRAY(int32,len);
+	int result = -1;
+	if(!seed || !slot)goto cleanup;
+	for(int32 i = 0; i < len; ++i){
+		int32 col = columns[i];
+		if(col < 0)continue;
+		if(g->local[col] >= 0)goto cleanup;
+		g->local[col] = i;
+	}
+	if(color_products(g,r,tape,columns,len,safe,product,seed,slot))goto cleanup;
+	/* Use the same local orientation as the uncompressed lower triangle. */
+	for(int32 i = 0; i < len; ++i){
+		int32 col = columns[i];
+		if(col < 0)continue;
+		for(int32 k = g->start[col]; k < g->start[col+1]; ++k){
+			int32 row = g->neighbor[k], j = g->local[row];
+			if(j < 0 || j > i || g->value[k] == 0.0)continue;
+			if(entry(entry_ctx,col,row,sign*g->value[k])){
+				result = 1;
+				goto cleanup;
+			}
+		}
+	}
+	result = 0;
+cleanup:
+	for(int32 i = 0; i < len; ++i)if(columns[i] >= 0)g->local[columns[i]] = -1;
+	A4SQP_FREE(seed);
+	A4SQP_FREE(slot);
+	return result;
 }
