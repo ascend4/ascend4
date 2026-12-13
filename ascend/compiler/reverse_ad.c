@@ -79,7 +79,6 @@ static int ReturnSweep2ndDeriv(Element *trace);
 static int AccumulateDeriv2nd(Element *trace,double *deriv2nd,unsigned long num_var,int hessian_calc);
 static int ReturnSweep2ndDerivSafe(Element *trace,enum safe_err *serr);
 static int AccumulateDeriv2ndSafe(Element *trace,double *deriv2nd,unsigned long num_var,int hessian_calc,enum safe_err *serr);
-static int TapeFree(Element* head);
 /* extra stuff from relation_util.c, just copied temporarily -- JP */
 #ifndef NDEBUG
 # define CHECK_INST_RES(i,res,retval) if(!check_inst_and_res(i,res)){return retval;}
@@ -344,7 +343,7 @@ ASC_DLLSPEC Element* RelationEvaluateResidualGradientRev(CONST struct relation *
 // 			ASC_FREE(TapeList_get_active_tape(&tapes));
 // 			TapeList_set_element(&tapes, temp_element);
 // 		}
-		TapeFree(temp_element);
+		RelationFreeADTape(temp_element);
 	}
 	else{
 		return TapeList_get_active_tape(&tapes);	
@@ -603,7 +602,7 @@ ASC_DLLSPEC Element* RelationEvaluateResidualGradientRevSafe(CONST struct relati
 // 			ASC_FREE(TapeList_get_active_tape(&tapes));
 // 			TapeList_set_element(&tapes, temp_element);
 // 		}
-		TapeFree(temp_element);
+		RelationFreeADTape(temp_element);
 	}
 	else{
 		return TapeList_get_active_tape(&tapes);
@@ -1096,7 +1095,7 @@ int RelationEvaluateSecondDeriv(CONST struct relation *r,
 			grad_tape =  grad_tape->next;
 			ASC_FREE(temp_tape);
 		}*/
-		TapeFree(grad_tape);
+		RelationFreeADTape(grad_tape);
 	}
 	
 	return 0;
@@ -1231,7 +1230,7 @@ int RelationEvaluateSecondDerivSafe(CONST struct relation *r,
 // 			grad_tape =  grad_tape->next;
 // 			ASC_FREE(temp_tape);
 // 		}
-		TapeFree(grad_tape);
+		RelationFreeADTape(grad_tape);
 	}
 	
 	return 0;
@@ -1603,7 +1602,7 @@ int RelationEvaluateHessianMtx(CONST struct relation *r,
 // 		ASC_FREE(temp_tape);
 // 	}
 
-	TapeFree(hess_tape);
+	RelationFreeADTape(hess_tape);
 	
 	return 0;
 }
@@ -1645,24 +1644,17 @@ int RelationEvaluateHessianMtxSafe(CONST struct relation *r,
 // 		ASC_FREE(temp_tape);
 // 	}
 
-	TapeFree(hess_tape);
+	RelationFreeADTape(hess_tape);
 	
 	return 0;
 }
 
-int TapeFree(Element* head){
-	Element* temp_tape;
-	while(head!=NULL){
-		temp_tape = head;
-		head =  head->next;
-		temp_tape->val.val=0.0;
-		temp_tape->val.dot=0.0;
-		temp_tape->bar.val=0.0;
-		temp_tape->bar.dot=0.0;
-		ASC_FREE(temp_tape);
-		temp_tape=NULL;
+void RelationFreeADTape(Element *head){
+	while(head){
+		Element *next = head->next;
+		ASC_FREE(head);
+		head = next;
 	}
-	return 0;
 }
 
 /**---------------------------------------------------------------------------*/
