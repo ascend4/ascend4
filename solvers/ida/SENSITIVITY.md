@@ -778,8 +778,10 @@ From a configured development tree with CUnit, Python and SWIG, run
 ```sh
 scons -j4 test-ida solvers/ida solvers/lrslv solvers/qrslv ascxx/_ascpy.so a4 \
   MALLOC_DEBUG=False WITH_SOLVERS=IDA,LRSLV,QRSLV IDA_BACKEND=IDAS
-export LD_LIBRARY_PATH=.:$HOME/.local/lib
+export LD_LIBRARY_PATH=".${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}:$HOME/.local/lib64:$HOME/.local/lib"
+./a4 solvers
 readelf -dW solvers/ida/libida_ascend.so solvers/ida/test_ida | grep sundials_ida
+ldd -r solvers/ida/libida_ascend.so solvers/ida/test_ida
 solvers/ida/test_ida
 ASC_TEST_IDA_LINSOLVER=DENSE solvers/ida/test_ida
 # If built with KLU
@@ -793,35 +795,61 @@ and `IDA_BACKEND=AUTO`. Verify the dependency of both files with `ldd`.
 After changing a SUNDIALS installation in place, refresh probes with
 `--config=force`.
 
-### Rocky 8 qualification plan
+### Rocky 8 Docker results
 
-The [current Rocky 8 workflow](../../.github/workflows/rocky8.yml) uses
-Rocky Linux 8.10, SUNDIALS 7.6.0, shared libraries and a user prefix.
-It explicitly disables IDAS. Preserve that job. Add an independent
-IDAS job when qualifying the platform, using the same pinned toolchain and
-[upstream CMake flags](https://sundials.readthedocs.io/en/v7.6.0/sundials/Install_link.html#sundials-packages).
+Local tests used `rockylinux/rockylinux:8.10` on x86-64 with GCC 8.5,
+Python 3.6.8, SWIG 3.0.12, SCons 4.8.1 and shared SUNDIALS 7.6.0.
+The [Rocky CI workflow](../../.github/workflows/rocky8.yml) still builds
+plain IDA only. For local testing, use its SUNDIALS CMake command with
+`-DBUILD_STATIC_LIBS=OFF` and separate build and install directories.
+Each combination of [package switches](https://sundials.readthedocs.io/en/v7.6.0/sundials/Install_link.html#sundials-packages)
+below was tested twice, with `ENABLE_KLU=OFF` and `ENABLE_KLU=ON`.
 
-| Job | `BUILD_IDA` | `BUILD_IDAS` | Proposed ASCEND setting | Required checks |
+| `BUILD_IDA` | `BUILD_IDAS` | `AUTO` selected | Explicit `IDA` | Explicit `IDAS` |
 |---|---|---|---|---|
-| Existing plain build | ON | OFF | `IDA_BACKEND=IDA` | Original full suite, existing model syntax, no IDAS dependency |
-| Sensitivity build | OFF | ON | `IDA_BACKEND=IDAS` | Plugin loads, ordinary regressions, then each implemented derivative test |
-| Both installed on a developer or CI host | ON | ON | Separate `IDA`, `IDAS` and `AUTO` configurations | Verify each choice and test switching in a reused build tree |
+| ON | OFF | IDA | Passed | Rejected |
+| OFF | ON | IDAS | Rejected | Passed |
+| ON | ON | IDAS | Passed | Passed |
 
-* Keep separate installation prefixes or clean job environments. Use
-  `SUNDIALS_PREFIX`, check `lib64` and `lib` and verify the library actually
-  loaded. A system copy of IDAS must not mask a missing component.
-* Exercise the existing dense build without requiring SuiteSparse. Test KLU
-  separately where supported. For 7.x use `sundials_core` and `SUN_COMM_NULL`.
-  Run the focused CUnit tests directly. The standalone numerical
-  experiment has a separate 6.x build recipe.
-* Require a positive engine-load assertion in addition to a passing test
-  summary. Verify the backend reported by `a4 solvers` and the dependencies
-  of both the plugin and runner with `readelf -dW` and `ldd`. Check that
-  a missing required IDAS install fails configuration. Test a plain build
-  with no IDAS headers, symbols or runtime present.
+All 18 outcomes matched expectations, including switching providers in a
+reused ASCEND tree. The four missing-provider requests failed at configure
+time. In every successful build, `./a4 solvers` reported the expected backend.
+`readelf -dW` and `ldd -r` showed exactly one IDA provider from the selected
+prefix for both the plugin and the focused runner.
 
-Rocky 8 is a deployment target. No Rocky 8 build or CI change was made for
-this study.
+| Backend | Dense build, C tests | KLU build, C tests per forced solver | Python sensitivity tests |
+|---|---:|---:|---|
+| IDA | 90 passed | 93 passed | 7 passed, 19 IDAS-only skips |
+| IDAS | 104 passed | 107 passed | 26 passed |
+
+The KLU builds used `suitesparse-devel` with
+`-DKLU_INCLUDE_DIR=/usr/include/suitesparse -DKLU_LIBRARY_DIR=/usr/lib64`.
+Run the [focused checks above](#build-settings-and-verification) with
+`ASC_TEST_IDA_LINSOLVER=DENSE` and `KLU` separately. When switching prefixes
+in one tree, pass `SUNDIALS_PREFIX="$prefix"`,
+`SUNDIALS_CPPPATH="$prefix/include"` and `SUNDIALS_LIBPATH="$prefix/lib64"`
+to SCons together and put the same library directory first in `LD_LIBRARY_PATH`.
+The Python checks used pytest 6.2.5, `xorg-x11-server-Xvfb` and
+`xorg-x11-xauth`. All ten [pytest isolation tests](../../test/test_pytest_isolation.py)
+passed with the default `./a4 pytest` launcher.
+
+With `GCOV=1 MALLOC_DEBUG=1`, `./a4 cutest -r mallocdebug` passed 742 tests
+with 98 skips on each dense single-provider build. The builds with KLU,
+IPOPT 3.14.19, MUMPS 5.3.5 and NLopt 2.7.1 passed 754 with 86 skips on
+each backend. The Rankine external-function test also passed on both.
+
+The separate FPROPS runner returned success even with six failed equilibrium
+tests. Without IPOPT and NLopt, the same six failed on the `python3` base
+(`6c02e98f`) and on both backends. With both optimizers installed, all 114
+passed on each backend. Check the CUnit summary as well as the exit code.
+Neither optimizer is required by IDA or IDAS.
+
+The Docker writable layer reached about 2.6 GiB across the builds.
+One allocation trace alone took 1.1 GiB. A 2600 MiB tmpfs on `/tmp` kept
+the traces off disk, with each trace removed after its run. If `/tmp`
+is mounted `noexec`, set `TMPDIR` to a private directory on an executable
+filesystem for the binary-token tests. They compile and load a temporary
+shared object.
 
 ### Ubuntu experiments
 
@@ -959,8 +987,9 @@ start index and a one-step budget.
 For a larger check, use the current build with a separate copy of the
 `fboard2` model library. The [verification script](benchmarks/tga_sensitivity.py)
 needs no experimental data. These runs used `fboard2` at `502007d3`,
-SUNDIALS 6.4.1, QRSlv, IDAS and KLU on Ubuntu. Append `--ordinary` to
-check just the state trajectory and reporting grid on either backend.
+QRSlv, IDAS and KLU with SUNDIALS 6.4.1 on Ubuntu and 7.6.0 on Rocky 8.
+Append `--ordinary` to check just the state trajectory and reporting grid
+on either backend.
 
 The `fboard2` copies of `ideal_rebound`, `resting_rebound`,
 `overflowing_weir` and [`lengthening_sawtooth`](../../models/johnpye/dyn/lengthening_sawtooth.a4c)
@@ -978,10 +1007,14 @@ occurs explicitly in an equation. The [local regression](../../test/test_ida_sen
 uses the polynomial forcing model to cover this order on both backends.
 
 ```sh
+# A focused solver build also needs the external Python module for fboard2.
+scons models/johnpye/extpy
 library=$(mktemp -d)
-git archive fboard2 models | tar -x -C "$library"
+git archive 502007d3 models | tar -x -C "$library"
 ./a4 script solvers/ida/benchmarks/tga_sensitivity.py -- \
   --models "$library/models" --solver KLU
+./a4 script solvers/ida/benchmarks/tga_sensitivity.py -- \
+  --models "$library/models" --solver KLU --cells 9 --radial 3
 ./a4 script solvers/ida/benchmarks/tga_sensitivity.py -- \
   --models "$library/models" --solver KLU --cells 10 --radial 5 \
   --end 600 --samples 200
@@ -1019,14 +1052,19 @@ crossing does not cause division by a near-zero point value. The table
 gives the largest scaled error among the four columns. The state comparison
 is the maximum absolute difference between ordinary and forward runs.
 
-| Bed × radial | Unknowns | End (s) | Reports | State difference | Scaled error at 1% | Scaled error at 0.5% |
-|---|---:|---:|---:|---:|---:|---:|
-| 3 × 3 | 936 | 3 | 35 | 5.70e-11 | 3.66e-4 | 9.26e-5 |
-| 9 × 3 | 2,568 | 3 | 35 | 2.48e-10 | 1.08e-4 | 2.73e-5 |
-| 10 × 5 | 4,460 | 600 | 205 | 2.42e-10 | 4.07e-4 | 1.02e-4 |
+| Platform | Bed × radial | Unknowns | End (s) | Reports | State difference | Scaled error at 1% | Scaled error at 0.5% |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Ubuntu | 3 × 3 | 936 | 3 | 35 | 5.70e-11 | 3.66e-4 | 9.26e-5 |
+| Rocky 8 | 3 × 3 | 936 | 3 | 35 | 1.55e-10 | 3.66e-4 | 9.25e-5 |
+| Ubuntu | 9 × 3 | 2,568 | 3 | 35 | 2.48e-10 | 1.08e-4 | 2.73e-5 |
+| Rocky 8 | 9 × 3 | 2,568 | 3 | 35 | 2.51e-10 | 1.08e-4 | 2.66e-5 |
+| Ubuntu | 10 × 5 | 4,460 | 600 | 205 | 2.42e-10 | 4.07e-4 | 1.02e-4 |
+| Rocky 8 | 10 × 5 | 4,460 | 600 | 205 | 4.00e-10 | 4.07e-4 | 1.02e-4 |
 
-The last case reached $X(600)=0.9990994315$. The final derivatives in
-the script's input order were approximately $1.72165\times10^{-5}$
+The last case reached $X(600)=0.9990994315$. On Rocky 8 the two ordinary
+backends also agreed exactly on the final value returned by the checker.
+The final derivatives in the script's input order were approximately
+$1.72165\times10^{-5}$
 for `k_bed_multiplier`, $-0.0384337$ for `k_part_multiplier`,
 $5.02900\times10^{-6}$ for `k_fb_multiplier` and $-0.000140702$
 for `d_int_multiplier`. Validate other parameters separately, especially
@@ -1246,7 +1284,7 @@ and suppress reporter writes and side effects during replay.
 
 | Stage | Scope | Checks |
 |---|---|---|
-| 0, implemented | Library selection and capability query | Selection, clean fallback, dependency isolation, early rejection and plain solves. Rocky 8 qualification is deferred. |
+| 0, implemented | Library selection and capability query | Selection, clean fallback, dependency isolation, early rejection and plain solves on Ubuntu and [Rocky 8](#rocky-8-docker-results). |
 | 1, implemented | Smooth forward matrices with prescribed differential initial values and `YA_YDP` | Closed-form derivatives for states and algebraic outputs at every sample, oscillator transition matrix, parameter order and alias rejection. |
 | 2, implemented | Forward differentiation of `INITIAL` and consistent DAE startup | Compare to the analytic solution and fresh ordinary solves, including parameter-only initialization, a variable mass, zero-valued inputs, singular startup and retry. |
 | 3, implemented | Isolated switches and single resets in forward mode | ASCEND probe, fixed schedule, identity reset, algebraic guard, pure reset, $\tau_p$, both event sides and terminal derivatives. |
