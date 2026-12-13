@@ -27,7 +27,7 @@ def run_tests(directory, *arguments):
     env["PYTHONPATH"] = str(TOOLS)
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "ascend_pytest", "-q", *arguments],
-        cwd=directory, env=env, text=True, stdout=subprocess.PIPE,
+        cwd=directory, env=env, universal_newlines=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, timeout=45,
     )
 
