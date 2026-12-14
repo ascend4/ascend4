@@ -144,6 +144,16 @@ ASC_DLLSPEC int integrator_eval_direct_guard_root(const struct Expr *expr,
 	struct Instance *context, double *residual);
 ASC_DLLSPEC int integrator_direct_guard_rootable(const struct Expr *expr);
 
+/** Supply directions for a real atom and, for pre(...), its snapshot value. */
+typedef int IntegratorEventSeedFn(void *data, const struct Instance *inst,
+    int pre, double *value, int n, double *directions);
+/** Evaluate a real action or a signed direct comparison (left minus right).
+    If n > 0, propagate n directions. Optionally return the sum of magnitudes
+    of the contributions to the last direction for a cancellation check. */
+ASC_DLLSPEC int integrator_eval_event_expr(const struct Expr *expr,
+    struct Instance *context, double *value, IntegratorEventSeedFn *seed,
+    void *data, int n, double *directions, double *last_scale);
+
 /**
 	This struct allows arbitrary functions to be used for the reporting
 	of integrator progress.
@@ -238,6 +248,60 @@ typedef struct IntegratorInternalsStruct{
 	const char *name;
 } IntegratorInternals;
 
+/** Ordered, borrowed instance lists for one forward sensitivity solve.
+    The first columns are fixed real parameters. The remaining columns are
+    independently prescribed initial values of differential states. Outputs
+    may be active states, algebraic variables or real event memory. */
+typedef struct IntegratorSensitivityRequest{
+  int n_parameters, n_initial, n_outputs;
+  struct Instance *const *parameters;
+  struct Instance *const *initial_states;
+  struct Instance *const *outputs;
+} IntegratorSensitivityRequest;
+
+/** An applied REINIT or SWITCH TO, in execution order. */
+typedef struct IntegratorSensitivityAction{
+  char *target;
+  int iteration; /**< Zero-based action batch at this event time. */
+} IntegratorSensitivityAction;
+
+/** One isolated crossing. Matrices have the same row and column order as
+    the samples. Limits compare at fixed time, event matrices follow the
+    moving root. All arrays and copied root and action names belong to
+    the result. */
+typedef struct IntegratorSensitivityEvent{
+  char *name;
+  int direction; /**< Sign of the crossing of the signed residual. */
+  double time, rate; /**< Event time and incoming total time derivative of the guard. */
+  double *dt; /**< One event time derivative per input. */
+  double *limit_before, *limit_after;
+  double *event_before, *event_after;
+  int n_actions;
+  IntegratorSensitivityAction *actions;
+  int ambiguous_sample; /**< No common fixed-time derivative at this crossing. */
+  double *outputs_before, *outputs_after; /**< Incoming and settled values in request order. */
+} IntegratorSensitivityEvent;
+
+/** Each requested sample has its output values and an n_outputs by n_inputs
+    row-major Jacobian, all in ASCEND base units. The first sample follows
+    consistent initialization. At an ambiguous sample only the Jacobian
+    contains NaNs. Use the corresponding event limits in that case.
+    No model or engine pointers are retained. */
+typedef struct IntegratorSensitivityResult{
+  unsigned long n_samples;
+  int n_inputs, n_outputs;
+  double *times;
+  double *values; /**< values[(sample * n_outputs + output) * n_inputs + input] */
+  int *sample_events; /**< Zero-based event index, or -1 away from a root. */
+  int n_events;
+  IntegratorSensitivityEvent *events;
+  double *input_values; /**< Fixed inputs followed by prescribed starting values. */
+  double *output_values; /**< output_values[sample * n_outputs + output] */
+} IntegratorSensitivityResult;
+
+typedef int IntegratorSolveForwardFn(struct IntegratorSystemStruct *, long, long,
+    const IntegratorSensitivityRequest *, IntegratorSensitivityResult *);
+
 /*------------------------------------*/
 /**
 	Initial Value Problem description struct. Anyone making a copy of
@@ -293,6 +357,7 @@ struct IntegratorSystemStruct{
   double stepzero;            /**< initial step length, SI units. */
   double minstep;             /**< shortest step length, SI units. */
   double maxstep;             /**< longest step length, SI units. */
+  IntegratorSolveForwardFn *solve_forward; /**< optional engine capability */
 };
 
 typedef struct IntegratorSystemStruct IntegratorSystem;
@@ -325,6 +390,14 @@ ASC_DLLSPEC int integrator_solve(IntegratorSystem *blsys, long i0, long i1);
 	@return 0 on success, else error
 */
 
+ASC_DLLSPEC int integrator_has_forward_sensitivities(const IntegratorSystem *sys);
+/** Integrate once, with normal reporting, and return the requested sampled
+    Jacobians. Requires an analysed system. Returns NULL on error, including
+    an unsupported engine. Release a successful result with the function below. */
+ASC_DLLSPEC IntegratorSensitivityResult *integrator_solve_forward(
+    IntegratorSystem *sys, long i0, long i1, const IntegratorSensitivityRequest *request);
+ASC_DLLSPEC void integrator_free_sensitivities(IntegratorSensitivityResult *result);
+
 ASC_DLLSPEC int integrator_write_matrix(const IntegratorSystem *blsys
 		, FILE *fp, const char *type
 );
@@ -342,6 +415,27 @@ ASC_DLLSPEC int integrator_debug(const IntegratorSystem *blsys, FILE *fp);
 ASC_DLLSPEC int integrator_apply_reinits(IntegratorSystem *blsys);
 ASC_DLLSPEC int integrator_apply_reinits_tracked(IntegratorSystem *blsys,
 	struct gl_list_t *applied_reinits);
+/** Called before each applied action. The RHS is NULL for non-real targets.
+    A nonzero return aborts the event. */
+typedef int IntegratorReinitFn(IntegratorSystem *sys, struct Instance *target,
+    struct Instance *context, const struct Expr *rhs);
+/** Check a direct comparison when it is evaluated, after earlier actions
+    in this batch. A nonzero return aborts the event. */
+typedef int IntegratorGuardCheckFn(IntegratorSystem *sys, struct Instance *context,
+    const struct Expr *guard);
+typedef struct IntegratorGuardCrossing{
+  const struct when_reinit *action;
+  int direction;
+  double residual;
+} IntegratorGuardCrossing;
+typedef struct IntegratorReinitHooks{
+  IntegratorReinitFn *before_action;
+  IntegratorGuardCheckFn *check_guard;
+  int n_crossings;
+  IntegratorGuardCrossing *crossings;
+} IntegratorReinitHooks;
+ASC_DLLSPEC int integrator_apply_reinits_with_hooks(IntegratorSystem *sys,
+    struct gl_list_t *applied_reinits, const IntegratorReinitHooks *hooks);
 /**<
 	Apply active REINIT actions after event/WHEN reconfiguration and before
 	the engine performs any consistent restart calculations.
@@ -644,6 +738,10 @@ ASC_DLLSPEC int integrator_has_initial_relations(IntegratorSystem *blsys);
     before resuming algebraic solving (ODE startup does this automatically).
     Rebuilds integrator analysis after the temporary INITIAL configuration. */
 ASC_DLLSPEC int integrator_initialise_with_solver(IntegratorSystem *blsys, int solver_index);
+/** Optional hook runs after convergence while the INITIAL equations are
+    still active. Normal-mode restoration also runs if the hook fails. */
+ASC_DLLSPEC int integrator_initialise_with_hook(IntegratorSystem *blsys, int solver_index,
+    IntegratorInitialiseFn *on_converged);
 ASC_DLLSPEC int integrator_initialise_ode(IntegratorSystem *blsys);
 
 /*----------------------------------

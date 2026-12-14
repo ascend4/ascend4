@@ -154,12 +154,21 @@ Current CLI behavior for dynamic models is:
 
 CLI output channels are intentionally separate:
 
-- without `--output`, integration result rows are printed as a CLI table.
-- `--output FILE` writes integration result rows as TSV instead of printing
-  the result table.
+- Without `--output`, observed values are printed as a CLI table.
+- `--output FILE` writes those observations as TSV, including the selected
+  event microstates and discrete columns.
+- On an IDAS build, `--sens-of VAR` with `--wrt PARAM` or
+  `--wrt-initial STATE` selects forward sensitivities. The same solve can
+  produce a separate `--sens-output FILE` with one row per requested time
+  and an `--event-output FILE` with both sides of each crossing. The
+  sensitivity table includes the nominal values, so a separate `OBSERVE`
+  list is optional. It prints to the terminal by default.
+- With sensitivity selection, `--plot` pairs each output trajectory with
+  its local response to a 1% input change. The
+  [IDA guide](solvers/ida/SENSITIVITY.md#running-from-the-command-line)
+  covers units, raw derivatives and event limits.
 - `--progress` prints additional run-progress messages to the terminal.
-- When both are supplied, the TSV output is still written and progress is also
-  shown on the CLI; progress output is not a replacement for result output.
+- Progress messages stay on the terminal when writing any of the TSV files.
 
 ## Why `OBSERVE` Is Procedural
 

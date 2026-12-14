@@ -204,16 +204,10 @@ if __name__ == "__main__":
 	p_gui = s.add_parser('gui',help = 'Simply open the ASCEND GUI')
 	p_gui.set_defaults(action='gui')
 
-	def add_integrate_args(parser):
-		parser.add_argument('--engine','-e', help="Integrator engine to use (default when integrating: IDA)")
-		parser.add_argument('--start','-s', type=float, help="Integration start value, in the selected units")
-		parser.add_argument('--duration','-d', type=float, help="Integration duration in the selected units (default when integrating: 100)")
-		parser.add_argument('--steps', type=int, help="Number of output/reporting steps (default when integrating: 30)")
-		parser.add_argument('--units','-u', help="Units token for integration bounds, eg 's' or 'h'")
-		parser.add_argument('--output','-o', type=pathlib.Path, help="Write integration results as TSV to this file")
-		parser.add_argument('--plot', action='store_true', help="Plot observed real-valued variables against the independent variable after integration")
-		parser.add_argument('--microstates', nargs='?', choices=('none','endpoints','all'), const='all', default='endpoints',
-			help="Include extra same-time event output rows. Default: endpoints; bare --microstates means all.")
+	sourceroot = pathlib.Path("@SOURCE_ROOT@")
+	sys.path.insert(0, str(sourceroot / "ascxx"))
+	from integrationargs import add_integrate_args, integration_argv
+	sys.path.pop(0)
 
 	p_run = s.add_parser('run',help = 'Run model without GUI (steady solve by default, integrate with --integrate or any integrate-only flag)')
 
@@ -295,7 +289,6 @@ if __name__ == "__main__":
 	else:
 		sys.tracebacklimit=0
 
-	sourceroot=pathlib.Path("@SOURCE_ROOT@")
 	script=os.path.join(sys.argv[0])
 	SEP = os.pathsep
 	
@@ -394,35 +387,7 @@ if __name__ == "__main__":
 			cmd += ["--model",args.model]
 		if hasattr(args,'runmethod') and args.runmethod:
 			cmd += ["--run-method",args.runmethod]
-		integrate_requested = bool(
-			getattr(args,'integrate',False)
-			or getattr(args,'engine',None) is not None
-			or getattr(args,'start',None) is not None
-			or getattr(args,'duration',None) is not None
-			or getattr(args,'steps',None) is not None
-			or getattr(args,'units',None) is not None
-			or getattr(args,'output',None) is not None
-			or getattr(args,'plot',False)
-			or getattr(args,'microstates','endpoints') != 'endpoints'
-		)
-		if integrate_requested:
-			cmd += ["--integrate"]
-			if args.engine:
-				cmd += ["--engine",args.engine]
-			if args.start is not None:
-				cmd += ["--start",str(args.start)]
-			if args.duration is not None:
-				cmd += ["--duration",str(args.duration)]
-			if args.steps is not None:
-				cmd += ["--steps",str(args.steps)]
-			if args.units:
-				cmd += ["--units",args.units]
-			if args.output:
-				cmd += ["--output",str(args.output)]
-			if args.plot:
-				cmd += ["--plot"]
-			if args.microstates != 'endpoints':
-				cmd += ["--microstates",args.microstates]
+		cmd += integration_argv(args)
 		if hasattr(args,'printvars') and args.printvars:
 			cmd += ["--print"] + args.printvars
 		if hasattr(args,'no_test') and args.no_test:

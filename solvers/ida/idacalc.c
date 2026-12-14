@@ -26,6 +26,9 @@
 
 #include "idacalc.h"
 #include "idatypes.h"
+#ifdef ASC_IDA_USE_IDAS
+# include "idasens.h"
+#endif
 #include "idalinear.h"
 #include "idaanalyse.h"
 
@@ -701,5 +704,8 @@ int integrator_ida_rootfn(realtype tt, N_Vector yy, N_Vector yp, realtype *gout,
 		}
 	}
 
+#ifdef ASC_IDA_USE_IDAS
+	if(enginedata->sens) return ida_sens_track_roots(enginedata, gout);
+#endif
 	return 0; /* no way to detect errors in bndman_*_eval at this stage */
 }

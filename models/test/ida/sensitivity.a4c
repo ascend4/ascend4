@@ -1,0 +1,74 @@
+REQUIRE "ivpsystem.a4l";
+
+(* x(t) = x0 exp(-k t / m), z(t) = k x(t). *)
+MODEL ida_sensitivity;
+	x, z, t, m, k IS_A solver_var;
+	rate ALIASES k;
+	dyn: m * der(x) = -z;
+	alg: z = k * x;
+	INDEPENDENT t;
+METHODS
+	METHOD on_load;
+		FIX t, m, k;
+		FREE der(x);
+		t := 0;
+		m := 1.5;
+		k := 3;
+		x := 1.5625;
+	END on_load;
+END ida_sensitivity;
+
+(* u occurs only during initialization. The assigned x is just a guess. *)
+MODEL ida_sensitivity_initial REFINES ida_sensitivity;
+	u IS_A solver_var;
+	INITIAL
+		x0: x = u^2;
+METHODS
+	METHOD on_load;
+		RUN ida_sensitivity::on_load;
+		FIX u;
+		u := 1.25;
+		x := 1;
+	END on_load;
+END ida_sensitivity_initial;
+
+(* Nonlinear mass, algebraic feed-through and a parameter-dependent start. *)
+MODEL ida_sensitivity_nonlinear;
+	t, x, z, a, k, b, u IS_A solver_var;
+	dyn: (1 + a*x) * der(x) = -z;
+	alg: z = k*x + b;
+	INDEPENDENT t;
+	INITIAL
+		x0: x^2 + a*x = u;
+METHODS
+	METHOD on_load;
+		FIX t, a, k, b, u;
+		FREE der(x);
+		t := 0;
+		a := 0.5;
+		k := 0.7;
+		b := 0;
+		u := 1.5;
+		x.lower_bound := 0;
+		x.upper_bound := 2;
+		x := 1;
+	END on_load;
+END ida_sensitivity_nonlinear;
+
+(* One equation with more fixed inputs than IDA state and derivative slots. *)
+MODEL ida_sensitivity_forcing;
+	t, x, a, b, c, d IS_A solver_var;
+	dyn: der(x) = a + t*(b + t*(c + t*d));
+	INDEPENDENT t;
+METHODS
+	METHOD on_load;
+		FIX t, a, b, c, d;
+		FREE der(x);
+		t := 0;
+		x := 0;
+		a := 1;
+		b := 0;
+		c := 0;
+		d := 1;
+	END on_load;
+END ida_sensitivity_forcing;
