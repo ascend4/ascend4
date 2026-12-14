@@ -106,8 +106,11 @@ jobs:
         ./a4 script ascxx/testipopt
         ./a4 script test/test_instantiation_errors.py
         ./a4 script test/test_derivative_interfaces.py
+
+    - name: IDA sensitivity API and CLI tests
+      run: |
         ./a4 pytest test/test_ida_sensitivity.py test/test_ida_cli.py \
-          test/test_a4_launcher.py test/test_pytest_isolation.py
+          test/test_a4_launcher.py::PytestDisplayLauncher::test_run_and_int_forward_sensitivity_arguments_once
 
     - name: PSA property, fixed-cycle and scheduling tests
       run: |

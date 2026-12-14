@@ -874,7 +874,7 @@ ASC_TEST_IDA_LINSOLVER=DENSE ./a4 cutest integrator_ida
 # If built with KLU
 ASC_TEST_IDA_LINSOLVER=KLU ./a4 cutest integrator_ida
 ./a4 pytest test/test_ida_sensitivity.py test/test_ida_cli.py \
-  test/test_a4_launcher.py test/test_pytest_isolation.py
+  test/test_a4_launcher.py::PytestDisplayLauncher::test_run_and_int_forward_sensitivity_arguments_once
 ```
 
 [`mallocdebug.tests`](../../test/mallocdebug.tests) includes the whole

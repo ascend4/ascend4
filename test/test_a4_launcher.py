@@ -24,7 +24,11 @@ class PytestDisplayLauncher(unittest.TestCase):
         """Exercise real argument parsing without starting a display or pytest."""
         stderr = io.StringIO()
         with contextlib.ExitStack() as stack:
+            # Without HOME, Path.home() looks up the mocked UID 1000, which
+            # may belong to another user on the CI runner.
+            home = stack.enter_context(tempfile.TemporaryDirectory(prefix="ascend-launcher-"))
             stack.enter_context(mock.patch.dict(os.environ, environment or {}, clear=True))
+            os.environ.setdefault("HOME", home)
             stack.enter_context(mock.patch.object(sys, "argv", [str(LAUNCHER)] + arguments))
             for name in ("getuid", "geteuid", "getgid", "getegid"):
                 stack.enter_context(mock.patch.object(os, name, return_value=1000, create=True))
