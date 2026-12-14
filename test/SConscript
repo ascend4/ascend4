@@ -65,6 +65,17 @@ int main(void){ return 0; }
 	Exit(1)
 test_env = conf.Finish()
 
+# Keep the solver's private headers and definitions local to test_ida.c.
+if 'IDA_TEST_OBJECTS' in test_env:
+	ida = test_env['IDA_TEST_FLAGS']
+	ida_env = test_env.Clone()
+	ida_env.AppendUnique(CPPDEFINES=ida['CPPDEFINES'], CPPPATH=ida['CPPPATH'])
+	ida_env.AppendUnique(CPPDEFINES=['ASC_TEST_IDA_INTERNALS'])
+	cases = test_env.File('#ascend/integrator/test/test_ida.c')
+	srcs.remove(cases)
+	srcs += ida_env.Object(cases) + test_env['IDA_TEST_OBJECTS']
+	test_env.AppendUnique(LIBS=ida['LIBS'], LIBPATH=ida['LIBPATH'])
+
 testprog = test_env.Program('test',srcs)
 
 test_env.Depends(testprog,"#/ascend/utilities/test")

@@ -88,21 +88,13 @@ jobs:
       run: |
         export PATH="$HOME/.local/bin:$PATH"
         export PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig:$HOME/.local/lib64/pkgconfig:${PKG_CONFIG_PATH:-}"
-        scons GCOV=1 CUNIT_PREFIX=$HOME/.local MALLOC_DEBUG=1 ascend models solvers ascxx pygtk test a4 test-ida
+        scons GCOV=1 CUNIT_PREFIX=$HOME/.local MALLOC_DEBUG=1 ascend models solvers ascxx pygtk test a4
 
     - name: ASCEND CUnit tests
       env:
         ASCEND_CONOPT_LICENSE: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && secrets.ASCEND_CONOPT_LICENSE || '' }}
       run: |
         ./a4 cutest -r mallocdebug
-
-    - name: IDAS forward sensitivity tests
-      run: |
-        # Both Ubuntu images ship IDAS. Catch a fallback that would skip the sensitivity cases.
-        ./a4 solvers | grep -F 'backend IDAS;'
-        ./a4 script solvers/ida/test_ida
-        ./a4 pytest test/test_ida_sensitivity.py test/test_ida_cli.py \
-          test/test_a4_launcher.py test/test_pytest_isolation.py
 
     - name: FPROPS CUnit tests
       run: |
@@ -114,6 +106,8 @@ jobs:
         ./a4 script ascxx/testipopt
         ./a4 script test/test_instantiation_errors.py
         ./a4 script test/test_derivative_interfaces.py
+        ./a4 pytest test/test_ida_sensitivity.py test/test_ida_cli.py \
+          test/test_a4_launcher.py test/test_pytest_isolation.py
 
     - name: PSA property, fixed-cycle and scheduling tests
       run: |

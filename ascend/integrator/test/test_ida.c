@@ -2620,13 +2620,7 @@ static void test_forward_forcing(void){
 	ida_cleanup(&test);
 }
 
-#define FORWARD_TESTS(T) T(forward_prescribed) T(forward_initial) T(forward_rejections) \
-		T(forward_boundary) T(forward_probe) T(forward_event_errors) \
-		T(forward_transfer_errors) T(forward_memory) T(forward_rebound) T(forward_cascade) T(forward_incidence) \
-		T(forward_initial_retry) T(forward_oscillator) T(forward_forcing)
-#else
-#define FORWARD_TESTS(T)
-#endif
+#endif /* ASC_IDA_USE_IDAS */
 
 static void test_auto_policy(void){
     CU_ASSERT(!ida_auto_use_klu(63, 63));
@@ -2900,14 +2894,28 @@ static void test_sparse_entries(void){
 #else
 #define INTERNAL_KLU_TESTS(T)
 #endif
-#define INTERNAL_IDA_TESTS(T) T(forward_backend) T(report_times) FORWARD_TESTS(T) T(resize_rejected) T(klu_unsupported) \
+#define INTERNAL_IDA_TESTS(T) T(forward_backend) T(report_times) T(resize_rejected) T(klu_unsupported) \
     T(auto_policy) T(auto_small) T(auto_switch) T(auto_finite_difference) T(auto_dense_override) INTERNAL_KLU_TESTS(T)
 #else
 #define INTERNAL_IDA_TESTS(T)
 #endif
 
+/* Keep the same IDAS tests selectable even in plain IDA and no-IDA builds. */
+#define FORWARD_TESTS(T) T(forward_prescribed) T(forward_initial) T(forward_rejections) \
+		T(forward_boundary) T(forward_probe) T(forward_event_errors) \
+		T(forward_transfer_errors) T(forward_memory) T(forward_rebound) T(forward_cascade) T(forward_incidence) \
+		T(forward_initial_retry) T(forward_oscillator) T(forward_forcing)
+
+#ifndef ASC_IDA_USE_IDAS
+#define SKIP_IDAS_TEST(NAME) \
+	static void test_##NAME(void){ CU_SKIP("IDAS was not selected at build time."); }
+FORWARD_TESTS(SKIP_IDAS_TEST)
+#undef SKIP_IDAS_TEST
+#endif
+
 #define TESTS(T) \
 	INTERNAL_IDA_TESTS(T) \
+	FORWARD_TESTS(T) \
 	T(sparse_incidence_switch) \
 	T(trial_bound_reporting) \
 	T(trial_bound_terminal_failure) \

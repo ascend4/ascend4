@@ -853,39 +853,41 @@ A failed probe restores the link list and preprocessor definitions.
 An explicit `sundials_ida` or `sundials_idas` in `SUNDIALS_LIBS` pins
 `AUTO` to that library. Conflicting choices fail configuration.
 
-[`ida.h`](ida.h) selects one family of headers. The plugin and focused
-test runner share those settings. Only the IDAS build compiles `idasens.c`
+[`ida.h`](ida.h) selects one family of headers. The plugin and the
+`integrator_ida` CUnit suite share those settings. Only the IDAS build compiles `idasens.c`
 and `idasensevent.c` and defines `ASC_IDA_USE_IDAS`. The core ASCEND library
 and language bindings have no SUNDIALS dependency. The version string reports the
 resolved backend. Use the capability query in application code.
 
-From a configured development tree with CUnit, Python and SWIG, run
+From a configured development tree with CUnit 2.3 or later, Python and SWIG, run
 
 ```sh
-scons -j4 test-ida solvers/ida solvers/lrslv solvers/qrslv ascxx/_ascpy.so a4 \
-  MALLOC_DEBUG=False WITH_SOLVERS=IDA,LRSLV,QRSLV IDA_BACKEND=IDAS
+scons -j4 test solvers/ida solvers/lrslv solvers/qrslv ascxx/_ascpy.so a4 \
+  MALLOC_DEBUG=1 WITH_SOLVERS=IDA,LRSLV,QRSLV IDA_BACKEND=AUTO
 export LD_LIBRARY_PATH=".${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}:$HOME/.local/lib64:$HOME/.local/lib"
 ./a4 solvers
-readelf -dW solvers/ida/libida_ascend.so solvers/ida/test_ida | grep sundials_ida
-ldd -r solvers/ida/libida_ascend.so solvers/ida/test_ida
-./a4 script solvers/ida/test_ida
-ASC_TEST_IDA_LINSOLVER=DENSE solvers/ida/test_ida
+readelf -dW solvers/ida/libida_ascend.so test/test | grep sundials_ida
+ldd -r solvers/ida/libida_ascend.so test/test
+./a4 cutest integrator_ida
+./a4 cutest --list-skipped 'integrator_ida.forward_*'
+ASC_TEST_IDA_LINSOLVER=DENSE ./a4 cutest integrator_ida
 # If built with KLU
-ASC_TEST_IDA_LINSOLVER=KLU solvers/ida/test_ida
+ASC_TEST_IDA_LINSOLVER=KLU ./a4 cutest integrator_ida
 ./a4 pytest test/test_ida_sensitivity.py test/test_ida_cli.py \
   test/test_a4_launcher.py test/test_pytest_isolation.py
 ```
 
-The general `./a4 cutest -r mallocdebug` run includes `integrator_ida`.
-Only the `test-ida` target compiles the internal cases with the solver's
-own definitions, including the forward tests when IDAS is selected.
-The [Ubuntu workflow](../../.github/workflows/ubuntu.yml) checks the
-selected backend and runs the focused executable and Python suites
-before uploading coverage.
+[`mallocdebug.tests`](../../test/mallocdebug.tests) includes the whole
+`integrator_ida` suite. The [Ubuntu workflow](../../.github/workflows/ubuntu.yml)
+runs it with `./a4 cutest -r mallocdebug` and checks the Python interfaces
+separately. The sensitivity cases run when SCons selects IDAS. With plain
+IDA or no IDA plugin, CUnit lists the same sensitivity cases as skipped.
+The `forward_backend` case checks that the built plugin loads and reports
+the expected capability for either backend.
 
 The solver list above gives a minimal test build. Omit `WITH_SOLVERS`
 to retain your usual selection. Repeat with `IDA_BACKEND=IDA`
-and `IDA_BACKEND=AUTO`. Verify the dependency of both files with `ldd`.
+and `IDA_BACKEND=IDAS`. Verify the dependency of both files with `ldd`.
 After changing a SUNDIALS installation in place, refresh probes with
 `--config=force`.
 
@@ -909,7 +911,7 @@ All 18 outcomes matched expectations, including switching providers in a
 reused ASCEND tree. The four missing-provider requests failed at configure
 time. In every successful build, `./a4 solvers` reported the expected backend.
 `readelf -dW` and `ldd -r` showed exactly one IDA provider from the selected
-prefix for both the plugin and the focused runner.
+prefix for both the plugin and the test executable used in these runs.
 
 | Backend | Dense build, C tests | KLU build, C tests per forced solver | Python sensitivity tests |
 |---|---:|---:|---|
@@ -927,7 +929,7 @@ forwarding for `run` and `int`.
 
 The KLU builds used `suitesparse-devel` with
 `-DKLU_INCLUDE_DIR=/usr/include/suitesparse -DKLU_LIBRARY_DIR=/usr/lib64`.
-Run the [focused checks above](#build-settings-and-verification) with
+Run the [CUnit checks above](#build-settings-and-verification) with
 `ASC_TEST_IDA_LINSOLVER=DENSE` and `KLU` separately. When switching prefixes
 in one tree, pass `SUNDIALS_PREFIX="$prefix"`,
 `SUNDIALS_CPPPATH="$prefix/include"` and `SUNDIALS_LIBPATH="$prefix/lib64"`
@@ -958,7 +960,7 @@ shared object.
 
 The implemented [C tests](../../ascend/integrator/test/test_ida.c) and
 [Python tests](../../test/test_ida_sensitivity.py) run on Ubuntu 24.04.
-The focused runner includes an explicit assertion that the plugin loaded.
+The CUnit suite includes an explicit assertion that the plugin loaded.
 For the plain backend, Python checks rejection and an ordinary integration,
 then skips IDAS-only numerical tests.
 

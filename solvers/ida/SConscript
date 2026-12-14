@@ -334,17 +334,12 @@ if env.get('WITH_IDA'):
 			SHLIBPREFIX=env['EXTLIB_PREFIX']
 		)
 
-		# A focused runner also works with CUnit 2.1, independently of the
-		# newer CUnit features required by the complete ASCEND test harness.
-		if 'test-ida' in COMMAND_LINE_TARGETS:
-			test_env = solver_env.Clone()
-			test_env.AppendUnique(CPPPATH=_as_list(env.get('CUNIT_CPPPATH')))
-			test_env.AppendUnique(LIBPATH=_as_list(env.get('CUNIT_LIBPATH')))
-			test_env.AppendUnique(LIBS=['cunit'])
-			test_env.AppendUnique(CPPDEFINES=['ASC_TEST_IDA_INTERNALS'])
-			cases = test_env.Object('test_ida_cases', '#ascend/integrator/test/test_ida.c')
-			runner = test_env.Program('test_ida', ['test_ida_runner.c', cases] + objects)
-			env.Alias('test-ida', [runner, lib])
+		# The CUnit suite calls hidden IDA callbacks. Reuse the plugin's
+		# objects and resolved backend, including any optional KLU support.
+		if env.get('WITH_CUNIT'):
+			env['IDA_TEST_OBJECTS'] = objects
+			env['IDA_TEST_FLAGS'] = {key: solver_env.get(key, [])
+				for key in ('CPPDEFINES', 'CPPPATH', 'LIBS', 'LIBPATH')}
 
 		env.Depends(lib, env['libascend'])
 		env['extfns'] += lib
