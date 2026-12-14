@@ -5,7 +5,9 @@ Stages 1 to 4 provide **forward sensitivities for regular index-one DAEs
 and ODEs**, including ASCEND `INITIAL`, isolated crossings, same-time
 action sequences, real event memory and changes of active equations.
 Each differential state must keep its corresponding derivative.
-The result contains sampled Jacobians and [event derivatives](#boundary-events).
+The result contains nominal trajectories, sampled Jacobians and
+[event derivatives](#boundary-events). Start with the
+[command line](#running-from-the-command-line) or the [Python example](#python-example).
 [Adjoints](#backward-propagation)
 remain future work. The [standalone experiment](benchmarks/sensitivity.c)
 tests the forward and reverse mathematics separately.
@@ -25,6 +27,86 @@ An ordinary solve on IDAS skips sensitivity initialization, extra gradient
 assembly and checkpoints. [Measurements](#does-an-ordinary-idas-solve-have-zero-overhead)
 show a small fixed cost and similar timings for the models tested.
 `AUTO` selects at build time. Deployment still requires the selected library.
+
+### Running from the command line
+
+For a smooth system with no `OBSERVE` list, try the following from the build
+directory. The table includes the solution and its derivatives at all five
+requested times. The first row follows consistent initialization.
+
+```sh
+./a4 int models/test/ida/sensitivity.a4c -m ida_sensitivity \
+  --duration 1 --steps 4 --sens-of x --sens-of z --wrt k --wrt-initial x
+```
+
+For a hybrid system, this example uses the rebound model's own integration
+bounds, 60 reporting intervals and observation list. Omit `--plot` for a
+batch run. The three tables come from **one forward solve**.
+
+```sh
+./a4 int models/johnpye/dyn/ideal_rebound.a4c \
+  --sens-of v --wrt e --wrt r --wrt-initial y \
+  --output rebound.tsv --sens-output samples.tsv --event-output events.tsv \
+  --plot
+```
+
+| Option | What a row represents | Rebound example |
+|---|---|---|
+| `--output FILE` | A normal observation, including symbols and other discrete data. Only this table uses `--microstates`. | 73 rows with the default `endpoints` setting |
+| `--sens-output FILE` | A scheduled sample, including the initial point. Each selected output is followed by its fixed-time derivatives. | 61 rows |
+| `--event-output FILE` | One side of a crossing, with the boundary name, direction, time, time derivatives, values and both kinds of output derivative. | 16 rows for four impacts and four apexes |
+
+`./a4 run` accepts the same flags and also supports a setup method with
+`-r`. Selecting sensitivities requests integration and defers an in-model
+`INTEGRATE` to the CLI. The CLI uses the last requested grid unless you
+override it. Numeric bounds use `--units` or the clock's display units.
+The model's own bounds already have base units.
+
+* Repeat `--sens-of` for real outputs. Repeat `--wrt` for fixed real
+  parameters and `--wrt-initial` for prescribed differential starting
+  values. Select at least one output and one input. Use model-relative
+  paths such as `core.reduction_degree`, `'x[1]'` or `"x['feed']"`.
+  Columns follow the order of fixed parameters, then initial values.
+  For a state determined by `INITIAL`, select its defining parameter.
+* Ordinary observations and scheduled samples each print to the terminal
+  unless given a destination file. Sensitivity outputs can be absent from
+  the observation list. A model without observations can omit `--output`.
+  Event export is opt-in. A smooth run writes only the event header.
+* Use the values in the sample table for fitting. Matching observation
+  rows by position or joining on time can mix event sides. Both `sample`
+  and `event` are zero-based. The sample's `event` is blank away from
+  a crossing. At an ambiguous sample the nominal value is still available
+  and the fixed-time matrix contains `nan`. Look up that event's
+  `before` and `after` rows. In those rows `d(v)/d(e)` is the
+  one-sided fixed-time limit, `d(v@event)/d(e)` follows the moving
+  event, and `d(t@event)/d(e)` is the change in event time.
+* All three tables use display units. If one displayed unit of $p$ equals
+  $c_p$ base units and similarly for $y$, the CLI exports
+  $S_{\rm display}=S_{\rm base}\,c_p/c_y$. This applies to time as well.
+  Changing the plot scale leaves the exported numbers unchanged.
+
+With `--plot` each selected output gets a figure with a shared time axis
+and cursor. The top panel shows its nominal trajectory. The default lower
+panel predicts the change in that output from multiplying one input at a
+time by 1.01, using $0.01\,p\,\partial y/\partial p$. This is a local
+linear estimate in output units. It remains meaningful where $y=0$.
+The multiplier uses the stored starting value, including for initial
+conditions. A zero input gets a raw derivative panel automatically.
+`--sens-scale raw` shows all derivatives grouped by input unit. At a
+crossing, markers show the incoming and settled limits. Lines break there.
+A finite perturbation that moves a jump past a measurement time can change
+the branch being observed. Use the event table to investigate such points.
+
+CLI sensitivity runs default to `--rtol 1e-9 --atol 1e-10 --max-substeps 100000`.
+Tighter tolerances help resolve a reset and its numerical release as the
+same crossing. A stiff model can require many internal steps between
+reports. Ordinary integration keeps its engine defaults. To compare two
+runs, supply the same three flags to both. `--atol` selects a scalar
+absolute tolerance in base units. For per-variable tolerances or a
+nonuniform measurement grid, use the Python API.
+
+### Python example
+
 
 This example uses [the test models](../../models/test/ida/sensitivity.a4c).
 In a build with IDAS, QRSlv and `ascpy`, save the example as
@@ -53,8 +135,9 @@ reporter = ascpy.IntegratorReporterNull(integ)
 integ.setReporter(reporter)
 integ.analyse()
 result = integ.solveWithSensitivities([m.k, m.m], [m.z, m.x], [m.x])
+print("Inputs at solve entry", list(result.getInputValues()))
 for i, t in enumerate(result.getTimes()):
-    print(t, result.getMatrix(i))
+    print(t, list(result.getOutputValues(i)), result.getMatrix(i))
 ```
 
 * Rows are `z, x`. Columns are `k, m`, then the prescribed initial value
@@ -392,6 +475,7 @@ for j in range(result.getNumEvents()):
     print(result.getEventTimeDerivatives(j))
     print(list(zip(result.getEventActionIterations(j), result.getEventActions(j))))
     for after in (False, True):
+        print(list(result.getEventOutputValues(j, after)))
         print(result.getEventLimit(j, after))   # fixed-time limit
         print(result.getEventMatrix(j, after))  # moving event
 ```
@@ -412,10 +496,12 @@ an exact solution can differ from the computed crossing by integration
 error.
 
 For a moving event, a jump in a selected output or its fixed-time
-derivatives makes the coincident sample ambiguous. `getMatrix(i)` then
-raises an error and C stores NaNs for that matrix. The other samples
-and both event traces remain available. A fixed schedule has zero time
-gradient for every selected input and uses the ordinary reporter side at
+derivatives makes the coincident sample ambiguous.
+`isSampleAmbiguous(i)` returns true, `getMatrix(i)` raises an error and
+C stores NaNs for that matrix. `getOutputValues(i)` still gives the
+nominal sample. Both traces and the other samples remain available.
+A fixed schedule has zero time gradient for every selected input and uses
+the ordinary reporter side at
 the crossing. If the solver stops just short of a guard without returning
 a root, extend the interval slightly to resolve the transition.
 
@@ -786,7 +872,7 @@ solvers/ida/test_ida
 ASC_TEST_IDA_LINSOLVER=DENSE solvers/ida/test_ida
 # If built with KLU
 ASC_TEST_IDA_LINSOLVER=KLU solvers/ida/test_ida
-./a4 pytest test/test_ida_sensitivity.py
+./a4 pytest test/test_ida_sensitivity.py test/test_ida_cli.py
 ```
 
 The solver list above gives a minimal test build. Omit `WITH_SOLVERS`
@@ -821,6 +907,13 @@ prefix for both the plugin and the focused runner.
 |---|---:|---:|---|
 | IDA | 90 passed | 93 passed | 7 passed, 19 IDAS-only skips |
 | IDAS | 104 passed | 107 passed | 26 passed |
+
+After adding the CLI and nominal values, both KLU builds were retested
+on Rocky 8.10 with the same dense and KLU test counts. The combined
+[API](../../test/test_ida_sensitivity.py) and
+[CLI](../../test/test_ida_cli.py) suites passed 35 tests with IDAS.
+Plain IDA passed 10 and skipped 25 IDAS cases. This includes headless
+plotting with Matplotlib 3.0.3 and Python 3.6.8.
 
 The KLU builds used `suitesparse-devel` with
 `-DKLU_INCLUDE_DIR=/usr/include/suitesparse -DKLU_LIBRARY_DIR=/usr/lib64`.
@@ -1070,6 +1163,39 @@ $5.02900\times10^{-6}$ for `k_fb_multiplier` and $-0.000140702$
 for `d_int_multiplier`. Validate other parameters separately, especially
 those that affect setup methods, branch choices or the point of exhaustion.
 
+#### Plotting the X49 transport sensitivities
+
+Use the archived model library created above. The setup method selects
+ordinary observations. Only the reduction degree is needed for the
+sensitivity plot.
+
+```sh
+sed 's/@CELLS@/10/g;s/@RADIAL@/5/g' solvers/ida/benchmarks/x49_legacy.a4c.in \
+  > "$library/batch_case_X49.a4c"
+ASCENDLIBRARY="$library/models:$PWD/models" ./a4 run "$library/batch_case_X49.a4c" \
+  -r setup_X49 --duration 600 --steps 200 --units s \
+  --sens-of core.reduction_degree \
+  --wrt core.k_bed_multiplier --wrt core.k_part_multiplier \
+  --wrt core.k_fb_multiplier --wrt core.d_int_multiplier \
+  --output x49-observations.tsv --sens-output x49-samples.tsv --plot
+```
+
+The 4,460-unknown Ubuntu KLU run gave 201 samples. The two tables agreed
+on $X$ within $4.8\times10^{-16}$ after text formatting. Changing the CLI
+relative tolerance from $10^{-9}$ to the benchmark's $10^{-8}$ changed
+each derivative by less than $4\times10^{-9}$ of its column peak.
+On a 3 × 3 grid through 3 s, independent CLI runs with centred parameter
+perturbations of 1% and 0.5% gave maximum errors of $3.66\times10^{-4}$
+and $9.26\times10^{-5}$ of the corresponding column peaks.
+
+The largest predicted effect was about 0.00167 in reduction degree at
+75 s for a 1% increase in `k_bed_multiplier`. The 1% curves for
+`k_part_multiplier` and `d_int_multiplier` agreed within
+$3\times10^{-15}$ over the whole run. These scaled columns give almost
+the same information for this trajectory. Fitting both from this
+measurement alone would be poorly conditioned. Check additional outputs
+or experimental conditions before treating them as independent estimates.
+
 ### Does an ordinary IDAS solve have zero overhead?
 
 **No.** The [6.4.1 IDAS implementation](https://github.com/LLNL/sundials/blob/v6.4.1/src/idas/idas.c)
@@ -1158,21 +1284,28 @@ lists of canonical instance pointers for the call. The subrange includes
 both endpoints. It returns `NULL` on failure. Release a successful result
 with `integrator_free_sensitivities`.
 
-For a sample offset `s`, output `i` and input `j`, read
-`values[(s * n_outputs + i) * n_inputs + j]`. The result owns its numbers
-and times, including `events` and the `sample_events` index. Each event
-stores four output-by-input matrices, an input-length `dt` vector, a
-copied root name and a list of action targets and iteration numbers.
+For a sample offset `s`, output `i` and input `j`, read the derivative
+from `values[(s * n_outputs + i) * n_inputs + j]`, its nominal output
+from `output_values[s * n_outputs + i]` and the starting input from
+`input_values[j]`. The result owns its numbers and times, including
+`events` and the `sample_events` index. Each event stores
+`outputs_before`, `outputs_after`, four output-by-input matrices, an
+input-length `dt` vector, a copied root name and a list of action targets
+and iteration numbers.
 The caller keeps the variable labels and model units. Result storage is
 $O((n_\mathrm{samples} + 4 n_\mathrm{events}) n_\mathrm{outputs} n_\mathrm{inputs})$
-for the matrices, plus the names and action log. Select only
-the inputs and outputs needed. Streaming can be added separately.
+for the matrices. The nominal values add
+$(n_\mathrm{samples} + 2n_\mathrm{events}) n_\mathrm{outputs} + n_\mathrm{inputs}$
+doubles. Select only the inputs and outputs needed. Streaming can be added separately.
 
 The [C++ wrapper](../../ascxx/integrator.h) and `ascpy` expose this as
 `solveWithSensitivities(parameters, outputs, initialStates=[])`.
 `ForwardSensitivities` owns the result independently of the model.
-`getMatrix(s)` accepts a zero-based sample index. Reusing the integrator
-or deleting it leaves previous results intact.
+`getInputValues()` gives the input vector at solve entry.
+`getMatrix(s)` and `getOutputValues(s)` accept a zero-based sample
+index. `getEventOutputValues(j, after)` gives the corresponding event
+side. All use ASCEND base units. Reusing the integrator or deleting it
+leaves previous results intact.
 
 ### Smooth implementation
 
