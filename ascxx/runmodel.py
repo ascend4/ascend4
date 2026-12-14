@@ -18,17 +18,41 @@ if _process_is_privileged():
 	sys.exit("ASCEND refuses to run with root or mismatched effective user/group IDs.")
 
 from plotutils import COLOR_CYCLE, group_series, group_ylabel
+from sensitivityreport import Quantity, SensitivityReport, units_info as _get_units_info
+from integrationargs import (
+	DEFAULT_INTEGRATOR, DEFAULT_DURATION, DEFAULT_STEPS,
+	SENS_RTOL, SENS_ATOL, SENS_MAX_SUBSTEPS,
+	add_integrate_args, integration_argv, sensitivity_request,
+)
 
-DEFAULT_INTEGRATOR = "IDA"
-DEFAULT_DURATION = 100.0
-DEFAULT_STEPS = 30
+
+_COMPONENT = re.compile(r"\.([A-Za-z_][A-Za-z_0-9]*)|\[(-?[0-9]+)\]|\['([^'\t\r\n]*)'\]")
+
+
+def _resolve_variable(sim, name):
+	"""Follow model children and integer or symbol subscripts directly in ASCEND."""
+	path = "." + name
+	pos = 0
+	instance = sim.getModel()
+	while pos < len(path):
+		match = _COMPONENT.match(path, pos)
+		if not match:
+			raise ValueError(f"Invalid variable name '{name}'.")
+		child, index, symbol = match.groups()
+		try:
+			if child is not None:
+				instance = instance.__getattr__(child)
+			else:
+				instance = instance[int(index) if index is not None else symbol]
+		except (RuntimeError, IndexError, TypeError, OverflowError) as exc:
+			raise ValueError(f"Unable to resolve variable '{name}' ({exc}).") from exc
+		pos = match.end()
+	return instance
+
 
 def _print_requested_vars(sim, printvars):
-	re1 = re.compile(r"^[a-zA-Z_][a-zA-Z_0-9]*(\[[0-9]+|'[^']*'\])*(\.[a-zA-Z_][a-zA-Z_0-9]*(\[[0-9]+|'[^']*'\])*)*$")
 	for varname in printvars:
-		if not re1.match(varname):
-			raise RuntimeError(f"Requested variable name '{varname}' does not match allowable pattern.")
-		var = eval(f"sim.{varname}")
+		var = _resolve_variable(sim, varname)
 		print(f"{var} = {var.getValue()}")
 
 
@@ -161,32 +185,6 @@ def _same_time(a, b):
 	return abs(a - b) <= 1e-12 * scale
 
 
-def _is_integrate_requested(args):
-	return bool(
-		args.integrate
-		or args.engine is not None
-		or args.start is not None
-		or args.duration is not None
-		or args.steps is not None
-		or args.units is not None
-		or args.output is not None
-		or args.plot
-		or args.microstates != "endpoints"
-	)
-
-
-def _get_units_info(inst):
-	try:
-		units = inst.getDisplayUnits(False)
-		name = units.getName().toString()
-		conversion = units.getConversion()
-		if conversion == 0:
-			conversion = 1.0
-		return name, conversion
-	except Exception:
-		return "", 1.0
-
-
 def _display_label(inst, sim):
 	label = sim.getInstanceName(inst)
 	if inst.isReal():
@@ -274,11 +272,11 @@ def _print_table(headers, rows):
 		print(render(row))
 
 
-def _write_tsv(path, headers, rows):
+def _write_tsv(path, headers, rows, formatter=_format_cell):
 	with open(path, "w", encoding="utf-8") as fp:
 		fp.write("\t".join(headers) + "\n")
 		for row in rows:
-			fp.write("\t".join(_format_cell(v) for v in row) + "\n")
+			fp.write("\t".join(formatter(v) for v in row) + "\n")
 
 
 def _plot_rows(report):
@@ -406,6 +404,8 @@ class CliIntegratorReporter:
 
 	def _capture_row(self):
 		self._capture_columns()
+		if not self.columns:
+			return
 		indep = self.integrator.getIndependentVariable().getInstance()
 		_, conversion = _get_units_info(indep)
 		time_raw = self.integrator.getCurrentTime()
@@ -461,16 +461,14 @@ class CliSolverHooks:
 				self._owner.saw_integrate_request = True
 				if self._owner.suppress_integrate:
 					return 0
-				start = request.getStart()
-				stop = request.getStop()
-				steps = request.getSteps()
 				_run_integration(
 					ascpy=self._owner.ascpy,
 					sim=sim,
 					engine=self._owner.integrator_name or DEFAULT_INTEGRATOR,
-					start=start,
-					duration=stop - start,
-					steps=steps,
+					start=None,
+					duration=None,
+					steps=None,
+					defaults=self._owner.integrate_request,
 					units_token=None,
 					output=None,
 					plot=False,
@@ -515,27 +513,116 @@ def _configure_integrator_observed(sim, integrator):
 		integrator.addObservedInstance(inst)
 
 
-def _run_integration(ascpy, sim, engine, start, duration, steps, units_token, output, plot, microstates, progress=False):
+def _observed_table(report, output):
+	headers = [report["time_label"]]
+	headers.extend(
+		col["label"] + (f" [{col['units']}]" if col["units"] else "")
+		for col in report["columns"]
+	)
+	rows = ([row["time"]] + row["values"] for row in report["rows"])
+	if output is not None:
+		_write_tsv(output, headers, rows)
+	else:
+		_print_table(headers, rows)
+
+
+def _solve_forward(sim, integrator, request):
+	def select(names, option):
+		instances = []
+		seen = set()
+		for name in names:
+			inst = _resolve_variable(sim, name)
+			if not inst.isReal():
+				raise ValueError(f"{option} requires a real variable, got '{name}'.")
+			if inst.getInstanceId() in seen:
+				raise ValueError(f"Repeated variable or alias '{name}' for {option}.")
+			seen.add(inst.getInstanceId())
+			instances.append(inst)
+		return instances
+
+	params = select(request.parameters, "--wrt")
+	initial = select(request.initial, "--wrt-initial")
+	outputs = select(request.outputs, "--sens-of")
+	time = integrator.getIndependentVariable()
+	clock = Quantity.from_instance(time.getName(), time.getInstance())
+	rows = [Quantity.from_instance(n, v) for n, v in zip(request.outputs, outputs)]
+	columns = [Quantity.from_instance(n, v) for n, v in zip(request.parameters, params)]
+	columns.extend(Quantity.from_instance(f"initial({n})", v) for n, v in zip(request.initial, initial))
+	result = integrator.solveWithSensitivities(params, outputs, initial)
+	return SensitivityReport(result, clock, rows, columns)
+
+
+def _sensitivity_tables(report, request):
+	# str(float) round-trips even when adjacent times differ in their last digits.
+	if request.sample_path is None:
+		_print_table(report.sample_headers(), report.sample_rows())
+	else:
+		_write_tsv(request.sample_path, report.sample_headers(), report.sample_rows(), str)
+	if request.event_path is not None:
+		_write_tsv(request.event_path, report.event_headers(), report.event_rows(), str)
+	if report.result.getNumEvents() and any(report.result.isSampleAmbiguous(i) for i in range(len(report.times))):
+		print("WARNING: Fixed-time sensitivities at a moving event are undefined (nan). "
+			"Use --event-output for the two limits.", file=sys.stderr)
+
+
+def _configure_accuracy(integrator, forward, rtol, atol, max_substeps):
+	if forward:
+		# Tighten the default tolerances so estimates of the same crossing's
+		# time derivative agree across a reset and its numerical release.
+		if rtol is None:
+			rtol = SENS_RTOL
+		if atol is None:
+			atol = SENS_ATOL
+		if max_substeps is None:
+			max_substeps = SENS_MAX_SUBSTEPS
+	if (rtol is not None or atol is not None) and integrator.getName() != "IDA":
+		raise ValueError("--rtol and --atol require the IDA engine.")
+	if rtol is not None:
+		if not 0 < rtol <= 1:
+			raise ValueError("--rtol must be greater than zero and at most 1.")
+		integrator.setParameter("rtol", rtol)
+	if atol is not None:
+		if not 0 < atol <= 1e10:
+			raise ValueError("--atol must be greater than zero and at most 1e10.")
+		integrator.setParameter("atolvect", False)
+		integrator.setParameter("atol", atol)
+	if max_substeps is not None:
+		if not 0 < max_substeps < 2 ** 31:
+			raise ValueError("--max-substeps must be a positive 32-bit integer.")
+		integrator.setMaxSubSteps(max_substeps)
+
+
+def _run_integration(ascpy, sim, engine, start, duration, steps, units_token, output, plot,
+		microstates, progress=False, defaults=None, sensitivity=None, rtol=None, atol=None, max_substeps=None):
 	sim.build()
 	integrator = ascpy.Integrator(sim)
 	integrator.setEngine(engine or DEFAULT_INTEGRATOR)
+	if sensitivity is not None and not integrator.hasForwardSensitivities():
+		raise RuntimeError("Forward sensitivities require --engine IDA built with IDA_BACKEND=IDAS.")
+	_configure_accuracy(integrator, sensitivity is not None, rtol, atol, max_substeps)
 	integrator.findIndependentVar()
-	indep = integrator.getIndependentVariable()
-	indep_inst = indep.getInstance()
-	indep_units = indep_inst.getDisplayUnits(False)
+	indep_inst = integrator.getIndependentVariable().getInstance()
+	display_units = indep_inst.getDisplayUnits(False)
+	units = ascpy.Units(units_token) if units_token is not None else display_units
+	if units_token is not None:
+		# A bare solver_var clock can have wildcard display units.
+		dims = display_units.getDimensions()
+		if not dims.isWild() and dims != units.getDimensions():
+			raise ValueError(f"--units '{units_token}' does not match the independent variable.")
 
-	start_value = 0.0 if start is None else start
-	duration_value = DEFAULT_DURATION if duration is None else duration
-	steps_value = DEFAULT_STEPS if steps is None else steps
+	# setLinearTimesteps and the model's INTEGRATE request use base units.
+	# Only the user's numeric overrides and CLI defaults use the selected units.
+	conversion = units.getConversion() or 1.0
+	start_value = start * conversion if start is not None else (defaults["start"] if defaults else 0.0)
+	if duration is not None:
+		duration_value = duration * conversion
+	elif defaults:
+		duration_value = defaults["stop"] - defaults["start"]
+	else:
+		duration_value = DEFAULT_DURATION * conversion
+	steps_value = steps if steps is not None else (defaults["steps"] if defaults else DEFAULT_STEPS)
 	if steps_value < 1:
 		raise RuntimeError("Integration steps must be at least 1.")
-
-	if units_token is not None:
-		units_name = units_token
-		units = ascpy.Units(units_token)
-	else:
-		units = indep_units
-		units_name = units.getName().toString()
 
 	integrator.setLinearTimesteps(units, start_value, start_value + duration_value, steps_value)
 	_configure_integrator_observed(sim, integrator)
@@ -543,29 +630,31 @@ def _run_integration(ascpy, sim, engine, start, duration, steps, units_token, ou
 	integrator.setReporter(reporter.reporter)
 	integrator.analyse()
 
-	if integrator.getNumObservedItems() == 0 and integrator.getNumObservedVars() == 0:
-		raise RuntimeError("Integration requested but no observed variables are defined. Add OBSERVE statements or obs_id defaults.")
+	observed = integrator.getNumObservedItems() or integrator.getNumObservedVars()
+	if not observed and (sensitivity is None or output is not None):
+		raise RuntimeError("No observed variables are defined. Add OBSERVE statements or obs_id defaults "
+			"for --output, or use --sens-of with --sens-output alone.")
 
 	reporter._capture_columns()
-	integrator.solve()
-	report = reporter.build_report(microstates)
-
-	headers = [report["time_label"]]
-	headers.extend(
-		col["label"] + (f" [{col['units']}]" if col["units"] else "")
-		for col in report["columns"]
-	)
-	table_rows = [[row["time"]] + row["values"] for row in report["rows"]]
-	if output is not None:
-		_write_tsv(output, headers, table_rows)
+	if sensitivity is None:
+		integrator.solve()
 	else:
-		_print_table(headers, table_rows)
+		forward = _solve_forward(sim, integrator, sensitivity)
 
-	if plot:
+	if observed:
+		report = reporter.build_report(microstates)
+		_observed_table(report, output)
+	if sensitivity is not None:
+		_sensitivity_tables(forward, sensitivity)
+		if plot:
+			forward.plot(sensitivity.scale)
+	elif plot:
 		_plot_rows(report)
 
-	if units_token is None and units_name:
-		print(f"NOTE: integration bounds interpreted in independent-variable display units '{units_name}'.")
+	if units_token is None and (start is not None or duration is not None or not defaults):
+		name = units.getName().toString()
+		if name not in ("", "1", "?"):
+			print(f"NOTE: integration bounds interpreted in independent-variable display units '{name}'.")
 
 
 def run_ascend_model(
@@ -585,6 +674,10 @@ def run_ascend_model(
 	microstates="endpoints",
 	progress=False,
 	solver_progress=False,
+	sensitivity=None,
+	rtol=None,
+	atol=None,
+	max_substeps=None,
 ):
 	"""
 	Run an ASCEND model from the command line.
@@ -599,6 +692,7 @@ def run_ascend_model(
 		os.add_dll_directory(pathlib.Path(__file__).parent.parent)
 	import ascpy
 	old_hooks = ascpy.SolverHooksManager.Instance().getHooks()
+	integrate = integrate or sensitivity is not None
 	progress = bool(progress or solver_progress)
 	solver_reporter = CliSolverReporter(ascpy) if progress else None
 	cli_hooks = CliSolverHooks(ascpy, suppress_integrate=integrate, reporter=solver_reporter, progress=progress)
@@ -634,23 +728,18 @@ def run_ascend_model(
 			effective_engine = engine
 			if effective_engine is None and request_defaults is not None:
 				effective_engine = cli_hooks.integrator_name
-			effective_start = start
-			effective_duration = duration
-			effective_steps = steps
-			if request_defaults is not None:
-				if effective_start is None:
-					effective_start = request_defaults["start"]
-				if effective_duration is None:
-					effective_duration = request_defaults["stop"] - request_defaults["start"]
-				if effective_steps is None:
-					effective_steps = request_defaults["steps"]
 			_run_integration(
 				ascpy=ascpy,
 				sim=M,
 				engine=effective_engine,
-				start=effective_start,
-				duration=effective_duration,
-				steps=effective_steps,
+				start=start,
+				duration=duration,
+				steps=steps,
+				defaults=request_defaults,
+				sensitivity=sensitivity,
+				rtol=rtol,
+				atol=atol,
+				max_substeps=max_substeps,
 				units_token=units,
 				output=output,
 				plot=plot,
@@ -701,22 +790,8 @@ if __name__ == "__main__":
 	p.add_argument("-p", "--print", dest="printvars", action="append", nargs="+", help="Variables to print (can be used multiple times). Implies --no-test.")
 	p.add_argument("--no-test", "-n", action="store_false", help="Suppress running of 'self_test' method after solving")
 	p.add_argument("--integrate", "--int", "-i", action="store_true", help="Run via the integrator API instead of steady-state solve")
-	p.add_argument("--engine", "-e", help=f"Integrator engine to use (default when integrating: {DEFAULT_INTEGRATOR})")
-	p.add_argument("--start", "-s", type=float, help="Integration start value, in the selected units")
-	p.add_argument("--duration", "-d", type=float, help=f"Integration duration in the selected units (default when integrating: {DEFAULT_DURATION:g})")
-	p.add_argument("--steps", type=int, help=f"Number of output/reporting steps (default when integrating: {DEFAULT_STEPS})")
-	p.add_argument("--units", "-u", help="Units token for integration bounds, eg 's' or 'h'")
-	p.add_argument("--output", "-o", type=pathlib.Path, help="Write integration results as TSV to this file")
-	p.add_argument("--plot", action="store_true", help="Plot observed real-valued variables against the independent variable after integration")
+	add_integrate_args(p)
 	p.add_argument("--progress", action="store_true", help="Print solver/integrator progress messages during runs")
-	p.add_argument(
-		"--microstates",
-		nargs="?",
-		choices=("none", "endpoints", "all"),
-		const="all",
-		default="endpoints",
-		help="Include extra same-time event output rows. Default: endpoints; bare --microstates means all.",
-	)
 	args = p.parse_args()
 	printvars = None
 	if args.printvars:
@@ -729,7 +804,11 @@ if __name__ == "__main__":
 			printvars=printvars,
 			test=args.no_test,
 			runmethod=args.runmethod,
-			integrate=_is_integrate_requested(args),
+			integrate=bool(integration_argv(args)),
+			sensitivity=sensitivity_request(args),
+			rtol=args.rtol,
+			atol=args.atol,
+			max_substeps=args.max_substeps,
 			engine=args.engine,
 			start=args.start,
 			duration=args.duration,
