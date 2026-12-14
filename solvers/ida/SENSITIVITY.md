@@ -872,7 +872,7 @@ solvers/ida/test_ida
 ASC_TEST_IDA_LINSOLVER=DENSE solvers/ida/test_ida
 # If built with KLU
 ASC_TEST_IDA_LINSOLVER=KLU solvers/ida/test_ida
-./a4 pytest test/test_ida_sensitivity.py test/test_ida_cli.py
+./a4 pytest test/test_ida_sensitivity.py test/test_ida_cli.py test/test_a4_launcher.py
 ```
 
 The solver list above gives a minimal test build. Omit `WITH_SOLVERS`
@@ -913,7 +913,9 @@ on Rocky 8.10 with the same dense and KLU test counts. The combined
 [API](../../test/test_ida_sensitivity.py) and
 [CLI](../../test/test_ida_cli.py) suites passed 35 tests with IDAS.
 Plain IDA passed 10 and skipped 25 IDAS cases. This includes headless
-plotting with Matplotlib 3.0.3 and Python 3.6.8.
+plotting with Matplotlib 3.0.3 and Python 3.6.8. Both builds also passed
+the 16 [launcher tests](../../test/test_a4_launcher.py), including argument
+forwarding for `run` and `int`.
 
 The KLU builds used `suitesparse-devel` with
 `-DKLU_INCLUDE_DIR=/usr/include/suitesparse -DKLU_LIBRARY_DIR=/usr/lib64`.
