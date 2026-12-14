@@ -4,6 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <ascend/general/ascMalloc.h>
 #include <ascend/general/env.h>
 #include <ascend/general/list.h>
 #include <ascend/general/ltmatrix.h>
@@ -15,6 +16,7 @@
 #include <ascend/compiler/ascCompiler.h>
 #include <ascend/compiler/derivinst.h>
 #include <ascend/compiler/atomvalue.h>
+#include <ascend/compiler/exprs.h>
 #include <ascend/compiler/functype.h>
 #include <ascend/compiler/initialize.h>
 #include <ascend/compiler/instance_io.h>
@@ -2105,6 +2107,40 @@ static void test_sparse_incidence_switch(void){
 extern int ida_load_rellist(IntegratorSystem *);
 extern int ida_reinit_integrator(IntegratorSystem *, void *, realtype);
 
+/* Simulate an expression growing after the evaluator counted its tokens. */
+static int ida_extend_expr(void *data, const struct Instance *inst, int pre,
+		double *value, int n, double *directions){
+	struct Expr *expr = data;
+	if(expr) expr[0].next = &expr[1];
+	directions[0] = 1;
+	return 0;
+}
+
+static void test_event_expr_stack(void){
+	IdaTestSystem test;
+	CU_ASSERT_FATAL(!ida_test_load("test/ida/sensitivity.a4c", "ida_sensitivity", 0, &test));
+	struct Instance *root = GetSimulationRoot(test.siminst);
+	struct Expr *expr = ASC_NEW_ARRAY_CLEAR(struct Expr, 3);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(expr);
+	expr[0].t = e_var;
+	expr[0].v.nptr = CreateIdName(AddSymbol("x"));
+	expr[1].t = e_int;
+	expr[1].v.ivalue = 2;
+	expr[1].next = &expr[2];
+	expr[2].t = e_times;
+	double value = 0, dx = 0;
+	/* "x" fits one slot. Extending it to "x 2 *" must fail until recounted. */
+	CU_ASSERT(0 == integrator_eval_event_expr(expr, root, &value, ida_extend_expr, NULL, 1, &dx, NULL));
+	CU_ASSERT_DOUBLE_EQUAL(dx, 1, 0);
+	CU_ASSERT(0 != integrator_eval_event_expr(expr, root, &value, ida_extend_expr, expr, 1, &dx, NULL));
+	CU_ASSERT(0 == integrator_eval_event_expr(expr, root, &value, ida_extend_expr, NULL, 1, &dx, NULL));
+	CU_ASSERT_DOUBLE_EQUAL(value, 2 * RealAtomValue(ida_child(root, "x")), 0);
+	CU_ASSERT_DOUBLE_EQUAL(dx, 2, 0);
+	DestroyName(expr[0].v.nptr);
+	ASC_FREE(expr);
+	ida_cleanup(&test);
+}
+
 /* A single accepted step can supply several reports. Check the budget
  * between samples and the ordinal within a nonzero-index subrange. */
 typedef struct {
@@ -2894,7 +2930,7 @@ static void test_sparse_entries(void){
 #else
 #define INTERNAL_KLU_TESTS(T)
 #endif
-#define INTERNAL_IDA_TESTS(T) T(forward_backend) T(report_times) T(resize_rejected) T(klu_unsupported) \
+#define INTERNAL_IDA_TESTS(T) T(forward_backend) T(event_expr_stack) T(report_times) T(resize_rejected) T(klu_unsupported) \
     T(auto_policy) T(auto_small) T(auto_switch) T(auto_finite_difference) T(auto_dense_override) INTERNAL_KLU_TESTS(T)
 #else
 #define INTERNAL_IDA_TESTS(T)

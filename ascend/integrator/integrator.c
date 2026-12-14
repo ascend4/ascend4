@@ -244,6 +244,9 @@ int integrator_eval_event_expr(const struct Expr *expr, struct Instance *context
 
 	for(const struct Expr *ex = expr; ex; ex = NextExpr(ex)){
 		struct value_t v;
+		/* Each token can push at most one value. Check both stacks before
+		   writing the row, even if a callback extended the expression. */
+		if(sp >= count) goto cleanup;
 		double *row = n ? rows + sp * width : NULL;
 		if(row) memset(row, 0, width * sizeof(double));
 		switch(ExprType(ex)){
