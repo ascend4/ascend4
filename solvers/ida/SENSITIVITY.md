@@ -868,12 +868,20 @@ export LD_LIBRARY_PATH=".${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}:$HOME/.local/lib6
 ./a4 solvers
 readelf -dW solvers/ida/libida_ascend.so solvers/ida/test_ida | grep sundials_ida
 ldd -r solvers/ida/libida_ascend.so solvers/ida/test_ida
-solvers/ida/test_ida
+./a4 script solvers/ida/test_ida
 ASC_TEST_IDA_LINSOLVER=DENSE solvers/ida/test_ida
 # If built with KLU
 ASC_TEST_IDA_LINSOLVER=KLU solvers/ida/test_ida
-./a4 pytest test/test_ida_sensitivity.py test/test_ida_cli.py test/test_a4_launcher.py
+./a4 pytest test/test_ida_sensitivity.py test/test_ida_cli.py \
+  test/test_a4_launcher.py test/test_pytest_isolation.py
 ```
+
+The general `./a4 cutest -r mallocdebug` run includes `integrator_ida`.
+Only the `test-ida` target compiles the internal cases with the solver's
+own definitions, including the forward tests when IDAS is selected.
+The [Ubuntu workflow](../../.github/workflows/ubuntu.yml) checks the
+selected backend and runs the focused executable and Python suites
+before uploading coverage.
 
 The solver list above gives a minimal test build. Omit `WITH_SOLVERS`
 to retain your usual selection. Repeat with `IDA_BACKEND=IDA`

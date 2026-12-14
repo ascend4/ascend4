@@ -138,6 +138,26 @@ class IdaSensitivities(unittest.TestCase):
                     for t in sparse:
                         self.assertEqual(actual[t], reference[t])
 
+    def test_logarithmic_reporting_grid(self):
+        import ascpy
+
+        sim = self.simulation("ida_sensitivity")
+        m = sim.getModel()
+        integ = self.integrator(sim)
+        reporter = self.recording_reporter(integ, lambda: ())
+        m.t.setRealValue(0.1)
+        integ.setLogTimesteps(ascpy.Units("s"), 0.1, 1.6, 4)
+        if integ.hasForwardSensitivities():
+            result = integ.solveWithSensitivities([m.k], [m.x])
+            self.assertEqual(list(result.getTimes()), [t for _, t in reporter.rows])
+        else:
+            integ.solve()
+        self.assertEqual([i for i, _ in reporter.rows], list(range(5)))
+        self.assertEqual(reporter.rows[0][1], 0.1)
+        self.assertEqual(reporter.rows[-1][1], 1.6)
+        for i, t in reporter.rows:
+            self.assertAlmostEqual(t, 0.1 * 2**i)
+
     def test_invalid_grid_preserves_previous_samples(self):
         import ascpy
 
@@ -146,6 +166,11 @@ class IdaSensitivities(unittest.TestCase):
         units = ascpy.Units("s")
         reporter = self.recording_reporter(integ, lambda: ())
         integ.setLinearTimesteps(units, 0, 3, 30)
+        with self.assertRaises(RuntimeError):
+            integ.setLinearTimesteps(units, 0, 3, 0)
+        for start, end, intervals in ((0, 1, 4), (1, 1, 4), (1, 2, 0)):
+            with self.assertRaises(RuntimeError):
+                integ.setLogTimesteps(units, start, end, intervals)
         for bad in ([], [0], [0, 1, 1], [0, 1, 0.5], [0, math.inf], [math.nan, 1]):
             with self.assertRaises(RuntimeError):
                 integ.setTimesteps(units, bad)
@@ -715,6 +740,8 @@ class IdaSensitivities(unittest.TestCase):
         # leave the next run independent of it.
         with self.assertRaises(RuntimeError):
             integ.solveWithSensitivities([m.k, m.rate], [m.x])
+        with self.assertRaises(RuntimeError):
+            integ.solveWithSensitivities([], [m.x], [m.x, m.x])
         result = integ.solveWithSensitivities([m.rate], [m.z, m.x], [m.x])
         self.assertEqual(tuple(result.getTimes()), (0, 0.25, 0.5, 0.75, 1))
         for index in (-1, 5):
