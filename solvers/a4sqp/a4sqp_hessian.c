@@ -11,6 +11,15 @@
 #include <stddef.h>
 #include <string.h>
 
+const char *a4sqp_resolve_hessian(const char *requested, int available){
+	if(!requested)return NULL;
+	if(strcmp(requested,"limited-memory")==0)return "BFGS";
+	if(strcmp(requested,"AUTO")==0)return available ? "EXACT_LAGRANGIAN" : "BFGS";
+	if(strcmp(requested,"exact")==0)requested = "EXACT_LAGRANGIAN";
+	if(!available && (!strcmp(requested,"EXACT_OBJ") || !strcmp(requested,"EXACT_LAGRANGIAN")))return NULL;
+	return requested;
+}
+
 struct A4SqpHessianBuild {
 	int32 n;
 	real64 coeff;

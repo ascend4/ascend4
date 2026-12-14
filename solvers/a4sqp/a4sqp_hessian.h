@@ -7,6 +7,9 @@
 
 #include "a4sqp_types.h"
 
+/* Internal resolution shared by SQP options and LSQ recovery. */
+const char *a4sqp_resolve_hessian(const char *requested, int available);
+
 struct A4SqpDenseHessian {
 	int32 n;
 	int updates;

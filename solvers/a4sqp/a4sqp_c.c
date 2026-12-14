@@ -5,6 +5,7 @@
 #define ASC_BUILDING_INTERFACE
 
 #include "a4sqp_c.h"
+#include "a4sqp_fit.h"
 
 #include "a4sqp_core.h"
 #include "a4sqp_hessian.h"
@@ -99,6 +100,7 @@ struct A4SqpProblemInfo {
 	A4SqpEvalGradFCB eval_grad_f;
 	A4SqpEvalJacGCB eval_jac_g;
 	A4SqpEvalHCB eval_h;
+	struct A4SqpFitWorkspace *fit_workspace;
 	A4SqpIntermediateCB intermediate_cb;
 	struct A4SqpCOptions opt;
 	struct A4SqpSolveStats stats;
@@ -122,7 +124,7 @@ static const char *const lsq_modes[] = {"OFF","GAUSS","LM","PROJECTED_NEWTON",
 #ifdef A4SQP_WITH_LAPACK
 	"CONTINUATION",
 #endif
-	NULL
+	"AUTO",NULL
 };
 
 static const struct A4SqpOptionInfo a4sqp_c_option_info[] = {
@@ -401,11 +403,7 @@ static A4SqpBool a4sqp_c_assign(struct A4SqpCOptions *opt, int index, double num
 static const char *a4sqp_c_string_value(A4SqpProblem p, int index, const char *val){
 	switch(index){
 	case A4SQP_INDEX_HESS_MODE:
-		if(a4sqp_c_streq(val,"limited-memory"))return "BFGS";
-		if(a4sqp_c_streq(val,"AUTO"))return p->eval_h ? "EXACT_LAGRANGIAN" : "BFGS";
-		if(a4sqp_c_streq(val,"exact"))val = "EXACT_LAGRANGIAN";
-		if(!p->eval_h && (a4sqp_c_streq(val,"EXACT_LAGRANGIAN") || a4sqp_c_streq(val,"EXACT_OBJ")))return NULL;
-		break;
+		return a4sqp_resolve_hessian(val,p->eval_h != NULL);
 	case A4SQP_INDEX_EXACT_LAGRANGIAN_MULTIPLIERS:
 		if(a4sqp_c_streq(val,"SIGNED_ROW_DUAL"))return "ROW_DUAL_SIGNED";
 		if(a4sqp_c_streq(val,"UNSIGNED_ROW_DUAL"))return "ROW_DUAL";
@@ -1383,6 +1381,7 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x,
 			}
 		}
 	}
+	void *hessian_data = p->fit_workspace ? p->fit_workspace : solve->user_data;
 	if(!p->eval_h(
 		p->n,
 		(double *)x,
@@ -1395,7 +1394,7 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x,
 		irow,
 		jcol,
 		NULL,
-		solve->user_data
+		hessian_data
 	) || !p->eval_h(
 		p->n,
 		(double *)x,
@@ -1408,7 +1407,7 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x,
 		irow,
 		jcol,
 		values,
-		solve->user_data
+		hessian_data
 	)){
 		A4SQP_FREE(irow);
 		A4SQP_FREE(jcol);
@@ -1418,7 +1417,7 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x,
 		return 0;
 	}
 	if(
-		a4sqp_c_streq(p->opt.hessian,"EXACT_OBJ")
+		!p->fit_workspace && a4sqp_c_streq(p->opt.hessian,"EXACT_OBJ")
 		&& solve->has_objective
 		&& a4sqp_c_hess_values_are_zero(values,p->nele_hess)
 	){
@@ -3063,7 +3062,7 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_run_attempt(
 	t->attempt = p->attempt_count;
 	t->iterations = p->stats.iterations;
 	t->reason = a4sqp_c_termination_reason(solve,status);
-	strcpy(t->hessian,p->opt.hessian);
+	strcpy(t->hessian,p->fit_workspace ? "GAUSS_NEWTON" : p->opt.hessian);
 	strcpy(t->row_scaling,p->g_scale ? "SUPPLIED" : p->opt.scaleopt);
 	if(status == A4SqpErrorInStepComputation){
 		t->step_evaluation_errors = solve->step_evaluation_errors;
@@ -3541,4 +3540,140 @@ A4SqpBool GetA4SqpSolveStatistics(A4SqpProblem problem, struct A4SqpSolveStats *
 	}
 	*stats = p->stats;
 	return A4SQP_TRUE;
+}
+
+/* Only the curvature callback uses this workspace. All original NLP
+ * callbacks, including progress and cancellation, receive the adapter data. */
+struct A4SqpFitWorkspace {
+	struct A4SqpFit *fit;
+	void *user;
+	int base;
+	double *jac;
+};
+
+static A4SqpBool a4sqp_fit_curvature(
+	A4SqpIndex n, double *x, A4SqpBool new_x, double factor,
+	A4SqpIndex m, double *lambda, A4SqpBool new_lambda, A4SqpIndex nnz,
+	A4SqpIndex *row, A4SqpIndex *col, double *values, void *userdata
+){
+	struct A4SqpFitWorkspace *w = userdata;
+	struct A4SqpFit *fit = w->fit;
+	(void)new_x; (void)m; (void)lambda; (void)new_lambda;
+	if(nnz < 0 || nnz != a4sqp_hessian_lower_triangle_nnz(n))return A4SQP_FALSE;
+	if(!values){
+		if(a4sqp_hessian_lower_triangle_structure(n,row,col))return A4SQP_FALSE;
+		for(int k=0; k<nnz; ++k){
+			row[k] += w->base;
+			col[k] += w->base;
+		}
+		return A4SQP_TRUE;
+	}
+	if(factor == 0.0){
+		for(int k=0; k<nnz; ++k)values[k] = 0.0;
+		return A4SQP_TRUE;
+	}
+	if(fit->calls >= A4SQP_RECOVERY_LIMIT)return A4SQP_FALSE;
+	++fit->calls;
+	if(fit->jacobian(w->user,x,w->jac))return A4SQP_FALSE;
+	for(int k=0; k<nnz; ++k){
+		int i = row[k]-w->base, j = col[k]-w->base;
+		double sum = 0.0;
+		for(int r=0; r<fit->residuals; ++r){
+			const double *jac = w->jac + (size_t)r*n;
+			sum += fit->weights[r] * jac[i] * jac[j];
+		}
+		values[k] = factor * sum;
+		if(!isfinite(values[k]))return A4SQP_FALSE;
+	}
+	return A4SQP_TRUE;
+}
+
+static int a4sqp_fit_supported(A4SqpProblem p){
+	return p && p->eval_f && p->obj_scaling > 0 && p->m > 0 && p->m <= A4SQP_RECOVERY_MAX_DIM
+		&& p->n > 0 && p->n <= A4SQP_RECOVERY_MAX_DIM
+		&& a4sqp_c_streq(p->opt.variable_scale_priority,"AUTO")
+		&& a4sqp_c_streq(p->opt.scaleopt,"AUTO");
+}
+
+int a4sqp_fit_eligible(A4SqpProblem p, const char *mode){
+	return a4sqp_c_streq(mode,"AUTO") && a4sqp_fit_supported(p);
+}
+
+static int a4sqp_fit_within_bounds(int n, const double *v, const double *lo, const double *hi, double tol){
+	for(int i = 0; i < n; ++i){
+		if(!isfinite(v[i]) || v[i] < lo[i]-tol || v[i] > hi[i]+tol)return 0;
+	}
+	return 1;
+}
+
+static int a4sqp_fit_accept(A4SqpProblem p, void *user, double *x, double *f,
+	enum A4SqpApplicationReturnStatus result, double incumbent
+){
+	double rows[A4SQP_RECOVERY_MAX_DIM];
+	double tol = result == A4SqpSolvedToAcceptableLevel
+		? fmax(p->opt.feas_tol,p->opt.acceptable_tol) : p->opt.feas_tol;
+	if((result != A4SqpSolveSucceeded && result != A4SqpSolvedToAcceptableLevel)
+		|| !isfinite(p->stats.kkt_error) || p->stats.kkt_error > tol
+		|| !a4sqp_fit_within_bounds(p->n,x,p->x_l,p->x_u,tol)
+		|| !p->eval_g(p->n,x,1,p->m,rows,user)
+		|| !a4sqp_fit_within_bounds(p->m,rows,p->g_l,p->g_u,tol)
+		|| !p->eval_f(p->n,x,1,f,user))return 0;
+	*f *= p->obj_scaling;
+	return isfinite(*f) && *f <= incumbent;
+}
+
+A4SqpProblem a4sqp_fit_retry(A4SqpProblem p, struct A4SqpFit *fit,
+	void *user, const double *start, const double *inferred, double *x, double *objective,
+	enum A4SqpApplicationReturnStatus *status
+){
+	if(!a4sqp_fit_supported(p) || !fit || !start || !x || !objective || !status
+		|| (*status != A4SqpMaximumIterationsExceeded && *status != A4SqpErrorInStepComputation)
+		|| !fit->weights || !fit->jacobian || fit->residuals <= 0
+		|| fit->residuals > A4SQP_RECOVERY_MAX_RESIDUALS || (!p->x_scale && !inferred))return NULL;
+	for(int i=0; i<fit->residuals; ++i){
+		if(!isfinite(fit->weights[i]) || fit->weights[i] <= 0)return NULL;
+	}
+	A4SqpProblem retry = CreateA4SqpProblem(p->n,p->x_l,p->x_u,p->m,p->g_l,p->g_u,
+		p->nele_jac,a4sqp_hessian_lower_triangle_nnz(p->n),p->index_style,
+		p->eval_f,p->eval_g,p->eval_grad_f,p->eval_jac_g,&a4sqp_fit_curvature);
+	if(!retry)return NULL;
+	retry->opt = p->opt;
+	retry->intermediate_cb = p->intermediate_cb;
+	double scales[A4SQP_RECOVERY_MAX_DIM];
+	memcpy(scales,p->x_scale ? p->x_scale : inferred,(size_t)p->n*sizeof(double));
+	/* One Gauss-Newton attempt only. Nested feasibility repairs or BFGS
+	 * restarts would each have their own major iteration allowance. */
+	if(!SetA4SqpProblemScaling(retry,p->obj_scaling,scales,p->g_scale)
+		|| !AddA4SqpStrOption(retry,"hessian","EXACT_OBJ")
+		|| !AddA4SqpStrOption(retry,"feasibility_start","OFF")){
+		FreeA4SqpProblem(retry);
+		return NULL;
+	}
+	retry->opt.hess_fallback_ratio = 0;
+	if(retry->opt.max_iter > A4SQP_RECOVERY_LIMIT)retry->opt.max_iter = A4SQP_RECOVERY_LIMIT;
+	struct A4SqpFitWorkspace work = {fit,user,p->index_style,NULL};
+	work.jac = A4SQP_NEW_ARRAY(double,(size_t)p->n*fit->residuals);
+	if(!work.jac){
+		FreeA4SqpProblem(retry);
+		return NULL;
+	}
+	double point[A4SQP_RECOVERY_MAX_DIM], f = 0;
+	memcpy(point,start,(size_t)p->n*sizeof(double));
+	fit->calls = 0;
+	retry->fit_workspace = &work;
+	enum A4SqpApplicationReturnStatus result = A4SqpSolve(retry,point,NULL,NULL,NULL,NULL,NULL,user);
+	retry->fit_workspace = NULL;
+	retry->eval_h = p->eval_h;
+	retry->nele_hess = p->nele_hess;
+	retry->opt = p->opt;
+	A4SQP_FREE(work.jac);
+	if(!a4sqp_fit_accept(retry,user,point,&f,result,*objective)){
+		if(result == A4SqpUserRequestedStop)*status = result;
+		FreeA4SqpProblem(retry);
+		return NULL;
+	}
+	memcpy(x,point,(size_t)p->n*sizeof(double));
+	*objective = f;
+	*status = result;
+	return retry;
 }

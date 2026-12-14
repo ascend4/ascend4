@@ -103,6 +103,9 @@ Useful environment/option overrides:
 - `--restoration-reentry-factor VALUE` or `A4SQP_RESTORATION_REENTRY_FACTOR=VALUE`
   (default `2.0`)
 - `--elastic-penalty VALUE` or `A4SQP_ELASTIC_PENALTY=VALUE`
+- `--a4sqp-qp-iteration-limit N` or `A4SQP_QP_ITERATION_LIMIT=N` overrides
+  the core limit on each HiGHS solve. Omitting both inherits the A4SQP
+  default (2,000). An explicit zero disables the limit.
 - `--a4sqp-hessian BFGS|BFGS_LAGRANGIAN|EXACT_OBJ|EXACT_LAGRANGIAN|AUTO` or `A4SQP_HESSIAN=...`
 - `A4SQP_CONSTRAINT_PROBE_LIMIT=N` caps the extra constraint Jacobian calls
   used to estimate curvature during an exact-objective AUTO retry. The default
@@ -117,6 +120,8 @@ Useful environment/option overrides:
   `MODEL` uses supplied variable nominals (unit scales if absent) on every
   attempt. `START` prefers starting magnitudes from the first SQP attempt.
   The separate `scaleopt` option controls row scaling.
+- [Matching native ASCEND settings](#matching-native-ascend-settings) describes
+  how to request the same recovery strategies in a model.
 - `--try-lsq OFF|GAUSS|LM|AUTO|PROJECTED_NEWTON|CONTINUATION` or `A4SQP_TRY_LSQ=...` controls the experimental
   CUTEst objective-group least-squares path. The runner default is `LM`, but
   the LM pre-solve applies only to compatible unconstrained sum-of-squares
@@ -127,7 +132,9 @@ Useful environment/option overrides:
   a sinh coordinate map and a trust region. It requires an A4SQP build
   with LAPACK. [Matched results](../CUTEST_DIAMON.md#continuation-in-the-shared-core)
 - On eligible unconstrained fits, `--try-lsq AUTO` starts with ordinary LM.
-  Discovery is eligible on unbounded exact-Hessian LSQ runs with LAPACK, dense QR,
+  The common solver resolves the requested Hessian model. With the CUTEst
+  Hessian callback, `--a4sqp-hessian AUTO` qualifies alongside `EXACT_OBJ`
+  and `EXACT_LAGRANGIAN`. Discovery requires an unbounded fit, LAPACK, dense QR,
   no declared affine variables and at least 1,000 residuals or 200,000 dense
   Jacobian entries. Only a stalled or iteration-limited LM run with iterations
   left triggers discovery. The driver checks the element Hessians once, then
@@ -137,8 +144,11 @@ Useful environment/option overrides:
 - On constrained fits, `--try-lsq AUTO` can retry an iteration-limit or step
   failure when all constraints are linear and both scaling policies are AUTO.
   The driver checks for weighted square groups and a zero-start variable whose
-  nominal can be inferred from a two-variable balance. An eligible retry uses
-  at most 64 additional major iterations and 64 residual-Jacobian evaluations.
+  nominal can be inferred from a two-variable balance. The common solver
+  then tries constrained Gauss–Newton with the original bounds and rows.
+  A retry uses at most 64 additional major iterations and 64 residual-Jacobian
+  evaluations. The retry has its own allowance and reports `GAUSS_NEWTON`
+  as its curvature model.
   The JSON records `constrained_lsq_screened`, `constrained_lsq_jacobians` and
   `constrained_lsq_accepted`. An accepted retry also retains the original SQP
   attempt history in `ordinary_sqp`. [ANTWERP study](../CUTEST_ANTWERP.md)
@@ -155,9 +165,11 @@ Useful environment/option overrides:
   The JSON records the estimate, evaluation counts and `discovery_workspace_reset`.
   Native ASCEND and the declared-block CUTEst route get their affine block directly.
 - `--lsq-max-iter N` or `A4SQP_LSQ_MAX_ITER=N` caps the LSQ pre-solve. The
-  runner default `0` leaves the CUTEst driver to choose an adaptive cap; very
-  large residual systems are capped at 20 LSQ iterations unless this option is
-  set explicitly.
+  default `0` inherits the SQP iteration limit for direct modes. AUTO gives
+  large fits up to 20 LM iterations by default. When discovery is enabled on
+  an eligible fit, LM and continuation share the smaller of the SQP limit and
+  any explicit LSQ limit. Only after a continuation attempt does the driver
+  deduct the combined iterations from the remaining SQP limit.
 - `--lsq-fallback-start original|improved` or `A4SQP_LSQ_FALLBACK_START=...`
   controls the SQP handoff after a non-converged LSQ pre-solve. The default is
   `improved`.
@@ -232,6 +244,40 @@ taxonomy flags successful solver statuses with high KKT residual as
 `strict_success_high_kkt` or `acceptable_success_high_kkt`; with default
 KKT-residual convergence these should normally be reported as stationarity
 failures instead of successes.
+
+## Matching native ASCEND settings
+
+To request the equivalent of `--try-lsq AUTO --a4sqp-hessian AUTO` with
+discovery enabled, use these settings in the model's `on_load` method.
+
+```ascend
+SOLVER A4SQP;
+OPTION hessian 'AUTO';
+OPTION try_lsq 'AUTO';
+OPTION lsq_variable_projection 'AUTO';
+```
+
+Both adapters try LM first on eligible large unbounded fits. Only after LM
+stalls does ASCEND look for jointly affine variables in the expression.
+CUTEst uses numerical probes under a memory limit. Both check the gradient
+of the full objective before accepting convergence from continuation.
+In ASCEND, `lsq_variable_projection='OFF'` skips the search and `'ON'`
+requests projection up front. Native `try_lsq='AUTO'` also permits LM on
+bounded fits. Plain `LM` skips bounded fits in ASCEND and permits them in
+CUTEst. Neither adapter projects out a bounded variable.
+
+For constrained recovery add `OPTION scaleopt 'AUTO';` and leave
+`variable_scale_priority` at `AUTO`. ASCEND checks both sides of each
+constraint for linearity and keeps the model's variable and row scales.
+CUTEst uses its linearity flags and infers missing nominals from balances.
+The common retry is limited to 200 variables, 200 rows and 2,000 residuals.
+It must pass the KKT test and the original bounds and constraints without
+worsening the objective. Otherwise the ordinary SQP result is retained.
+Use `try_lsq='OFF'` to skip LSQ recognition and recovery.
+
+The native defaults remain BFGS, LM and projection off. The benchmark
+runner also sets tolerances and other options independently. See the
+[native regression models](../../../models/test/a4sqp/lsq_basic.a4c).
 
 ## Constrained exact-objective recovery
 

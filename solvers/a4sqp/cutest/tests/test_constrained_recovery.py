@@ -27,11 +27,15 @@ def main():
         assert result["problem"].strip() == "ANTWERP"
         return result
 
-    for hessian in ("BFGS_LAGRANGIAN", "EXACT_OBJ", "EXACT_LAGRANGIAN"):
-        result = solve(hessian=hessian)
+    for hessian in ("BFGS_LAGRANGIAN", "EXACT_OBJ", "EXACT_LAGRANGIAN", "AUTO"):
+        options = {"A4SQP_FEASIBILITY_START": "FIRST"} if hessian == "AUTO" else {}
+        result = solve(hessian=hessian, **options)
         assert result["ordinary_sqp"]["termination_reason"] == "iteration_limit"
         assert result["constrained_lsq_accepted"] == 1 and result["status"] in (0, 1)
         assert 0 < result["constrained_lsq_jacobians"] <= 64
+        assert len(result["sqp_attempts"]) == 1
+        assert result["sqp_attempts"][0]["hessian"] == "GAUSS_NEWTON"
+        assert result["sqp_attempts"][0]["iterations"] <= 64
         assert math.isclose(result["final_objective_check"], 3245.24064234, rel_tol=0, abs_tol=1e-5)
         assert max(result["max_constraint_violation"], result["kkt_error"]) <= 1e-5
 

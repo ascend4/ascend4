@@ -125,6 +125,32 @@ struct A4SqpLsqProblem {
 	int (*eval_objective_hessian)(void *userdata, const real64 *x, real64 *hessian);
 };
 
+/* An adapter supplies residuals and decides how to obtain an affine block.
+ * AUTO starts with ordinary LM. Only a stalled large fit can request a block. */
+struct A4SqpLsqPlan {
+	int first_limit;
+	int budget;
+	int discover;
+};
+
+A4SQP_CORE_EXPORT struct A4SqpLsqPlan a4sqp_lsq_plan(
+	const struct A4SqpLsqProblem *problem, const char *hessian,
+	int automatic, int allow_discovery, int sqp_limit, int requested_limit
+);
+
+static inline int a4sqp_lsq_stalled(enum A4SqpLsqStatus status){
+	return status == A4SQP_LSQ_MAX_ITER || status == A4SQP_LSQ_LINEAR_ERROR;
+}
+
+/* Run on a private copy of the original start after discovery. Require a
+ * gradient norm from the original objective before reporting convergence.
+ * Retain the LM point on rejection and count both attempts either way. */
+A4SQP_CORE_EXPORT enum A4SqpLsqStatus a4sqp_lsq_retry_continuation(
+	const struct A4SqpLsqProblem *problem, struct A4SqpLsqOptions options,
+	int budget, real64 *trial, real64 *x, enum A4SqpLsqStatus *status,
+	struct A4SqpLsqStats *stats, real64 (*check_gradient)(void *, const real64 *)
+);
+
 /* Internal LAPACK-backed continuation solver, after common validation. */
 enum A4SqpLsqStatus a4sqp_lsq_continuation(const struct A4SqpLsqProblem *,
 	const struct A4SqpLsqOptions *, real64 *, struct A4SqpLsqStats *);

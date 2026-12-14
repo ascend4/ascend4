@@ -14,7 +14,7 @@ A4SQP_OPTION(EXACT_LAGRANGIAN_MULTIPLIERS,STR,exact_lagrangian_multipliers,"Exac
 		"Multiplier source for exact Lagrangian Hessian callbacks: ROW_DUAL_SIGNED, ROW_DUAL, or RECOVERED.",
 		"ROW_DUAL_SIGNED",((const char *const[]){"ROW_DUAL_SIGNED","ROW_DUAL","RECOVERED",NULL}),A4SQP_TRUE)
 A4SQP_METADATA(TRY_LSQ,STR,try_lsq,"Try least squares",1,
-		"Attempt the dedicated least-squares path for recognised unconstrained sum-of-squares objectives: OFF, GAUSS, LM, PROJECTED_NEWTON, or CONTINUATION (projected exact Newton modes require a jointly affine block; continuation requires LAPACK).",
+		"AUTO enables bounded LM and recovery on eligible fits. LM and GAUSS require unbounded variables. Projected Newton and continuation require a jointly affine block. Continuation requires LAPACK.",
 		"LM",lsq_modes,A4SQP_FALSE)
 A4SQP_METADATA(LSQ_MAX_ITER,INT,lsq_max_iter,"LSQ maximum iterations",1,
 		"Maximum iterations for the least-squares pre-solve; zero reuses max_iter.",

@@ -7,10 +7,73 @@
 #include "a4sqp_lsq.h"
 
 #include "a4sqp_core.h"
+#include "a4sqp_hessian.h"
 
 #include <limits.h>
 #include <math.h>
 #include <string.h>
+
+struct A4SqpLsqPlan a4sqp_lsq_plan(
+	const struct A4SqpLsqProblem *problem, const char *hessian,
+	int automatic, int allow_discovery, int sqp_limit, int requested_limit
+){
+	if(sqp_limit <= 0)sqp_limit = 200;
+	int limit = requested_limit > 0 ? requested_limit : sqp_limit;
+	struct A4SqpLsqPlan plan = {limit,limit,0};
+	if(!automatic || !problem || problem->n_res <= 0 || problem->n_var <= 0)return plan;
+	if(problem->n_res < 1000 && (int64_t)problem->n_var * problem->n_res < 200000)return plan;
+	if(requested_limit <= 0 && limit > 20)plan.first_limit = 20;
+#ifdef A4SQP_WITH_LAPACK
+	const char *model = a4sqp_resolve_hessian(hessian,problem->eval_objective_hessian != NULL);
+	if(!allow_discovery || problem->n_var < 2 || problem->projection || !model
+		|| (strcmp(model,"EXACT_OBJ") && strcmp(model,"EXACT_LAGRANGIAN")))return plan;
+	for(int i=0; i<problem->n_var; ++i){
+		if((problem->x_lower && !a4sqp_lsq_is_no_lower(problem->x_lower[i]))
+			|| (problem->x_upper && !a4sqp_lsq_is_no_upper(problem->x_upper[i])))return plan;
+	}
+	plan.discover = 1;
+	plan.budget = limit < sqp_limit ? limit : sqp_limit;
+	plan.first_limit = plan.budget < 20 ? plan.budget : 20;
+#else
+	(void)hessian;
+	(void)allow_discovery;
+#endif
+	return plan;
+}
+
+enum A4SqpLsqStatus a4sqp_lsq_retry_continuation(
+	const struct A4SqpLsqProblem *problem, struct A4SqpLsqOptions options,
+	int budget, real64 *trial, real64 *x, enum A4SqpLsqStatus *status,
+	struct A4SqpLsqStats *stats, real64 (*check_gradient)(void *, const real64 *)
+){
+	if(!problem || !stats || !status || !a4sqp_lsq_stalled(*status) || !trial || !x || !check_gradient
+		|| trial == x || stats->iterations < 0 || stats->iterations >= budget)
+		return A4SQP_LSQ_INVALID_PROBLEM;
+	int used = stats->iterations;
+	int n = problem->n_var;
+	options.max_iter = budget - used;
+	options.mode = A4SQP_LSQ_MODE_CONTINUATION;
+	struct A4SqpLsqStats next = {0};
+	enum A4SqpLsqStatus result = a4sqp_lsq_solve(problem,&options,trial,&next);
+	if(result == A4SQP_LSQ_SOLVED){
+		next.grad_inf = check_gradient(problem->userdata,trial);
+		/* A failed independent check invalidates the trial, even if the
+		 * reduced objective appears better than the LM endpoint. */
+		if(!isfinite(next.grad_inf) || next.grad_inf < 0.0
+			|| next.grad_inf > fmax(options.grad_tol,options.acceptable_tol)){
+			stats->iterations = used + next.iterations;
+			return A4SQP_LSQ_LINEAR_ERROR;
+		}
+	}
+	if(result == A4SQP_LSQ_SOLVED || (a4sqp_lsq_stalled(result) && next.iterations > 0
+		&& isfinite(next.objective) && next.objective < stats->objective)){
+		memcpy(x,trial,(size_t)n*sizeof(*x));
+		*stats = next;
+		*status = result;
+	}
+	stats->iterations = used + next.iterations;
+	return result;
+}
 
 static real64 a4sqp_lsq_weight(const struct A4SqpLsqProblem *problem, int32 row){
 	if(problem == NULL || problem->weights == NULL){
@@ -46,27 +109,20 @@ static real64 a4sqp_lsq_inf_norm(int32 n, const real64 *x){
 	return v;
 }
 
+/* At an active bound, only an inward descent direction violates KKT. */
 static real64 a4sqp_lsq_stationarity_inf(
-	int32 n,
-	const real64 *normal,
-	const real64 *gradient,
-	int scaled
+	const struct A4SqpLsqProblem *problem, const real64 *x, const real64 *normal,
+	const real64 *gradient, int scaled
 ){
-	int32 i;
+	int32 n = problem->n_var;
 	real64 v = 0.0;
-	if(gradient == NULL){
-		return 0.0;
-	}
-	if(!scaled){
-		return a4sqp_lsq_inf_norm(n,gradient);
-	}
-	for(i = 0; i < n; ++i){
-		real64 diag = normal != NULL ? fabs(normal[(size_t)i * n + i]) : 0.0;
-		real64 denom = sqrt(diag > 1.0 ? diag : 1.0);
-		real64 a = fabs(gradient[i]) / denom;
-		if(a > v){
-			v = a;
-		}
+	for(int32 i = 0; i < n; ++i){
+		real64 g = gradient[i];
+		if(!isfinite(g) || !isfinite(x[i]))return INFINITY;
+		if((problem->x_lower && x[i] == problem->x_lower[i] && g > 0.0)
+			|| (problem->x_upper && x[i] == problem->x_upper[i] && g < 0.0))continue;
+		real64 diag = scaled ? fabs(normal[(size_t)i * n + i]) : 1.0;
+		v = fmax(v,fabs(g) / sqrt(diag > 1.0 ? diag : 1.0));
 	}
 	return v;
 }
@@ -936,6 +992,13 @@ static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 	int iter;
 	int32 i;
 
+	/* The initial point can itself be stationary outside the box. */
+	for(i = 0; i < n; ++i){
+		real64 lo = problem->x_lower ? problem->x_lower[i] : A4SQP_NO_LOWER_BOUND;
+		real64 hi = problem->x_upper ? problem->x_upper[i] : A4SQP_NO_UPPER_BOUND;
+		if(!(lo <= hi) || !isfinite(x[i]))return A4SQP_LSQ_INVALID_PROBLEM;
+		x[i] = a4sqp_lsq_project_value(x[i],lo,hi);
+	}
 	if(problem->eval_residuals(problem->userdata,x,w->r)){
 		a4sqp_lsq_fill_stats(stats,0,0.0,0.0,0.0,lambda,0);
 		return A4SQP_LSQ_EVAL_ERROR;
@@ -953,7 +1016,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 			a4sqp_lsq_fill_stats(stats,iter,obj,0.0,step_norm,lambda,accepted_steps);
 			return A4SQP_LSQ_EVAL_ERROR;
 		}
-		grad_inf = a4sqp_lsq_stationarity_inf(n,w->normal,w->gradient,opt->scaled_stationarity);
+		grad_inf = a4sqp_lsq_stationarity_inf(problem,x,w->normal,w->gradient,opt->scaled_stationarity);
 		if(grad_inf <= opt->grad_tol){
 			a4sqp_lsq_fill_stats(stats,iter,obj,grad_inf,step_norm,lambda,accepted_steps);
 			return A4SQP_LSQ_SOLVED;
@@ -1129,7 +1192,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 		a4sqp_lsq_fill_stats(stats,opt->max_iter,obj,0.0,step_norm,lambda,accepted_steps);
 		return A4SQP_LSQ_EVAL_ERROR;
 	}
-	grad_inf = a4sqp_lsq_stationarity_inf(n,w->normal,w->gradient,opt->scaled_stationarity);
+	grad_inf = a4sqp_lsq_stationarity_inf(problem,x,w->normal,w->gradient,opt->scaled_stationarity);
 	a4sqp_lsq_fill_stats(stats,opt->max_iter,obj,grad_inf,step_norm,lambda,accepted_steps);
 	return A4SQP_LSQ_MAX_ITER;
 }

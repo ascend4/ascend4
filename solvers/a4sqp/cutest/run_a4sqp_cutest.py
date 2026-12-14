@@ -447,7 +447,7 @@ def main(argv: list[str]) -> int:
         "--lsq-max-iter",
         type=int,
         default=int(os.environ.get("A4SQP_LSQ_MAX_ITER", "0")),
-        help="Maximum iterations for the LS pre-solve; 0 uses the CUTEst driver adaptive default.",
+        help="Maximum LSQ iterations. Zero inherits max-iter for direct modes and uses the adaptive budget for AUTO.",
     )
     parser.add_argument(
         "--lsq-fallback-start",
@@ -468,7 +468,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--a4sqp-hess-reg", type=float, default=float(os.environ.get("A4SQP_HESS_REG", "1e-8")))
     parser.add_argument("--a4sqp-bound-push", type=float, default=float(os.environ.get("A4SQP_BOUND_PUSH", "1e-8")))
     parser.add_argument("--a4sqp-qp-time-limit", type=float, default=float(os.environ.get("A4SQP_QP_TIME_LIMIT", "0")))
-    parser.add_argument("--a4sqp-qp-iteration-limit", type=int, default=int(os.environ.get("A4SQP_QP_ITERATION_LIMIT", "0")))
+    parser.add_argument("--a4sqp-qp-iteration-limit", type=int,
+                        default=os.environ.get("A4SQP_QP_ITERATION_LIMIT"),
+                        help="Inherit A4SQP's QP iteration limit unless specified. Zero disables it.")
     parser.add_argument("--ipopt-max-iter", type=int)
     parser.add_argument("--ipopt-tol", type=float)
     parser.add_argument("--ipopt-hessian", default="limited-memory")
@@ -546,7 +548,8 @@ def main(argv: list[str]) -> int:
     env["A4SQP_HESS_REG"] = str(args.a4sqp_hess_reg)
     env["A4SQP_BOUND_PUSH"] = str(args.a4sqp_bound_push)
     env["A4SQP_QP_TIME_LIMIT"] = str(args.a4sqp_qp_time_limit)
-    env["A4SQP_QP_ITERATION_LIMIT"] = str(args.a4sqp_qp_iteration_limit)
+    if args.a4sqp_qp_iteration_limit is not None:
+        env["A4SQP_QP_ITERATION_LIMIT"] = str(args.a4sqp_qp_iteration_limit)
     env["IPOPTC_MAX_ITER"] = str(args.ipopt_max_iter if args.ipopt_max_iter is not None else args.max_iter)
     env["IPOPTC_TOL"] = str(args.ipopt_tol if args.ipopt_tol is not None else args.tol)
     env["IPOPTC_HESSIAN"] = args.ipopt_hessian

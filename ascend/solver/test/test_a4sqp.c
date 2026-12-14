@@ -3074,6 +3074,65 @@ static double continuation_profile_gradient(double v){
 	return 1.3*cosh(v)*(2*(a+b*z-2)*b+2*z*(z*z-1.2)+.15*(.3*z-.2)+2*z);
 }
 
+static void test_a4sqp_lsq_auto(void){
+	typedef struct A4SqpLsqPlan (*plan_fn)(const struct A4SqpLsqProblem *,const char *,int,int,int,int);
+	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	plan_fn plan = (plan_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_plan");
+	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(plan);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
+	struct A4SqpLsqProblem p = {.n_var=3,.n_res=1000,.eval_objective_hessian=&newton_hessian};
+	struct A4SqpLsqPlan automatic = plan(&p,"AUTO",1,1,200,0);
+	CU_ASSERT_EQUAL(automatic.first_limit,20);
+	CU_ASSERT_EQUAL(automatic.budget,200);
+	CU_ASSERT_EQUAL(automatic.discover,plan(&p,"EXACT_LAGRANGIAN",1,1,200,0).discover);
+	CU_ASSERT_FALSE(plan(&p,"BFGS",1,1,200,0).discover);
+	CU_ASSERT_FALSE(plan(&p,"AUTO",1,0,200,0).discover);
+	p.eval_objective_hessian = NULL;
+	CU_ASSERT_FALSE(plan(&p,"AUTO",1,1,200,0).discover);
+	p.eval_objective_hessian = &newton_hessian;
+	CU_ASSERT_EQUAL(plan(&p,"AUTO",0,1,200,0).first_limit,200);
+	CU_ASSERT_EQUAL(plan(&p,"AUTO",1,1,200,13).first_limit,13);
+	double upper[] = {0.5,1.0,1.0};
+	p.x_upper = upper;
+	CU_ASSERT_FALSE(plan(&p,"AUTO",1,1,200,0).discover);
+	p.x_upper = NULL;
+	p.n_res = 999;
+	CU_ASSERT_FALSE(plan(&p,"AUTO",1,1,200,0).discover);
+
+	struct workspace_case ctx = {0};
+	struct A4SqpLsqProblem box = {.n_var=1,.n_res=1,.userdata=&ctx,.x_upper=upper,
+		.eval_residuals=&workspace_residual,.eval_jacobian_row=&workspace_row};
+	struct A4SqpLsqOptions opt = {.mode=A4SQP_LSQ_MODE_LM};
+	struct A4SqpLsqStats stats;
+	double x = 1.0;
+	CU_ASSERT_EQUAL(solve(&box,&opt,&x,&stats),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_EQUAL(x,0.5);
+	CU_ASSERT_EQUAL(stats.grad_inf,0);
+	/* At the opposite bound the same gradient points into the feasible box. */
+	box.x_lower = upper;
+	box.x_upper = NULL;
+	CU_ASSERT_EQUAL(solve(&box,&opt,&x,&stats),A4SQP_LSQ_SOLVED);
+	CU_ASSERT_DOUBLE_EQUAL(x,1.0,1e-6);
+	CU_ASSERT_TRUE(stats.iterations > 0);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_auto_bounded","sim_auto_bounded"),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_auto_balance","sim_auto_balance"),0);
+}
+
+static double inconsistent_objective_gradient(void *data, const double *x){
+	(void)data;
+	(void)x;
+	return 1.0;
+}
+
 static void test_a4sqp_lsq_continuation(void){
 	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
 		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
@@ -3136,6 +3195,23 @@ static void test_a4sqp_lsq_continuation(void){
 	double f = r*r+1.5*(b-1)*(b-1)+2*(a-1)*(a-1)
 		+.5*(z*z-1.2)*(z*z-1.2)+.25*(.3*z-.2)*(.3*z-.2);
 	CU_ASSERT_DOUBLE_EQUAL(stats.objective,f,1e-14);
+	/* An improving trial that fails the full gradient check must not
+	 * replace the LM endpoint. Its iterations still count. */
+	typedef enum A4SqpLsqStatus (*retry_fn)(const struct A4SqpLsqProblem *,
+		struct A4SqpLsqOptions,int,double *,double *,enum A4SqpLsqStatus *,
+		struct A4SqpLsqStats *,double (*)(void *,const double *));
+	retry_fn retry = (retry_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_retry_continuation");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(retry);
+	double start[] = {0,1.3,0}, incumbent[] = {1,2,3};
+	struct A4SqpLsqStats lm = {.iterations=20,.objective=100,.grad_inf=5};
+	enum A4SqpLsqStatus stopped = A4SQP_LSQ_MAX_ITER;
+	CU_ASSERT_EQUAL(retry(&problem,opt,200,start,incumbent,&stopped,&lm,
+		&inconsistent_objective_gradient),A4SQP_LSQ_LINEAR_ERROR);
+	CU_ASSERT_EQUAL(stopped,A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT(lm.iterations > 20 && lm.iterations <= 200);
+	CU_ASSERT_EQUAL(lm.objective,100);
+	CU_ASSERT_EQUAL(lm.grad_inf,5);
+	for(int j=0; j<3; ++j)CU_ASSERT_EQUAL(incumbent[j],j+1);
 	ctx.fail_hessian = 1;
 	CU_ASSERT_EQUAL(solve(&problem,&opt,x,&stats),A4SQP_LSQ_SOLVED);
 	CU_ASSERT_EQUAL(stats.iterations,0);
@@ -3162,6 +3238,8 @@ static void test_a4sqp_lsq_continuation(void){
 
 	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
 		"lsq_continuation_dependent","sim_lsq_continuation"),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_auto_continuation","sim_lsq_auto_continuation"),0);
 }
 
 static void test_a4sqp_projected_newton_native(void){
@@ -3368,6 +3446,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_lsq_progress_error) \
 	T(a4sqp_projected_newton_step) \
 	T(a4sqp_projected_newton_native) \
+	T(a4sqp_lsq_auto) \
 	T(a4sqp_lsq_continuation) \
 	T(a4sqp_lsq_projected_solve) \
 	T(a4sqp_bt10_solve) \
