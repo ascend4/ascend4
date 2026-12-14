@@ -130,6 +130,7 @@ static int prepare(IntegratorSystem *sys, struct IdaSensitivity *s, long i0, lon
 			return 1;
 		}
 		s->columns[j] = (struct Column){PARAMETER, k};
+		s->result->input_values[k] = var_value(s->variables[j]);
 		s->scale[k] = ida_sens_scale(s->variables[j]);
 	}
 	for(int k = 0; k < q->n_initial; ++k){
@@ -144,6 +145,7 @@ static int prepare(IntegratorSystem *sys, struct IdaSensitivity *s, long i0, lon
 				return 1;
 			}
 		}
+		s->result->input_values[q->n_parameters + k] = var_value(sys->y[i]);
 		s->scale[q->n_parameters + k] = ida_sens_scale(sys->y[i]);
 	}
 	for(int i = 0; i < q->n_outputs; ++i){
@@ -181,7 +183,6 @@ cleanup:
 	ASC_FREE(s.guard_peak);
 	ASC_FREE(s.variables);
 	ASC_FREE(s.tangent);
-	ASC_FREE(s.before);
 	ASC_FREE(s.columns);
 	ASC_FREE(s.outputs);
 	ASC_FREE(s.scale);
@@ -412,6 +413,7 @@ int ida_sens_sample(IntegratorSystem *sys, void *mem, unsigned long sample, real
 	double *value = r->values + (size_t)sample * r->n_outputs * r->n_inputs;
 	for(int j = 0; j < r->n_outputs; ++j){
 		int m = s->outputs[j];
+		r->output_values[(size_t)sample * r->n_outputs + j] = var_value(s->variables[m]);
 		struct Column c = s->columns[m];
 		for(int k = 0; k < r->n_inputs; ++k){
 			/* Real memory is held constant between crossings and starts

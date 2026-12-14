@@ -112,11 +112,14 @@ static IntegratorSensitivityEvent *new_event(struct IdaSensitivity *s){
 	*e = (IntegratorSensitivityEvent){0};
 	size_t size = (size_t)r->n_inputs * r->n_outputs;
 	e->dt = ASC_NEW_ARRAY(double, r->n_inputs);
+	e->outputs_before = ASC_NEW_ARRAY(double, r->n_outputs);
+	e->outputs_after = ASC_NEW_ARRAY(double, r->n_outputs);
 	e->event_before = ASC_NEW_ARRAY(double, size);
 	e->event_after = ASC_NEW_ARRAY(double, size);
 	e->limit_before = ASC_NEW_ARRAY(double, size);
 	e->limit_after = ASC_NEW_ARRAY(double, size);
-	if(!e->dt || !e->event_before || !e->event_after || !e->limit_before || !e->limit_after) return NULL;
+	if(!e->dt || !e->outputs_before || !e->outputs_after || !e->event_before
+			|| !e->event_after || !e->limit_before || !e->limit_after) return NULL;
 	return e;
 }
 
@@ -384,10 +387,9 @@ int ida_sens_enter(IntegratorSystem *sys, void *mem, realtype t, const int *root
 	if(!s->tangent){
 		if((size_t)s->n_vars > SIZE_MAX / sizeof(double) / (ns + 1)) return 1;
 		s->tangent = ASC_NEW_ARRAY_CLEAR(double, (size_t)s->n_vars * (ns + 1));
-		s->before = ASC_NEW_ARRAY(double, r->n_outputs);
 		s->pre = ASC_NEW_ARRAY_CLEAR(double *, s->n_vars);
 		s->pairs = ASC_NEW_ARRAY_CLEAR(int, s->n_master);
-		if(!s->tangent || !s->before || !s->pre || !s->pairs) return 1;
+		if(!s->tangent || !s->pre || !s->pairs) return 1;
 		for(int i = 0; i < sys->n_y; ++i){
 			if(!sys->ydot[i]) continue;
 			s->pairs[var_mindex(sys->y[i])] = var_mindex(sys->ydot[i]) + 1;
@@ -419,7 +421,7 @@ int ida_sens_enter(IntegratorSystem *sys, void *mem, realtype t, const int *root
 	if(project(sys) || crossing(sys, root, roots[root], e)) return 1;
 	for(int i = 0; !s->release && i < r->n_outputs; ++i){
 		struct var_variable *out = s->variables[s->outputs[i]];
-		s->before[i] = var_value(out);
+		e->outputs_before[i] = var_value(out);
 		memcpy(e->limit_before + (size_t)i * ns, ida_sens_row(s, s->outputs[i]), ns * sizeof(double));
 	}
 	/* Transport all rows to the moving root before evaluating any actions. */
@@ -561,6 +563,7 @@ int ida_sens_leave(IntegratorSystem *sys, void *mem, int reconfigured){
 	if(!reconfigured){
 		if(s->release) return 0;
 		size_t bytes = (size_t)r->n_outputs * ns * sizeof(double);
+		memcpy(e->outputs_after, e->outputs_before, r->n_outputs * sizeof(double));
 		memcpy(e->limit_after, e->limit_before, bytes);
 		memcpy(e->event_after, e->event_before, bytes);
 	}else{
@@ -570,7 +573,8 @@ int ida_sens_leave(IntegratorSystem *sys, void *mem, int reconfigured){
 		for(int i = 0; i < r->n_outputs; ++i){
 			struct var_variable *out = s->variables[s->outputs[i]];
 			double *row = ida_sens_row(s, s->outputs[i]);
-			if(!roundoff_equal(s->before[i], var_value(out))) jump = 1;
+			e->outputs_after[i] = var_value(out);
+			if(!roundoff_equal(e->outputs_before[i], e->outputs_after[i])) jump = 1;
 			for(int k = 0; k < ns; ++k){
 				size_t j = (size_t)i * ns + k;
 				e->event_after[j] = row[k];

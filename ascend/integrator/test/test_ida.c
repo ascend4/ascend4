@@ -2197,12 +2197,17 @@ static void forward_decay(int initial){
 	IntegratorSensitivityResult *r = integrator_solve_forward(sys, 0, 4, &q);
 	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
 	CU_ASSERT_FATAL(r->n_samples == 5 && r->n_outputs == 2 && r->n_inputs == 3);
+	CU_ASSERT_DOUBLE_EQUAL(r->input_values[0], 3, 0);
+	CU_ASSERT_DOUBLE_EQUAL(r->input_values[1], 1.5, 0);
+	CU_ASSERT_DOUBLE_EQUAL(r->input_values[2], initial ? 1.25 : 1.5625, 0);
 	for(int i = 0; i < 5; ++i){
 		double t = 0.25 * i, e = exp(-2*t), y = 1.5625 * e;
 		double dxdk = -t * y / 1.5, dxdm = 2 * t * y / 1.5;
 		double dxdu = initial ? 2.5 * e : e;
 		double *a = r->values + 6 * i;
 		CU_ASSERT_DOUBLE_EQUAL(r->times[i], t, 1e-14);
+		CU_ASSERT_DOUBLE_EQUAL(r->output_values[2*i], 3*y, 2e-7);
+		CU_ASSERT_DOUBLE_EQUAL(r->output_values[2*i+1], y, 2e-7);
 		CU_ASSERT_DOUBLE_EQUAL(a[0], y + 3 * dxdk, 2e-7);
 		CU_ASSERT_DOUBLE_EQUAL(a[1], 3 * dxdm, 2e-7);
 		CU_ASSERT_DOUBLE_EQUAL(a[2], 3 * dxdu, 2e-7);
@@ -2273,6 +2278,8 @@ static void test_forward_rejections(void){
 	CU_ASSERT_FATAL(r->n_samples == 3);
 	CU_ASSERT_DOUBLE_EQUAL(r->times[0], 0.25, 1e-14);
 	CU_ASSERT_DOUBLE_EQUAL(r->times[2], 0.75, 1e-14);
+	CU_ASSERT_DOUBLE_EQUAL(r->output_values[0], 1, 1e-14);
+	CU_ASSERT_DOUBLE_EQUAL(r->output_values[2], exp(-1), 2e-7);
 	CU_ASSERT_DOUBLE_EQUAL(r->values[2], -exp(-1) / 3, 2e-7);
 	integrator_free_sensitivities(r);
 	CU_ASSERT_PTR_NULL(integrator_ida_enginedata(sys)->sens);
@@ -2305,6 +2312,7 @@ static void test_forward_boundary(void){
 	CU_ASSERT_DOUBLE_EQUAL(e->dt[1], 0.5, 1e-9);
 	CU_ASSERT_DOUBLE_EQUAL(e->dt[2], -0.5, 1e-9);
 	CU_ASSERT(e->ambiguous_sample && r->sample_events[2] == 0);
+	CU_ASSERT_DOUBLE_EQUAL(r->output_values[2], 1, 1e-9);
 	CU_ASSERT(isnan(r->values[6]));
 	CU_ASSERT_DOUBLE_EQUAL(e->limit_before[1], 0, 1e-9);
 	CU_ASSERT_DOUBLE_EQUAL(e->limit_after[1], -1, 1e-9);
@@ -2332,6 +2340,8 @@ static void test_forward_probe(void){
 	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
 	CU_ASSERT_FATAL(r->n_events == 1);
 	CU_ASSERT_DOUBLE_EQUAL(r->events[0].time, log(2), 1e-7);
+	CU_ASSERT_DOUBLE_EQUAL(r->events[0].outputs_before[0], 2, 1e-7);
+	CU_ASSERT_DOUBLE_EQUAL(r->events[0].outputs_after[0], 1.5, 1e-7);
 	CU_ASSERT_DOUBLE_EQUAL(r->events[0].dt[1], -1-log(2), 1e-7);
 	CU_ASSERT_DOUBLE_EQUAL(r->events[0].event_after[3], 2, 1e-7);
 	double h = 0.375 * exp(2);
@@ -2442,6 +2452,11 @@ static void test_forward_rebound(void){
 		CU_ASSERT(hit->actions[0].iteration < hit->actions[1].iteration);
 		CU_ASSERT(top->n_actions == 0);
 		CU_ASSERT_DOUBLE_EQUAL(hit->time, t, 1e-8);
+		CU_ASSERT_DOUBLE_EQUAL(hit->outputs_before[1], -v/e, 2e-6);
+		CU_ASSERT_DOUBLE_EQUAL(hit->outputs_after[1], v, 2e-6);
+		CU_ASSERT_DOUBLE_EQUAL(hit->outputs_after[2], t, 1e-8);
+		CU_ASSERT_DOUBLE_EQUAL(top->outputs_before[2], t, 1e-8);
+		CU_ASSERT_DOUBLE_EQUAL(top->outputs_after[2], t, 1e-8);
 		CU_ASSERT_DOUBLE_EQUAL(hit->dt[0], dt, 2e-6);
 		CU_ASSERT_DOUBLE_EQUAL(hit->dt[1], t/3, 2e-6);
 		CU_ASSERT_DOUBLE_EQUAL(hit->event_after[2], dv, 2e-6);

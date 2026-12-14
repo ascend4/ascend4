@@ -32,7 +32,7 @@ struct IdaSensitivity {
 	struct var_variable **variables;
 	/* During an event each row holds all input directions, followed by
 	   the time direction. Values are indexed independently of IDA order. */
-	double *tangent, *before;
+	double *tangent;
 	double **pre; /**< Saved rows for real targets written in this batch. */
 	int *pairs; /**< Original derivative index plus one for each differential state. */
 	int n_diff, in_event, iteration, action_capacity, event_capacity;

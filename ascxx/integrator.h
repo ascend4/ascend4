@@ -41,16 +41,22 @@ const int IDA = INTEG_IDA;
 #include "integratorreporter.h"
 #include "variable.h"
 
-/** Sampled Jacobians in base units. Copies share an immutable result whose
+/** Sampled values and Jacobians in base units. Copies share an immutable result whose
     lifetime is independent of the model, reporter and integrator. */
 class ForwardSensitivities{
 	friend class Integrator;
 	std::shared_ptr<IntegratorSensitivityResult> result;
 	explicit ForwardSensitivities(IntegratorSensitivityResult *);
+	void checkSample(long sample) const;
 	const IntegratorSensitivityEvent &eventAt(long event) const;
 	std::vector<std::vector<double> > matrix(const double *values) const;
 public:
 	std::vector<double> getTimes() const;
+	/** Fixed parameters followed by independent initial values at solve entry. */
+	std::vector<double> getInputValues() const;
+	/** Requested output values, including at a moving discontinuity. */
+	std::vector<double> getOutputValues(long sample) const;
+	bool isSampleAmbiguous(long sample) const;
 	std::vector<std::vector<double> > getMatrix(long sample) const;
 	int getSampleEvent(long sample) const;
 	int getNumEvents() const;
@@ -63,6 +69,7 @@ public:
 	/** Zero-based event iteration for each target in getEventActions. */
 	std::vector<int> getEventActionIterations(long event) const;
 	std::vector<double> getEventTimeDerivatives(long event) const;
+	std::vector<double> getEventOutputValues(long event, bool after) const;
 	/** Follow the moving event, before or after the complete transition. */
 	std::vector<std::vector<double> > getEventMatrix(long event, bool after) const;
 	/** Limit of the fixed-time sensitivities on the specified side. */

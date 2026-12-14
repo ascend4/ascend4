@@ -279,12 +279,14 @@ typedef struct IntegratorSensitivityEvent{
   int n_actions;
   IntegratorSensitivityAction *actions;
   int ambiguous_sample; /**< No common fixed-time derivative at this crossing. */
+  double *outputs_before, *outputs_after; /**< Incoming and settled values in request order. */
 } IntegratorSensitivityEvent;
 
-/** Each sample has an n_outputs by n_inputs row-major Jacobian, in ASCEND
-    base units. The first sample contains derivatives of the consistent
-    initial values. An ambiguous sample contains NaNs. Use the corresponding
-    event matrices instead. No model or engine pointers are retained. */
+/** Each requested sample has its output values and an n_outputs by n_inputs
+    row-major Jacobian, all in ASCEND base units. The first sample follows
+    consistent initialization. At an ambiguous sample only the Jacobian
+    contains NaNs. Use the corresponding event limits in that case.
+    No model or engine pointers are retained. */
 typedef struct IntegratorSensitivityResult{
   unsigned long n_samples;
   int n_inputs, n_outputs;
@@ -293,6 +295,8 @@ typedef struct IntegratorSensitivityResult{
   int *sample_events; /**< Zero-based event index, or -1 away from a root. */
   int n_events;
   IntegratorSensitivityEvent *events;
+  double *input_values; /**< Fixed inputs followed by prescribed starting values. */
+  double *output_values; /**< output_values[sample * n_outputs + output] */
 } IntegratorSensitivityResult;
 
 typedef int IntegratorSolveForwardFn(struct IntegratorSystemStruct *, long, long,

@@ -217,17 +217,35 @@ ForwardSensitivities::getTimes() const{
 	return vector<double>(result->times, result->times + result->n_samples);
 }
 
-int ForwardSensitivities::getSampleEvent(long sample) const{
+vector<double> ForwardSensitivities::getInputValues() const{
+	return vector<double>(result->input_values, result->input_values + result->n_inputs);
+}
+
+void ForwardSensitivities::checkSample(long sample) const{
 	if(sample < 0 || (unsigned long)sample >= result->n_samples){
 		throw range_error("Invalid sensitivity sample index");
 	}
+}
+
+vector<double> ForwardSensitivities::getOutputValues(long sample) const{
+	checkSample(sample);
+	const double *row = result->output_values + (size_t)sample * result->n_outputs;
+	return vector<double>(row, row + result->n_outputs);
+}
+
+int ForwardSensitivities::getSampleEvent(long sample) const{
+	checkSample(sample);
 	return result->sample_events[sample];
+}
+
+bool ForwardSensitivities::isSampleAmbiguous(long sample) const{
+	int event = getSampleEvent(sample);
+	return event >= 0 && eventAt(event).ambiguous_sample;
 }
 
 vector<vector<double> >
 ForwardSensitivities::getMatrix(long sample) const{
-	int event = getSampleEvent(sample);
-	if(event >= 0 && eventAt(event).ambiguous_sample){
+	if(isSampleAmbiguous(sample)){
 		throw runtime_error("Ambiguous fixed-time sensitivity at a moving event. Use getEventLimit or getEventMatrix");
 	}
 	return matrix(result->values + (size_t)sample * result->n_outputs * result->n_inputs);
@@ -285,6 +303,12 @@ vector<int> ForwardSensitivities::getEventActionIterations(long event) const{
 vector<double> ForwardSensitivities::getEventTimeDerivatives(long event) const{
 	const double *dt = eventAt(event).dt;
 	return vector<double>(dt, dt + result->n_inputs);
+}
+
+vector<double> ForwardSensitivities::getEventOutputValues(long event, bool after) const{
+	const auto &e = eventAt(event);
+	const double *values = after ? e.outputs_after : e.outputs_before;
+	return vector<double>(values, values + result->n_outputs);
 }
 
 vector<vector<double> >

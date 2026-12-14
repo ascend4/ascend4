@@ -1408,12 +1408,14 @@ static int ida_emit_interpolated_samples(IntegratorSystem *integ, void *mem,
 			ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to interpolate IDA state at t = %g", t);
 			return 1;
 		}
+		/* Capture outputs from the same installed state as the reporter, even
+		   when one accepted IDA step spans several requested samples. */
+		ida_install_state(integ, t, y, yp);
 #ifdef ASC_IDA_USE_IDAS
 		if(integrator_ida_enginedata(integ)->sens && ida_sens_sample(integ, mem, *next - start, t)){
 			return 1;
 		}
 #endif
-		ida_install_state(integ, t, y, yp);
 		integ->currentstep = *next - start;
 		ida_hybrid_trace(integ, "before_final_output", t);
 		integrator_output_write(integ);

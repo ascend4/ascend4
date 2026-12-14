@@ -120,6 +120,7 @@ class IdaSensitivities(unittest.TestCase):
                 self.assertAlmostEqual(z, 3 * exact, delta=1e-8)
                 values[t] = (x, xp, z)
                 if forward:
+                    self.assertEqual(tuple(result.getOutputValues(i)), (x, z))
                     (sx,), (sz,) = result.getMatrix(i)
                     dx = -(t - 2) * exact / 1.5
                     self.assertAlmostEqual(sx, dx, delta=1e-8)
@@ -223,6 +224,9 @@ class IdaSensitivities(unittest.TestCase):
             self.assertRow(result.getEventMatrix(0, side)[0], [0, 1, 0])
         self.assertEqual(result.getSampleEvent(2), 0)
         self.assertEqual(result.getSampleEvent(1), -1)
+        self.assertTrue(result.isSampleAmbiguous(2))
+        self.assertFalse(result.isSampleAmbiguous(1))
+        self.assertRow(result.getOutputValues(2), [1])
         with self.assertRaisesRegex(RuntimeError, "moving event"):
             result.getMatrix(2)
         for bad in (-1, 1):
@@ -294,6 +298,11 @@ class IdaSensitivities(unittest.TestCase):
             result = integ.solveWithSensitivities(params, [m.x], [m.x])
             self.assertEqual(result.getNumEvents(), 1)
             self.assertAlmostEqual(reporter.rows[-1][2], 2.671875)
+            self.assertRow(result.getEventOutputValues(0, False), [1.25])
+            self.assertRow(result.getEventOutputValues(0, True), [1.671875])
+            self.assertEqual(result.isSampleAmbiguous(2), not scheduled)
+            self.assertRow(result.getOutputValues(2), [1.25])
+            self.assertRow(result.getOutputValues(4), [2.671875])
             if scheduled:
                 self.assertRow(result.getEventTimeDerivatives(0), [0, 0, 0])
                 self.assertRow(result.getMatrix(2)[0], [0.5, 0, 1])
@@ -436,6 +445,8 @@ class IdaSensitivities(unittest.TestCase):
                 if not integ.hasForwardSensitivities():
                     continue
                 result = integ.solveWithSensitivities([m.a, m.c, m.r], outputs, [m.x])
+                self.assertRow(result.getOutputValues(4), [10.5, 32.5, 0.9375, 1.5, 7.0625])
+                self.assertRow(result.getEventOutputValues(0, True)[2:], [0.9375, 1.5, 7.0625])
                 self.assertEqual(list(result.getEventActions(0)), ["held", "old", "x", "latched", "seen", "x"])
                 self.assertEqual(list(result.getEventActionIterations(0)), [0, 0, 0, 0, 1, 1])
                 self.assertRow(result.getEventMatrix(0, True)[0], [3, 13, 7, 6])
@@ -709,12 +720,23 @@ class IdaSensitivities(unittest.TestCase):
         for index in (-1, 5):
             with self.assertRaises(IndexError):
                 result.getMatrix(index)
+            with self.assertRaises(IndexError):
+                result.getOutputValues(index)
+            with self.assertRaises(IndexError):
+                result.isSampleAmbiguous(index)
+        with self.assertRaises(IndexError):
+            result.getEventOutputValues(0, False)
         self.assertAlmostEqual(result.getMatrix(0)[0][0], 1.5625, delta=1e-8)
         self.assertAlmostEqual(result.getMatrix(2)[0][0], 0, delta=1e-8)
         m.t.setRealValue(0)
         m.x.setRealValue(2)
         second = integ.solveWithSensitivities([], [m.x], [m.x])
         del reporter, integ
+        self.assertEqual(list(result.getInputValues()), [3, 1.5625])
+        self.assertEqual(list(second.getInputValues()), [2])
+        self.assertRow(result.getOutputValues(0), [3 * 1.5625, 1.5625])
+        self.assertRow(second.getOutputValues(4), [2 * math.exp(-2)])
+        self.assertRow(result.getOutputValues(4), [3 * 1.5625 * math.exp(-2), 1.5625 * math.exp(-2)])
         self.assertAlmostEqual(second.getMatrix(4)[0][0], math.exp(-2), delta=1e-8)
         self.assertAlmostEqual(result.getMatrix(4)[0][1], 3 * math.exp(-2), delta=1e-8)
 

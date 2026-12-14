@@ -2153,9 +2153,13 @@ void integrator_free_sensitivities(IntegratorSensitivityResult *r){
 		ASC_FREE(e->limit_after);
 		ASC_FREE(e->event_before);
 		ASC_FREE(e->event_after);
+		ASC_FREE(e->outputs_before);
+		ASC_FREE(e->outputs_after);
 	}
 	ASC_FREE(r->events);
 	ASC_FREE(r->sample_events);
+	ASC_FREE(r->input_values);
+	ASC_FREE(r->output_values);
 	ASC_FREE(r->values);
 	ASC_FREE(r->times);
 	ASC_FREE(r);
@@ -2190,9 +2194,12 @@ IntegratorSensitivityResult *integrator_solve_forward(IntegratorSystem *sys,
 	r->n_inputs = (int)inputs;
 	r->n_outputs = q->n_outputs;
 	r->times = ASC_NEW_ARRAY(double, samples);
+	r->input_values = ASC_NEW_ARRAY(double, inputs);
+	r->output_values = ASC_NEW_ARRAY(double, samples * q->n_outputs);
 	r->values = ASC_NEW_ARRAY(double, samples * inputs * q->n_outputs);
 	r->sample_events = ASC_NEW_ARRAY(int, samples);
-	if(!r->times || !r->values || !r->sample_events || sys->solve_forward(sys, i0, i1, q, r)){
+	if(!r->times || !r->input_values || !r->output_values || !r->values || !r->sample_events
+			|| sys->solve_forward(sys, i0, i1, q, r)){
 		integrator_free_sensitivities(r);
 		return NULL;
 	}
