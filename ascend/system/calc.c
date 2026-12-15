@@ -34,8 +34,7 @@
 #include <ascend/general/mem.h>
 
 #include <ascend/general/panic.h>
-#include <ascend/compiler/functype.h>
-
+#include <ascend/compiler/safe.h>
 #include <ascend/compiler/func.h>
 #include "calc.h"
 
@@ -43,30 +42,6 @@
 
 int32 calc_ok = TRUE;
 boolean calc_print_errors = TRUE;
-
-static real64 rec_1_p_sqr_Dn(real64 x, int n)
-/**
- ***  Calculates n-th derivative of 1/(1+x^2).
- **/
-{
-   /* g[n](x) = -1/(1+x^2) * (n*(n-1)*g[n-2](x) + 2*n*x*g[n-1](x))
-      where g[n] := n-th derivative of 1/(1+x^2). */
-   int k;
-   real64 prev[3],val;   /* prev[j] := g[k-j](x), val = g[0](x) */
-
-   prev[2] = val = 1.0/(1.0 + calc_sqr_D0(x));
-   if( n==0 )
-      return(val);
-   prev[1] = -2.0*x*val*val;   /* first derivative */
-   for( k=2 ; k<=n ; ++k ) {
-      prev[0] = -val*(calc_mul_D0((double)(k*(k-1)),prev[2]) +
-		      calc_mul_D0(2*k*x,prev[1]));
-      prev[2] = prev[1];
-      prev[1] = prev[0];
-   }
-
-   return(prev[1]);
-}
 
 static real64 *alloc_poly(int order)
 /**
@@ -128,35 +103,6 @@ static real64 exp_msqr_Dn(real64 x, int n)
    return( calc_poly(poly,n,x,x2) );
 }
 #endif
-
-static real64 sqrt_rec_1_m_sqr_Dn(real64 x, int n)
-/**
- ***  Calculates n-th derivative of (1-x^2)^-.5
- **/
-{
-   /**
-    ***  n-th derivative of (1-x^2)^-.5 = f[n](x) * (1-x^2)^-(n+.5), where
-    ***  f[n] is an n-degree polynominal of definite parity satisfying
-    ***  f[0] = 1 and f[n+1](x) = f[n]'(x)*(1+x^2) + (2n+1)*x*f[n](x).
-    **/
-
-   int k,r;
-   real64 x2;
-   real64 *poly;
-   x2 = calc_sqr_D0(x);
-   poly = alloc_poly(n);
-
-   poly[0] = calc_rec(calc_upower(calc_sqrt_D0(1.0-x2),2*n+1));
-   for( k=0 ; k<n ; ++k ) {   /* Calculate f[k+1] from f[k] */
-      poly[k+1] = 0.0;
-      for( r=k ; r >= 1 ; r -= 2 )
-         poly[r-1] = (double)r * poly[r];
-      for( r=k ; r >= 0 ; r -= 2 )
-         poly[r+1] += (double)(r+2*k+1) * poly[r];
-   }
-   return( calc_poly(poly,n,x,x2) );
-}
-
 
 real64 calc_upower(real64 x, unsigned n)
 {
@@ -309,71 +255,48 @@ int calc_is_int(real64 x)
 }
 
 
-real64 calc_tan_D0(real64 x)
+/* The compiler returns a status for each call. The legacy calc_ok flag
+   covers a whole expression, so a later cos(0) must leave the failure
+   from arctanh(1) visible to the caller. */
+static real64 calc_trig_result(const char *name, real64 x, enum safe_err err, real64 value)
 {
-   return( calc_div_D0( sin(x) , cos(x) ) );
-}
-
-real64 calc_arcsin_D0(real64 x)
-{
-   if( x < -1.0 || 1.0 < x ) {
-      real64 bogus = 0.0;
-      if( calc_print_errors ) {
-	 FPRINTF(stderr,"ERROR:  (calc) calc_arcsin_D0\n");
-	 FPRINTF(stderr,"        Function arcsin is undefined at %g.\n",x);
-	 FPRINTF(stderr,"        Returning %g.\n",bogus);
-      }
+   if(err != safe_ok){
       calc_ok = FALSE;
-      return(bogus);
-   }
-   return( asin(x) );
-}
-
-real64 calc_arccos_D0(real64 x)
-{
-   if( x < -1.0 || 1.0 < x ) {
-      real64 bogus = 0.0;
-      if( calc_print_errors ) {
-	 FPRINTF(stderr,"ERROR:  (calc) calc_arccos_D0\n");
-	 FPRINTF(stderr,"        Function arccos is undefined at %g.\n",x);
-	 FPRINTF(stderr,"        Returning %g.\n",bogus);
+      if(calc_print_errors){
+         FPRINTF(stderr,"ERROR:  (calc) %s %s at %g, returning %g.\n",name,
+                 err == safe_overflow ? "overflow" : "undefined",x,value);
       }
-      calc_ok = FALSE;
-      return(bogus);
    }
-   return( acos(x) );
+   return value;
 }
 
-real64 calc_arccosh_D0(real64 x)
+static real64 calc_trig(const char *name, real64 x, double (*eval)(double,enum safe_err *))
 {
-   if( x < 1.0 ) {
-      real64 bogus = 0.0;
-      if( calc_print_errors ) {
-	 FPRINTF(stderr,"ERROR:  (calc) calc_arccosh_D0\n");
-	 FPRINTF(stderr,"        Function arccosh is undefined at %g.\n",x);
-	 FPRINTF(stderr,"        Returning %g.\n",bogus);
-      }
-      calc_ok = FALSE;
-      return(bogus);
-   }
-
-   return( arccosh(x) );
+   enum safe_err err = safe_ok;
+   real64 value = eval(x,&err);
+   return calc_trig_result(name,x,err,value);
 }
 
-real64 calc_arctanh_D0(real64 x)
+static real64 calc_trig_Dn(const char *name, real64 x, int n,
+                           double (*eval)(double,int,enum safe_err *))
 {
-   if( x < -1.0 || 1.0 < x ) {
-      real64 bogus = 0.0;
-      if( calc_print_errors ) {
-	 FPRINTF(stderr,"ERROR:  (calc) calc_arctanh_D0\n");
-	 FPRINTF(stderr,"        Function arctanh is undefined at %g.\n",x);
-	 FPRINTF(stderr,"        Returning %g.\n",bogus);
-      }
-      calc_ok = FALSE;
-      return(bogus);
-   }
-   return( arctanh(x) );
+   enum safe_err err = safe_ok;
+   real64 value = eval(x,n,&err);
+   return calc_trig_result(name,x,err,value);
 }
+
+real64 calc_sin_D0(real64 x){ return calc_trig(__func__,x,safe_sin_D0); }
+real64 calc_sinh_D0(real64 x){ return calc_trig(__func__,x,safe_sinh_D0); }
+real64 calc_cos_D0(real64 x){ return calc_trig(__func__,x,safe_cos_D0); }
+real64 calc_cosh_D0(real64 x){ return calc_trig(__func__,x,safe_cosh_D0); }
+real64 calc_tan_D0(real64 x){ return calc_trig(__func__,x,safe_tan_D0); }
+real64 calc_tanh_D0(real64 x){ return calc_trig(__func__,x,safe_tanh_D0); }
+real64 calc_arcsin_D0(real64 x){ return calc_trig(__func__,x,safe_arcsin_D0); }
+real64 calc_arcsinh_D0(real64 x){ return calc_trig(__func__,x,safe_arcsinh_D0); }
+real64 calc_arccos_D0(real64 x){ return calc_trig(__func__,x,safe_arccos_D0); }
+real64 calc_arccosh_D0(real64 x){ return calc_trig(__func__,x,safe_arccosh_D0); }
+real64 calc_arctan_D0(real64 x){ return calc_trig(__func__,x,safe_arctan_D0); }
+real64 calc_arctanh_D0(real64 x){ return calc_trig(__func__,x,safe_arctanh_D0); }
 
 real64 calc_exp_D0(real64 x)
 {
@@ -426,31 +349,15 @@ real64 calc_sqrt_D0(real64 x)
    return(sqrt(x));
 }
 
-real64 calc_tan_D1(real64 x)
-{
-   x=cos(x);
-   return( calc_rec(calc_sqr_D0(x)) );
-}
-
-real64 calc_arcsin_D1(real64 x)
-{
-   return( calc_rec(calc_sqrt_D0(1.0 - calc_sqr_D0(x))) );
-}
-
-real64 calc_arccos_D1(real64 x)
-{
-   return( -calc_arcsin_D1(x) );
-}
-
-real64 calc_arccosh_D1(real64 x)
-{
-   return( calc_rec(calc_sqrt_D0(calc_sqr_D0(x) - 1.0)) );
-}
-
-real64 calc_arctanh_D1(real64 x)
-{
-   return( calc_rec(1.0 - calc_sqr_D0(x)) );
-}
+real64 calc_cos_D1(real64 x){ return calc_trig(__func__,x,safe_cos_D1); }
+real64 calc_tan_D1(real64 x){ return calc_trig(__func__,x,safe_tan_D1); }
+real64 calc_tanh_D1(real64 x){ return calc_trig(__func__,x,safe_tanh_D1); }
+real64 calc_arcsin_D1(real64 x){ return calc_trig(__func__,x,safe_arcsin_D1); }
+real64 calc_arcsinh_D1(real64 x){ return calc_trig(__func__,x,safe_arcsinh_D1); }
+real64 calc_arccos_D1(real64 x){ return calc_trig(__func__,x,safe_arccos_D1); }
+real64 calc_arccosh_D1(real64 x){ return calc_trig(__func__,x,safe_arccosh_D1); }
+real64 calc_arctan_D1(real64 x){ return calc_trig(__func__,x,safe_arctan_D1); }
+real64 calc_arctanh_D1(real64 x){ return calc_trig(__func__,x,safe_arctanh_D1); }
 
 #ifdef HAVE_ERF
 real64 calc_erf_D1(real64 x)
@@ -480,62 +387,15 @@ real64 calc_fabs_D1(real64 x)
    return( 1.0 );
 }
 
-real64 calc_tan_D2(real64 x)
-{
-   if( fabs(cos(x)) == 0.0 ) {
-      real64 bogus = BIGNUM;
-      if( calc_print_errors ) {
-         FPRINTF(stderr,"ERROR:  (calc) calc_tan_D2\n");
-         FPRINTF(stderr,"        Tan derivative infinite at %g.\n",x);
-         FPRINTF(stderr,"        Returning %g.\n",bogus);
-      }
-      calc_ok = FALSE;
-      return(bogus);
-   }
-   return dtan2(x);
-}
-
-real64 calc_arcsin_D2(real64 x)
-{
-   double t;
-   t = calc_rec(1.0 - calc_sqr_D0(x));
-   return( calc_mul_D0( calc_mul_D0(x,t) , calc_mul_D0(t,t) ) );
-}
-
-real64 calc_arccos_D2(real64 x)
-{
-   return( -calc_arcsin_D2(x) );
-}
-
-real64 calc_arccosh_D2(real64 x)
-{
-   if( fabs(x) <= 1.0 ) {
-      real64 bogus = -BIGNUM;
-      if( calc_print_errors ) {
-	 FPRINTF(stderr,"ERROR:  (calc) calc_arccosh_D2\n");
-	 FPRINTF(stderr,"        Arccosh undefined at %g.\n",x);
-	 FPRINTF(stderr,"        Returning %g.\n",bogus);
-      }
-      calc_ok = FALSE;
-      return(bogus);
-   }
-   return darccosh2(x);
-}
-
-real64 calc_arctanh_D2(real64 x)
-{
-   if( fabs(x) == 1.0 ) {
-      real64 bogus = BIGNUM;
-      if( calc_print_errors ) {
-	 FPRINTF(stderr,"ERROR:  (calc) calc_arctanh_D2\n");
-	 FPRINTF(stderr,"        Arctanh undefined at %g.\n",x);
-	 FPRINTF(stderr,"        Returning %g.\n",bogus);
-      }
-      calc_ok = FALSE;
-      return(bogus);
-   }
-   return( darctanh2(x) );
-}
+real64 calc_cos_D2(real64 x){ return calc_trig(__func__,x,safe_cos_D2); }
+real64 calc_tan_D2(real64 x){ return calc_trig(__func__,x,safe_tan_D2); }
+real64 calc_tanh_D2(real64 x){ return calc_trig(__func__,x,safe_tanh_D2); }
+real64 calc_arcsin_D2(real64 x){ return calc_trig(__func__,x,safe_arcsin_D2); }
+real64 calc_arcsinh_D2(real64 x){ return calc_trig(__func__,x,safe_arcsinh_D2); }
+real64 calc_arccos_D2(real64 x){ return calc_trig(__func__,x,safe_arccos_D2); }
+real64 calc_arccosh_D2(real64 x){ return calc_trig(__func__,x,safe_arccosh_D2); }
+real64 calc_arctan_D2(real64 x){ return calc_trig(__func__,x,safe_arctan_D2); }
+real64 calc_arctanh_D2(real64 x){ return calc_trig(__func__,x,safe_arctanh_D2); }
 
 #ifdef HAVE_ERF
 real64 calc_erf_D2(real64 x)
@@ -583,42 +443,27 @@ real64 calc_fabs_D2(real64 x)
 
 real64 calc_arcsin_Dn(real64 x, int n)
 {
-   return( n==0 ? calc_arcsin_D0(x) : sqrt_rec_1_m_sqr_Dn(x,n-1) );
+   return calc_trig_Dn(__func__,x,n,safe_arcsin_Dn);
 }
 
 real64 calc_arccos_Dn(real64 x, int n)
 {
-   return( n==0 ? calc_arccos_D0(x) : -sqrt_rec_1_m_sqr_Dn(x,n-1) );
+   return calc_trig_Dn(__func__,x,n,safe_arccos_Dn);
 }
 
 real64 calc_arctan_Dn(real64 x, int n)
 {
-   return( n==0 ? calc_arctan_D0(x) : rec_1_p_sqr_Dn(x,n-1) );
+   return calc_trig_Dn(__func__,x,n,safe_arctan_Dn);
 }
 
 real64 calc_cos_Dn(real64 x, int n)
 {
-   switch( n%4 ) {
-      case 0:
-         return( cos(x) );
-      case 1:
-         return( -sin(x) );
-      case 2:
-         return( -cos(x) );
-      case 3:
-         return( sin(x) );
-   }
-   if( calc_print_errors ) {
-      FPRINTF(stderr,"ERROR:  (calc) calc_cos_Dn\n");
-      FPRINTF(stderr,"        Unreachable point reached.\n");
-   }
-   calc_ok = FALSE;
-   return 0.0;
+   return calc_trig_Dn(__func__,x,n,safe_cos_Dn);
 }
 
 real64 calc_sin_Dn(real64 x, int n)
 {
-   return( calc_cos_Dn(x,n+3) );
+   return calc_trig_Dn(__func__,x,n,safe_sin_Dn);
 }
 
 #ifdef HAVE_ERF
@@ -667,24 +512,9 @@ real64 calc_sqrt_Dn(real64 x, int n)
    return( b * calc_sqrt_D0(x) * calc_rec(calc_upower(x,n)) );
 }
 
-/*
- *  nth derivative of tan^k evaluated at x, where u=tan(x)
- *      k >= 0
- */
-static double tan_k_Dn(double u, int k, int n)
+real64 calc_tan_Dn(real64 x, int n)
 {
-   /* (tan^k)' = k * (tan^(k+1) + tan^(k-1)) */
-   if( n == 0 )
-      return( calc_upower(u,k) );
-   else if( k == 0 )
-      return( 0.0 );
-   else
-      return( k * (tan_k_Dn(u,k+1,n-1) + tan_k_Dn(u,k-1,n-1)) );
-}
-
-extern real64 calc_tan_Dn(real64 x, int n)
-{
-  return( tan_k_Dn(calc_tan_D0(x),1,n) );
+   return calc_trig_Dn(__func__,x,n,safe_tan_Dn);
 }
 
 /*

@@ -327,27 +327,17 @@ ASC_DLLSPEC Element* RelationEvaluateResidualGradientRev(CONST struct relation *
 	}
 
 
-	ReturnSweep(TapeList_get_active_tape(&tapes),length_lhs && length_rhs);
+	Element *tape = TapeList_get_active_tape(&tapes);
+	ReturnSweep(tape,length_lhs && length_rhs);
+	ASC_FREE(stacks);
 
-	if(stacks)
-		ASC_FREE(stacks);	
-	
-	if(!second_deriv && gradient!=NULL){
-		AccumulateAdjoints(TapeList_get_active_tape(&tapes),gradient);
-	
-// 		while(temp_element!=NULL){
-// 			temp_element=TapeList_get_active_tape(&tapes)->next;
-// 			ASC_FREE(TapeList_get_active_tape(&tapes));
-// 			TapeList_set_element(&tapes, temp_element);
-// 		}
-		RelationFreeADTape(temp_element);
-	}
-	else{
-		return TapeList_get_active_tape(&tapes);	
-	}
+	/* Summing the adjoints for each variable leaves them on the tape.
+	   A caller can use the gradient now and reuse the tape for H*v. */
+	if(gradient) AccumulateAdjoints(tape,gradient);
+	if(second_deriv || !gradient) return tape;
+	RelationFreeADTape(tape);
 	return NULL;
 }
-
 
 /*
 	Evaluation of residual and gradient. FPE-safe version.
@@ -586,24 +576,15 @@ ASC_DLLSPEC Element* RelationEvaluateResidualGradientRevSafe(CONST struct relati
 		}
 	}
 
-	ReturnSweepSafe(TapeList_get_active_tape(&tapes),length_lhs && length_rhs,serr);
+	Element *tape = TapeList_get_active_tape(&tapes);
+	ReturnSweepSafe(tape,length_lhs && length_rhs,serr);
+	ASC_FREE(stacks);
 
-	if(stacks)
-		ASC_FREE(stacks);
-	
-	if(!second_deriv && gradient!=NULL){	
-		AccumulateAdjointsSafe(TapeList_get_active_tape(&tapes),gradient,serr);
-		
-// 		while(temp_element!=NULL){
-// 			temp_element=TapeList_get_active_tape(&tapes)->next;
-// 			ASC_FREE(TapeList_get_active_tape(&tapes));
-// 			TapeList_set_element(&tapes, temp_element);
-// 		}
-		RelationFreeADTape(temp_element);
-	}
-	else{
-		return TapeList_get_active_tape(&tapes);
-	}	
+	/* As in the ordinary sweep, retaining the tape still permits
+	   collecting the gradient requested by the caller. */
+	if(gradient) AccumulateAdjointsSafe(tape,gradient,serr);
+	if(second_deriv || !gradient) return tape;
+	RelationFreeADTape(tape);
 	return NULL;
 }
 

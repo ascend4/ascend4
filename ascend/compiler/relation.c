@@ -379,11 +379,12 @@ static int SimplifyTBIsConstant(enum Expr_enum t)
 static int SimplifyTermBuf_Func(struct relation_term *arg,
 				struct relation_term *fn)
 {
+  const enum Func_enum id = FuncId(F_TERM(fn)->fptr);
   CONST dim_type *newdim=NULL;
   double rval;
   /* zero constants */
   if (ZEROTERM(arg)) {
-    switch(FuncId(F_TERM(fn)->fptr)) {
+    switch(id) {
     case F_LN:
     case F_LOG10:
     case F_ARCCOSH:
@@ -542,7 +543,7 @@ static int SimplifyTermBuf_Func(struct relation_term *arg,
     } else {
       rval = R_TERM(arg)->value;
     }
-    switch(FuncId(F_TERM(fn)->fptr)) {
+    switch(id) {
     /* things that take any trig arg, return dimensionless */
     case F_SIN:
     case F_COS:
@@ -568,11 +569,12 @@ static int SimplifyTermBuf_Func(struct relation_term *arg,
         return -1; /* dimensional incompatibility */
       }
       break; /* go to fixup */
-    /* things that take any exponentiable  arg, return dimensionless */
+    /* Both |sinh(x)| and cosh(x) grow like exp(|x|)/2. The factor
+       of two extends the finite range by log(2) beyond exp's limit. */
     case F_EXP:
     case F_SINH:
     case F_COSH:
-      if (fabs(rval) > F_LIM_EXP) return -1;
+      if (fabs(rval) > (id == F_EXP ? F_LIM_EXP : F_LIM_SINH_COSH)) return -1;
       /* fall through */
     /* things that take any arg, return dimensionless */
     case F_ARCSINH:

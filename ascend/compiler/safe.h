@@ -41,21 +41,18 @@
  *                04/94 - enhanced error messaging
  *                06/96 - dealiased and moved into compiler. BAA
  *
- *  Description:  Operations are provided for computing unary and binary
- *                functions.  First, second, and nth derivatives may
- *                also be computed for all of the functions featured.  A
- *                global boolean variable safe_ok, which is declared
- *                external so that it may be monitored from other
- *                modules, will be set to FALSE in the event of a
- *                calculation error.  Also, to suppress printing of error
- *                messages in the event of an error, set the global
- *                variable safe_print_errors to FALSE.
- *                The intent here is to provide safer (if slower)
- *                versions of math operations with our own little
- *                version of errno.
- *                At present, not all functions here are completely safe.
- *                It's floating point. Can they ever be?
  *  </pre>
+ *  Initialize an enum safe_err to safe_ok for each independent evaluation.
+ *  Pass its address to the operations in the expression and check the status
+ *  before using the result. A successful call leaves the status unchanged.
+ *
+ *  @par Trigonometric values and derivatives
+ *  All trigonometric functions require finite inputs. The real domains of
+ *  arcsin and arccos include both endpoints of [-1, 1]. The domain of
+ *  arccosh includes 1. At those endpoints the values exist but the first
+ *  and second derivatives are singular. Arctanh requires -1 < x < 1 for
+ *  the value and both derivatives. On a domain error or overflow the
+ *  trigonometric evaluators set the status and return a finite placeholder.
  *  @todo Complete documentation of compiler/safe.h.
  */
 
@@ -71,19 +68,8 @@
 	@{
 */
 
-/*extern int safe_print_errors;*/
-
 ASC_DLLSPEC void safe_error_to_stderr(enum safe_err *err);
-/**<
- *  The variable safe_err will be set to the appropriate value whenever
- *  an undefined numerical calculation is attempted.
- *  In this case, if the variable safe_print_errors is set to TRUE,
- *  a description of the error will be printed to stderr.
- *  In order to monitor errors effectively, it is
- *  the responsibility of the user to set the safe_err variable to safe_ok
- *  before calling any of the functions below.
- *  (it's our on silly version of errno...)
- */
+/**< Report the supplied status when evaluator diagnostics are enabled. */
 
 #define safe_ERF_COEF    1.1283791670955130   /**< = 2 / sqrt(PI) */
 #define safe_LOG10_COEF  0.4342944819032518   /**< = log10(e) = 1/ln(10) */

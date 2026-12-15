@@ -80,21 +80,21 @@ extern real64 calc_erf_inv(real64);                    /**< Compute inverse of e
 extern real64 calc_lnm_inv(real64);                    /**< Compute inverse of lnm */
 extern int calc_is_int(real64);                        /**< 0,1 ==> even/odd int, else ==> not an int. */
 
-/*  All of the following calc_XXXX_Di must resolve to C functions
- *  rather than macros because calc_func_Di takes the address of them.
- */
+/* Keep these names usable as function pointers. Former libm aliases
+ * now need exported wrappers so shared-library callers get the same
+ * domain and overflow checks as the compiler. */
 
-#define calc_sin_D0      sin              /**< Compute sin. */
-#define calc_sinh_D0     sinh             /**< Compute hyperbolic sin. */
-#define calc_cos_D0      cos              /**< Compute cos. */
-#define calc_cosh_D0     cosh             /**< Compute hyperbolic cos. */
+ASC_DLLSPEC real64 calc_sin_D0(real64 x);     /**< Compute sin. */
+ASC_DLLSPEC real64 calc_sinh_D0(real64 x);    /**< Compute hyperbolic sin. */
+ASC_DLLSPEC real64 calc_cos_D0(real64 x);     /**< Compute cos. */
+ASC_DLLSPEC real64 calc_cosh_D0(real64 x);    /**< Compute hyperbolic cos. */
 extern real64 calc_tan_D0(real64 x);      /**< Compute tan(x). */
-#define calc_tanh_D0     tanh             /**< Compute hyperbolic tan. */
+ASC_DLLSPEC real64 calc_tanh_D0(real64 x);    /**< Compute hyperbolic tan. */
 extern real64 calc_arcsin_D0(real64 x);   /**< Compute arcsin(x). */
-#define calc_arcsinh_D0  arcsinh          /**< Compute hyperbolic arcsin. */
+ASC_DLLSPEC real64 calc_arcsinh_D0(real64 x); /**< Compute hyperbolic arcsin. */
 extern real64 calc_arccos_D0(real64 x);   /**< Compute arccos(x). */
 extern real64 calc_arccosh_D0(real64 x);  /**< Compute hyperbolic arccos(x). */
-#define calc_arctan_D0   atan             /**< Compute arctan. */
+ASC_DLLSPEC real64 calc_arctan_D0(real64 x);  /**< Compute arctan. */
 extern real64 calc_arctanh_D0(real64 x);  /**< Compute hyperbolic arctan(x). */
 #ifdef HAVE_ERF
 #define calc_erf_D0      erf              /**< Compute erf. */
@@ -114,17 +114,17 @@ ASC_DLLSPEC real64 calc_sqrt_D0(real64 x);     /**< Compute sqrt(x). */
  ***  Computes value of unary operator.
  **/
 
-#define calc_sin_D1      cos              /**< Computes 1st derivative of sin. */
-#define calc_sinh_D1     cosh             /**< Computes 1st derivative of hyperbolic sin. */
-#define calc_cos_D1      dcos             /**< Computes 1st derivative of cos. */
-#define calc_cosh_D1     sinh             /**< Computes 1st derivative of hyperbolic cos. */
+#define calc_sin_D1      calc_cos_D0          /**< Computes 1st derivative of sin. */
+#define calc_sinh_D1     calc_cosh_D0         /**< Computes 1st derivative of hyperbolic sin. */
+ASC_DLLSPEC real64 calc_cos_D1(real64 x);     /**< Computes 1st derivative of cos. */
+#define calc_cosh_D1     calc_sinh_D0         /**< Computes 1st derivative of hyperbolic cos. */
 extern real64 calc_tan_D1(real64 x);      /**< Computes 1st derivative of tan(x). */
-#define calc_tanh_D1     dtanh            /**< Computes 1st derivative of hyperbolic tan. */
+ASC_DLLSPEC real64 calc_tanh_D1(real64 x);    /**< Computes 1st derivative of hyperbolic tan. */
 extern real64 calc_arcsin_D1(real64 x);   /**< Computes 1st derivative of arcsin(x). */
-#define calc_arcsinh_D1  darcsinh         /**< Computes 1st derivative of hyperbolic arcsin. */
+ASC_DLLSPEC real64 calc_arcsinh_D1(real64 x); /**< Computes 1st derivative of hyperbolic arcsin. */
 extern real64 calc_arccos_D1(real64 x);   /**< Computes 1st derivative of arccos(x). */
 extern real64 calc_arccosh_D1(real64 x);  /**< Computes 1st derivative of hyperbolic arccos(x). */
-#define calc_arctan_D1   datan            /**< Computes 1st derivative of arctan. */
+ASC_DLLSPEC real64 calc_arctan_D1(real64 x);  /**< Computes 1st derivative of arctan. */
 extern real64 calc_arctanh_D1(real64 x);  /**< Computes 1st derivative of hyperbolic arctan(x). */
 #ifdef HAVE_ERF
 extern real64 calc_erf_D1(real64 x);      /**< Computes 1st derivative of erf. */
@@ -144,17 +144,17 @@ extern real64 calc_fabs_D1(real64 x);     /**< Computes 1st derivative of abs va
  ***  Computes first derivative of unary operator.
  **/
 
-#define calc_sin_D2      dcos             /**< Computes 2nd derivative of sin. */
-#define calc_sinh_D2     sinh             /**< Computes 2nd derivative of hyperbolic sin. */
-#define calc_cos_D2      dcos2            /**< Computes 2nd derivative of cos. */
-#define calc_cosh_D2     cosh             /**< Computes 2nd derivative of hyperbolic cos. */
+#define calc_sin_D2      calc_cos_D1          /**< Computes 2nd derivative of sin. */
+#define calc_sinh_D2     calc_sinh_D0         /**< Computes 2nd derivative of hyperbolic sin. */
+ASC_DLLSPEC real64 calc_cos_D2(real64 x);     /**< Computes 2nd derivative of cos. */
+#define calc_cosh_D2     calc_cosh_D0         /**< Computes 2nd derivative of hyperbolic cos. */
 extern real64 calc_tan_D2(real64 x);      /**< Computes 2nd derivative of tan(x). */
-#define calc_tanh_D2     dtanh2           /**< Computes 2nd derivative of hyperbolic tan. */
+ASC_DLLSPEC real64 calc_tanh_D2(real64 x);    /**< Computes 2nd derivative of hyperbolic tan. */
 extern real64 calc_arcsin_D2(real64 x);   /**< Computes 2nd derivative of arcsin(x). */
-#define calc_arcsinh_D2  darcsinh2        /**< Computes 2nd derivative of hyperbolic arcsin. */
+ASC_DLLSPEC real64 calc_arcsinh_D2(real64 x); /**< Computes 2nd derivative of hyperbolic arcsin. */
 extern real64 calc_arccos_D2(real64 x);   /**< Computes 2nd derivative of arccos(x). */
 extern real64 calc_arccosh_D2(real64 x);  /**< Computes 2nd derivative of hyperbolic arccos(x). */
-#define calc_arctan_D2   datan2           /**< Computes 2nd derivative of arctan. */
+ASC_DLLSPEC real64 calc_arctan_D2(real64 x);  /**< Computes 2nd derivative of arctan. */
 extern real64 calc_arctanh_D2(real64 x);  /**< Computes 2nd derivative of hyperbolic arctan(x). */
 #ifdef HAVE_ERF
 extern real64 calc_erf_D2(real64 x);      /**< Computes 2nd derivative of erf. */

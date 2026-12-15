@@ -5,7 +5,7 @@ MODEL relation5;
 	myzero IS_A integer_constant;
 	myzero :== 0;
 	
-	x[1..11] IS_A solver_var;
+	x[1..13] IS_A solver_var;
 	
 	(* function simplifications *)
 	eq1: x[1] = cosh(0) + exp(0); (* = 2 *)
@@ -19,4 +19,7 @@ MODEL relation5;
 	eq9: x[9] = arcsin(0); (* 0 *)
 	eq10: x[10] = arccos(0); (* 0.5{PI} *)
 	eq11: x[11] = abs(-99 + 99); (* 0 *)
+	(* These are finite even though exp(710) would overflow. *)
+	eq12: x[12] = sinh(-710.0);
+	eq13: x[13] = cosh(710.0);
 END relation5;

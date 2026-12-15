@@ -4441,6 +4441,9 @@ int RelationInvertToken(struct relation_term **term,
   assert(term!=NULL);
   side = SetUpInvertToken(*term,&(invert_side),&value);
   for( ndx = soln_list->length ; --ndx >= 0 ; ) {
+    /* A domain error removes just this candidate. For example, inverting
+       sqr(cosh(x)) = 4 must keep +2 even after rejecting -2. */
+    *not_safe = safe_ok;
     switch(RelationTermType(*term)) {
     case e_plus:
       soln_list->soln[ndx] -= value;
@@ -4554,7 +4557,8 @@ int RelationInvertToken(struct relation_term **term,
         break;
 
       case F_ARCCOSH:
-        if( soln_list->soln[ndx] < 1.0 ||
+        /* arccosh maps [1, infinity) onto [0, infinity). */
+        if( soln_list->soln[ndx] < 0.0 ||
             (soln_list->soln[ndx] =
              safe_cosh_D0(soln_list->soln[ndx],not_safe),
              *not_safe != safe_ok) ) {
@@ -4594,11 +4598,11 @@ int RelationInvertToken(struct relation_term **term,
         break;
 
       case F_ARCTANH:
-        if( -1.0 < soln_list->soln[ndx] && soln_list->soln[ndx] < 1.0 ) {
-          soln_list->soln[ndx] =
-            safe_tanh_D0(soln_list->soln[ndx],not_safe);
-        }else{
-          /* MSG("ARCTANH arg x = %f is out of range (-1,1)",soln_list->soln[ndx]); */
+        /* Any real target is valid. If tanh rounds to +/-1, the
+           candidate is outside the domain of arctanh. */
+        soln_list->soln[ndx] =
+          safe_tanh_D0(soln_list->soln[ndx],not_safe);
+        if( *not_safe != safe_ok || fabs(soln_list->soln[ndx]) >= 1.0 ) {
           remove_soln(soln_list,ndx);
         }
         break;
