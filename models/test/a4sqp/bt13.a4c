@@ -22,11 +22,12 @@ MODEL bt13;
 			in a sequential quadratic programming algorithm", SIAM Journal
 			on Numerical Analysis 26(3), pp. 600-623, 1989.
 			SIF input by Ph. L. Toint, June 1993.
+			https://github.com/ralna/SIF/blob/master/BT13.SIF
 		}
 		'problem_origin' SELF {
-			This is a nonconvex synthetic nonlinear programming benchmark.
-			It is currently a focused A4SQP restoration/stationarity
-			regression case, not a passing solver regression.
+			At the minimizer the equality gradient vanishes. The native
+			CUnit test uses a one-iteration limit to check that restoration
+			starts immediately. The model's self-test checks the minimizer.
 		}
 	END NOTES;
 

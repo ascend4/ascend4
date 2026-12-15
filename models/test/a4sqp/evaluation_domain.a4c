@@ -1,0 +1,15 @@
+REQUIRE "atoms.a4l";
+
+(* Negative x invalidates the value, zero invalidates the derivative.
+   From x = 4 the first BFGS trial leaves the domain but a shorter step works. *)
+MODEL evaluation_domain;
+	x IS_A factor;
+	obj: MINIMIZE 100*(sqrt(x)-1)^2;
+END evaluation_domain;
+
+(* The initial objective is smooth, with negligible curvature. A central
+   gradient difference crosses the fractional power's domain at x = -1e-6. *)
+MODEL hessian_probe_domain;
+	x IS_A factor;
+	obj: MINIMIZE (x + 0.0000005)^6.5 - x;
+END hessian_probe_domain;

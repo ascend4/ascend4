@@ -6,7 +6,7 @@ Date: 2026-05-27
 
 This note records the follow-up LSQ experiment after switching recognised
 CUTEst least-squares problems to the `DENSE_QR` LSQ linear solver by default.
-The stable 160-problem pass/fail matrix remains in `CUTEST_PROGRESS_160.md`;
+The 160-problem pass/fail matrix is in [the full profile ledger](CUTEST_PROFILE_MATRIX_160.md);
 this file records implementation details and focused timing/convergence checks
 that are intentionally too noisy for that generated matrix.
 

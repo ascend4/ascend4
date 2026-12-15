@@ -8,7 +8,7 @@ MODEL bt8;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst BT8 / Boggs-Tolle problem 8.
-			Known CUTEst/A4SQP objective after guarded BFGS fallback:
+			Minimum objective from the second equality:
 			    f = 1
 			The minimizer is not unique in x1, x2 and x4; x3 is driven to zero.
 		}
@@ -17,6 +17,7 @@ MODEL bt8;
 			in a sequential quadratic programming algorithm", SIAM Journal on
 			Numerical Analysis 26(3), 1989. SIF input by Ph. L. Toint,
 			June 1993.
+			https://github.com/ralna/SIF/blob/master/BT8.SIF
 		}
 		'problem_origin' SELF {
 			This small nonconvex equality-constrained NLP exposed an

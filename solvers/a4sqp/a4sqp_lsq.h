@@ -10,9 +10,21 @@
 
 #include "a4sqp_types.h"
 
+/* Projection also recognises the conventional external bounds of +/-1e19. */
+static inline int a4sqp_lsq_is_no_lower(real64 value){
+	return a4sqp_core_is_lower_inf(value) || value <= -1e19;
+}
+
+static inline int a4sqp_lsq_is_no_upper(real64 value){
+	return a4sqp_core_is_upper_inf(value) || value >= 1e19;
+}
+
 enum A4SqpLsqMode {
 	A4SQP_LSQ_MODE_GAUSS = 0,
-	A4SQP_LSQ_MODE_LM
+	A4SQP_LSQ_MODE_LM,
+	/* Requires an unbounded problem, a full-rank jointly affine block and an exact objective Hessian. */
+	A4SQP_LSQ_MODE_PROJECTED_NEWTON,
+	A4SQP_LSQ_MODE_CONTINUATION
 };
 
 enum A4SqpLsqLinearSolver {
@@ -44,6 +56,7 @@ struct A4SqpLsqOptions {
 	int scaled_stationarity;
 	enum A4SqpLsqDampingUpdate damping_update;
 	real64 grad_tol;
+	real64 acceptable_tol;
 	real64 step_tol;
 	real64 lambda_init;
 	real64 lambda_min;
@@ -89,6 +102,8 @@ struct A4SqpLsqProblem {
 	const real64 *x_upper;
 	void *userdata;
 	int (*eval_residuals)(void *userdata, const real64 *x, real64 *residuals);
+	/* On success fill the first *nnz entries of columns and values,
+	 * with 0 <= *nnz <= capacity and column indices in [0,n_var). */
 	int (*eval_jacobian_row)(
 		void *userdata,
 		int32 row,
@@ -97,9 +112,48 @@ struct A4SqpLsqProblem {
 		real64 *values,
 		int32 *nnz
 	);
+	/* Called after an accepted step. Return zero to continue. A nonzero
+	 * result stops the LSQ solve with A4SQP_LSQ_EVAL_ERROR at the reported
+	 * iterate, without further model evaluations. For direct Gauss/LM
+	 * steps grad_inf is the last gradient used to compute the step. */
 	int (*progress)(void *userdata, const struct A4SqpLsqIteration *iteration);
 	const struct A4SqpLsqProjection *projection;
+	/* Optional exact Hessian of 0.5 * sum_i weights[i] * residuals[i]^2
+	 * at x, in original solver coordinates (unit weights when NULL).
+	 * Fill both triangles of the caller's n_var-by-n_var row-major buffer.
+	 * Return zero on success. Excludes penalties, scaling and projection. */
+	int (*eval_objective_hessian)(void *userdata, const real64 *x, real64 *hessian);
 };
+
+/* An adapter supplies residuals and decides how to obtain an affine block.
+ * AUTO starts with ordinary LM. Only a stalled large fit can request a block. */
+struct A4SqpLsqPlan {
+	int first_limit;
+	int budget;
+	int discover;
+};
+
+A4SQP_CORE_EXPORT struct A4SqpLsqPlan a4sqp_lsq_plan(
+	const struct A4SqpLsqProblem *problem, const char *hessian,
+	int automatic, int allow_discovery, int sqp_limit, int requested_limit
+);
+
+static inline int a4sqp_lsq_stalled(enum A4SqpLsqStatus status){
+	return status == A4SQP_LSQ_MAX_ITER || status == A4SQP_LSQ_LINEAR_ERROR;
+}
+
+/* Run on a private copy of the original start after discovery. Require a
+ * gradient norm from the original objective before reporting convergence.
+ * Retain the LM point on rejection and count both attempts either way. */
+A4SQP_CORE_EXPORT enum A4SqpLsqStatus a4sqp_lsq_retry_continuation(
+	const struct A4SqpLsqProblem *problem, struct A4SqpLsqOptions options,
+	int budget, real64 *trial, real64 *x, enum A4SqpLsqStatus *status,
+	struct A4SqpLsqStats *stats, real64 (*check_gradient)(void *, const real64 *)
+);
+
+/* Internal LAPACK-backed continuation solver, after common validation. */
+enum A4SqpLsqStatus a4sqp_lsq_continuation(const struct A4SqpLsqProblem *,
+	const struct A4SqpLsqOptions *, real64 *, struct A4SqpLsqStats *);
 
 A4SQP_CORE_EXPORT enum A4SqpLsqStatus a4sqp_lsq_solve(
 	const struct A4SqpLsqProblem *problem,

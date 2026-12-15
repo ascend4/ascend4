@@ -8,7 +8,7 @@ MODEL dgospec;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst DGOSPEC.
-			Known CUTEst/IPOPTC local solution from the current tracking run:
+			CUTEst/IPOPTC reference local solution:
 			    x1 = -0.94252895
 			    x2 = 0.5
 			    x3 = -1.0
@@ -17,6 +17,7 @@ MODEL dgospec;
 		'source' SELF {
 			Example from the specification document for GALAHAD's DGO.
 			SIF input by Nick Gould, August 2021.
+			https://github.com/ralna/SIF/blob/master/DGOSPEC.SIF
 		}
 		'problem_origin' SELF {
 			This small bounded unconstrained benchmark was added because

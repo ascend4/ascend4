@@ -13,13 +13,6 @@ const char *a4sqp_scale_mode_name(const char *mode){
 	return mode != 0 ? mode : "ROW_2NORM";
 }
 
-static real64 a4sqp_safe_scale(real64 value){
-	if(!isfinite(value) || value <= 0.0){
-		return 1.0;
-	}
-	return value;
-}
-
 static real64 a4sqp_scale_bound(real64 bound, real64 scale, real64 inf_bound){
 	if(bound == inf_bound){
 		return bound;
@@ -27,10 +20,10 @@ static real64 a4sqp_scale_bound(real64 bound, real64 scale, real64 inf_bound){
 	return bound * scale;
 }
 
-static void a4sqp_init_var_scaling(struct A4SqpView *view, int use_nominals){
+static void a4sqp_init_var_scaling(struct A4SqpView *view, const real64 *nominals){
 	int32 i;
 	for(i = 0; i < view->n_var; ++i){
-		view->var_scale[i] = use_nominals ? a4sqp_safe_scale(view->var_nominal[i]) : 1.0;
+		view->var_scale[i] = nominals ? a4sqp_positive_scale(nominals[i]) : 1.0;
 		view->scaled_var_value[i] = view->var_value[i] / view->var_scale[i];
 		view->scaled_var_lower[i] = a4sqp_scale_bound(view->var_lower[i],1.0 / view->var_scale[i],A4SQP_NO_LOWER_BOUND);
 		view->scaled_var_upper[i] = a4sqp_scale_bound(view->var_upper[i],1.0 / view->var_scale[i],A4SQP_NO_UPPER_BOUND);
@@ -74,7 +67,7 @@ static void a4sqp_init_rel_scaling(struct A4SqpView *view, const char *mode){
 	for(i = 0; i < view->n_rel; ++i){
 		real64 scale = 1.0;
 		if(use_relnom){
-			scale = 1.0 / a4sqp_safe_scale(view->rel_nominal != NULL ? view->rel_nominal[i] : 1.0);
+			scale = 1.0 / a4sqp_positive_scale(view->rel_nominal != NULL ? view->rel_nominal[i] : 1.0);
 		}else if(use_row_2norm){
 			int32 k;
 			real64 sum = 0.0;
@@ -126,18 +119,20 @@ static void a4sqp_scale_objective_gradient(struct A4SqpView *view){
 	}
 }
 
-int a4sqp_view_apply_scaling(struct A4SqpView *view, const char *mode){
-	int use_nominals;
+int a4sqp_view_apply_scaling_with_nominals(struct A4SqpView *view, const char *mode, const real64 *nominals){
 	const char *scaleopt;
 	if(view == NULL){
 		return 1;
 	}
 
 	scaleopt = a4sqp_scale_mode_name(mode);
-	use_nominals = strcmp(scaleopt,"NONE") != 0;
-	a4sqp_init_var_scaling(view,use_nominals);
+	a4sqp_init_var_scaling(view,strcmp(scaleopt,"NONE") == 0 ? NULL : nominals);
 	a4sqp_init_rel_scaling(view,scaleopt);
 	a4sqp_scale_jacobian(view);
 	a4sqp_scale_objective_gradient(view);
 	return 0;
+}
+
+int a4sqp_view_apply_scaling(struct A4SqpView *view, const char *mode){
+	return a4sqp_view_apply_scaling_with_nominals(view,mode,view ? view->var_nominal : NULL);
 }

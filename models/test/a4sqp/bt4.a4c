@@ -8,7 +8,7 @@ MODEL bt4;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst BT4 / Boggs-Tolle problem 4.
-			Known CUTEst/IPOPTC local solution from the current tracking run:
+			CUTEst/IPOPTC reference local solution:
 			    x1 = 2.28449660
 			    x2 = -3.72089326
 			    x3 = 2.43639665
@@ -19,6 +19,7 @@ MODEL bt4;
 			in a sequential quadratic programming algorithm", SIAM Journal on
 			Numerical Analysis 26(3), 1989. SIF input by Ph. L. Toint,
 			June 1993.
+			https://github.com/ralna/SIF/blob/master/BT4.SIF
 		}
 		'problem_origin' SELF {
 			This is a small nonconvex equality-constrained NLP with

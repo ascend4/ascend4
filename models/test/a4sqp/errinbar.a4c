@@ -8,18 +8,18 @@ MODEL errinbar;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst ERRINBAR.
-			Known CUTEst/IPOPTC local solution from the current tracking run:
+			CUTEst/IPOPTC reference local solution:
 			    f = 28.045255461536108
 		}
 		'source' SELF {
 			Ph. Toint, "an error in specifying the problem TENBARS1",
 			October 1990. SIF input by Ph. Toint, October 1990.
+			https://github.com/ralna/SIF/blob/master/ERRINBAR.SIF
 		}
 		'problem_origin' SELF {
 			This 18-variable problem has a linear objective, eight nonlinear
-			equality constraints, and one linear inequality. In the current
-			CUTEst tracking run IPOPT solves it, while all A4SQP Hessian
-			profiles hit the 30 s driver timeout.
+			equilibrium equations and one linear displacement inequality.
+			The self-test checks the reference objective and all nine constraints.
 		}
 	END NOTES;
 

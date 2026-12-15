@@ -27,6 +27,7 @@ MODEL rosenmmx;
 			M.M. Makela, "Nonsmooth optimization", Ph.D. thesis,
 			Jyvaskyla University, 1990.
 			SIF input by Ph. Toint, November 1993.
+			https://github.com/ralna/SIF/blob/master/ROSENMMX.SIF
 		}
 		'problem_origin' SELF {
 			This is a synthetic convex minmax benchmark rather than a

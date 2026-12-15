@@ -1,0 +1,35 @@
+REQUIRE "system.a4l";
+REQUIRE "atoms.a4l";
+IMPORT "a4sqp";
+
+(* Native version of the quartic chain in chain.h. Change n to vary the
+   size. In natural order the lower triangle has exactly 2*n-1 entries. *)
+MODEL native_chain;
+	n IS_A integer_constant;
+	n :== 512;
+	x[1..n] IS_A solver_var;
+
+	cost: MINIMIZE 0.5 * SUM[(x[i]-1)^2 | i IN [1..n]]
+		+ 0.25 * SUM[(x[i]-1)^4 | i IN [1..n]]
+		+ 0.5 * SUM[(x[i]-x[i-1])^2 | i IN [2..n]];
+
+METHODS
+METHOD on_load;
+	FOR i IN [1..n] DO
+		x[i].lower_bound := -10;
+		x[i].upper_bound := 10;
+		x[i] := 0.1;
+	END FOR;
+	SOLVER A4SQP;
+	OPTION try_lsq 'OFF';
+	OPTION hessian 'EXACT_OBJ';
+	OPTION kkt_convergence TRUE;
+	OPTION scaleopt 'AUTO';
+END on_load;
+
+METHOD self_test;
+	FOR i IN [1..n] DO
+		ASSERT abs(x[i]-1) < 1e-6;
+	END FOR;
+END self_test;
+END native_chain;

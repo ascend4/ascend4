@@ -15,13 +15,11 @@ MODEL bqp1var;
 		'source' SELF {
 			CUTEst / MASTSIF BQP1VAR, a one-variable box-constrained
 			quadratic. SIF input by N. I. M. Gould, March 1992.
+			https://github.com/ralna/SIF/blob/master/BQP1VAR.SIF
 		}
 		'problem_origin' SELF {
-			This is a synthetic bound-constrained quadratic smoke test.
-			A4SQP solved the corresponding CUTEst problem as a strict
-			success in the 20-problem and broader NLP smoke runs, so this
-			model is intended as a stable regression for bound-active
-			objective-only convergence.
+			The unconstrained minimizer lies below the lower bound. The
+			self-test checks the bound-active solution and its objective.
 		}
 	END NOTES;
 
