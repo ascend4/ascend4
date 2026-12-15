@@ -33,14 +33,12 @@
 # define MSG(ARGS...) ((void)0)
 #endif
 
-static struct Instance *load_model(const char *modname){
-    char path[256];
+static struct Instance *load_model_file(const char *path, const char *modname){
     int status;
     struct module_t *m;
 
     Asc_CompilerInit(1);
     Asc_PutEnv(ASC_ENV_LIBRARY "=models");
-    snprintf(path, sizeof(path), "test/compiler/%s.a4c", modname);
     m = Asc_OpenModule(path, &status);
     CU_ASSERT(status == 0);
     CU_ASSERT(m != NULL);
@@ -52,6 +50,12 @@ static struct Instance *load_model(const char *modname){
                                               NULL);
     CU_ASSERT_FATAL(sim != NULL);
     return sim;
+}
+
+static struct Instance *load_model(const char *modname){
+    char path[256];
+    snprintf(path, sizeof(path), "test/compiler/%s.a4c", modname);
+    return load_model_file(path, modname);
 }
 
 static void test_simple_eq(void){
@@ -228,6 +232,69 @@ static void test_hessian_vector(void){
 	Asc_CompilerDestroy();
 }
 
+static void test_safe_trig_ad(void){
+	/* For y = f(x) the residual is y - f(x). Its gradient is (1, -f')
+	   and the only nonzero Hessian entry is -f'' in the x direction. */
+	const double a = sqrt(3.), h = log(3.);
+	const struct {
+		const char *equation;
+		double x, value, d1, d2;
+	} cases[] = {
+		{"sinEqn",     -F_PI/6, -0.5,       a/2,       0.5},
+		{"cosEqn",      F_PI/6,  a/2,      -0.5,      -a/2},
+		{"tanEqn",     -F_PI/4, -1.,        2.,       -4.},
+		{"arcsinEqn",    0.5,    F_PI/6,    2/a,       4/(3*a)},
+		{"arccosEqn",   -0.5,    2*F_PI/3, -2/a,       4/(3*a)},
+		{"arctanEqn",   -0.5,   -atan(0.5), 4./5,     16./25},
+		{"sinhEqn",      h,      4./3,      5./3,      4./3},
+		{"coshEqn",     -h,      5./3,     -4./3,      5./3},
+		{"tanhEqn",      h,      4./5,      9./25,   -72./125},
+		{"arcsinhEqn",  -4./3,  -h,         3./5,     36./125},
+		{"arccoshEqn",   5./3,   h,         3./4,    -45./64},
+		{"arctanhEqn",  -0.5,   -h/2,       4./3,    -16./9}
+	};
+	struct Instance *sim = load_model_file("test/testTrig.a4c", "testTrig");
+	struct Instance *root = GetSimulationRoot(sim);
+	/* With variables ordered (y, x), this direction gives H*v = (0, 3*f'').
+	   The unequal components expose a swapped index or a missing sign. */
+	const double direction[] = {2., -3.};
+	for(size_t i = 0; i < sizeof(cases)/sizeof(*cases); ++i){
+		struct Instance *eq = ChildByChar(root, AddSymbol(cases[i].equation));
+		CU_ASSERT_PTR_NOT_NULL_FATAL(eq);
+		const struct relation *r = GetInstanceRelationOnly(eq);
+		CU_ASSERT_FATAL(r && NumberVariables(r) == 2);
+		SetRealAtomValue(RelationVariable(r,1),0.,0);
+		SetRealAtomValue(RelationVariable(r,2),cases[i].x,0);
+
+		double residual, grad[2], row[2], product[2];
+		CU_ASSERT_EQUAL(RelationCalcResidGradSafe(eq,&residual,grad),safe_ok);
+		CU_ASSERT_DOUBLE_EQUAL(residual,-cases[i].value,1e-12);
+		CU_ASSERT_EQUAL(grad[0],1.);
+		CU_ASSERT_DOUBLE_EQUAL(grad[1],-cases[i].d1,1e-12);
+		CU_ASSERT_EQUAL(RelationCalcSecondDerivSafe(eq,row,1),safe_ok);
+		CU_ASSERT_EQUAL(row[0],0.);
+		CU_ASSERT_DOUBLE_EQUAL(row[1],-cases[i].d2,1e-12);
+
+		for(int safe = 0; safe < 2; ++safe){
+			enum safe_err err = safe_ok;
+			Element *tape = safe ? RelationEvaluateResidualGradientRevSafe(r,&residual,grad,1,&err)
+				: RelationEvaluateResidualGradientRev(r,&residual,grad,1);
+			CU_ASSERT_PTR_NOT_NULL_FATAL(tape);
+			CU_ASSERT_EQUAL(err,safe_ok);
+			CU_ASSERT_DOUBLE_EQUAL(residual,-cases[i].value,1e-12);
+			CU_ASSERT_EQUAL(grad[0],1.);
+			CU_ASSERT_DOUBLE_EQUAL(grad[1],-cases[i].d1,1e-12);
+			CU_ASSERT_EQUAL(RelationEvaluateHessianVector(r,tape,direction,product,safe ? &err : NULL),0);
+			CU_ASSERT_EQUAL(err,safe_ok);
+			CU_ASSERT_EQUAL(product[0],0.);
+			CU_ASSERT_DOUBLE_EQUAL(product[1],-direction[1]*cases[i].d2,1e-12);
+			RelationFreeADTape(tape);
+		}
+	}
+	sim_destroy(sim);
+	Asc_CompilerDestroy();
+}
+
 static void test_relation5(void){
 	struct Instance *sim = load_model("relation5");
 	struct Instance *root = GetSimulationRoot(sim);
@@ -343,6 +410,7 @@ static void test_relation_sum_var(void){
 	    T(relation3) \
 	    T(relation4) \
 	    T(hessian_vector) \
+	    T(safe_trig_ad) \
 	    T(relation5) \
 	    T(relation_sum_var)
 

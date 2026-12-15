@@ -114,7 +114,8 @@ typedef struct TapeList_struct{
 
 
 /**
-	Evaluate a residual and optionally its gradient in reverse mode.
+	Evaluate a residual in reverse mode. If gradient is non-NULL, fill
+	it even when the caller retains the tape for a second derivative.
 	For a second derivative pass, set second_deriv to 1 and retain the
 	returned tape only while the relation and its inputs are unchanged.
 	Release it with RelationFreeADTape, including on evaluation errors.
