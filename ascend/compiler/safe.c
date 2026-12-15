@@ -30,6 +30,7 @@
 
 #include "safe.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdarg.h>
 #include <ascend/general/platform.h>
@@ -77,30 +78,6 @@ void safe_error_to_stderr(enum safe_err *not_safe){
     }
 }
 
-
-static double rec_1_p_sqr_Dn(double x,int n, enum safe_err *safe)
-/**
- ***  Calculates n-th derivative of 1/(1+x^2).
- **/
-{
-   /* g[n](x) = -1/(1+x^2) * (n*(n-1)*g[n-2](x) + 2*n*x*g[n-1](x))
-      where g[n] := n-th derivative of 1/(1+x^2). */
-   int k;
-   double prev[3],val;   /* prev[j] := g[k-j](x), val = g[0](x) */
-
-   prev[2] = val = 1.0/(1.0 + safe_sqr_D0(x,safe));
-   if( n==0 )
-      return(val);
-   prev[1] = -2.0*x*val*val;   /* first derivative */
-   for( k=2 ; k<=n ; ++k ) {
-      prev[0] = -val*(safe_mul_D0((double)(k*(k-1)),prev[2],safe) +
-		      safe_mul_D0(2*k*x,prev[1],safe));
-      prev[2] = prev[1];
-      prev[1] = prev[0];
-   }
-
-   return(prev[1]);
-}
 
 static double *alloc_poly(int order)
 /**
@@ -167,37 +144,6 @@ static double exp_msqr_Dn(double x,int n,enum safe_err *safe)
    return( safe_poly(poly,n,x,x2,safe) );
 }
 #endif
-
-static double sqrt_rec_1_m_sqr_Dn(double x,int n,enum safe_err *safe)
-/**
- ***  Calculates n-th derivative of (1-x^2)^-.5
- **/
-{
-   /**
-    ***  n-th derivative of (1-x^2)^-.5 = f[n](x) * (1-x^2)^-(n+.5), where
-    ***  f[n] is an n-degree polynominal of definite parity satisfying
-    ***  f[0] = 1 and f[n+1](x) = f[n]'(x)*(1+x^2) + (2n+1)*x*f[n](x).
-    **/
-
-   int k,r;
-   double x2;
-   double *poly;
-   x2 = safe_sqr_D0(x,safe);
-   poly = alloc_poly(n);
-
-   (void)safe;
-
-   poly[0] = safe_rec(safe_upower(safe_sqrt_D0(1.0-x2,safe),2*n+1,safe),safe);
-   for( k=0 ; k<n ; ++k ) {   /* Calculate f[k+1] from f[k] */
-      poly[k+1] = 0.0;
-      for( r=k ; r >= 1 ; r -= 2 )
-         poly[r-1] = (double)r * poly[r];
-      for( r=k ; r >= 0 ; r -= 2 )
-         poly[r+1] += (double)(r+2*k+1) * poly[r];
-   }
-   return( safe_poly(poly,n,x,x2,safe) );
-}
-
 
 double safe_upower(double x, unsigned n, enum safe_err *safe){
   double y = 1.0;
@@ -834,41 +780,82 @@ double safe_fabs_D2(double x,enum safe_err *safe)
 
 double safe_arcsin_Dn(double x,int n,enum safe_err *safe)
 {
-   return( n==0 ? safe_arcsin_D0(x,safe) : sqrt_rec_1_m_sqr_Dn(x,n-1,safe) );
+  if(n == 0) return safe_arcsin_D0(x,safe);
+  if(n == 1) return safe_arcsin_D1(x,safe);
+  if(n == 2) return safe_arcsin_D2(x,safe);
+  if(n < 0 || !asc_finite(x) || fabs(x) >= 1.0)
+    return trig_domain_error(__func__,x,safe);
+
+  /* Differentiate (1-x^2) f'' = x f' another k times. With d[k] = f^(k),
+       (1-x^2) d[k+2] = (2k+1) x d[k+1] + k^2 d[k].
+     For k = 1 this gives f''' = (1+2x^2)/(1-x^2)^(5/2).
+     Near zero the odd derivatives can exceed DBL_MAX while the even
+     ones still fit, so check the range of the requested parity. */
+  if(x == 0.0 && n%2 == 0) return 0.0;
+  long double c = (1.0L-x)*(1.0L+x);
+  long double prev = 1.0L/sqrtl(c), curr = x*prev/c;
+  for(int k = 1; k < n-1; ++k){
+    long double next = ((2.0L*k+1.0L)*x*curr + (long double)k*k*prev)/c;
+    if(!isfinite(next) || (k%2 == n%2 && fabsl(next) > DBL_MAX))
+      return trig_error(__func__,x,safe,safe_overflow,next < 0 ? -BIGNUM : BIGNUM);
+    prev = curr;
+    curr = next;
+  }
+  return curr;
 }
 
 double safe_arccos_Dn(double x,int n,enum safe_err *safe)
 {
-   return( n==0 ? safe_arccos_D0(x,safe) : -sqrt_rec_1_m_sqr_Dn(x,n-1,safe) );
+  return n == 0 ? safe_arccos_D0(x,safe) : -safe_arcsin_Dn(x,n,safe);
 }
 
 double safe_arctan_Dn(double x,int n,enum safe_err *safe)
 {
-   return( n==0 ? safe_arctan_D0(x,safe) : rec_1_p_sqr_Dn(x,n-1,safe) );
+  if(n == 0) return safe_arctan_D0(x,safe);
+  if(n == 1) return safe_arctan_D1(x,safe);
+  if(n == 2) return safe_arctan_D2(x,safe);
+  if(n < 0 || !asc_finite(x))
+    return trig_domain_error(__func__,x,safe);
+
+  /* For a = |x|, f^(n)(a) = (-1)^(n-1) (n-1)! sin(n theta) / r^n
+     where a+i = r exp(i theta). Measure theta from pi/2 or pi/4
+     near zeros of sin(n theta) at a = 0 or 1 to avoid cancellation. */
+  long double a = fabs(x), s;
+  if(n%2 == 0 && a < 0.5L){
+    s = sinl(n*atanl(a));
+    if(n%4 == 0) s = -s;
+  }else if(n%4 == 0 && a <= 2.0L){
+    s = sinl(n*atanl((1.0L-a)/(1.0L+a)));
+    if((n/4)%2) s = -s;
+  }else{
+    s = sinl(n*atan2l(1.0L,a));
+  }
+  if(s == 0.0L) return 0.0;
+  if(n%2 == 0 && x > 0.0) s = -s;
+
+  /* The factorial and r^n can both overflow for a finite derivative. */
+  long double mag = lgammal(n) - n*logl(hypotl(a,1.0L)) + logl(fabsl(s));
+  if(mag > logl(DBL_MAX))
+    return trig_error(__func__,x,safe,safe_overflow,s < 0 ? -BIGNUM : BIGNUM);
+  return copysignl(expl(mag),s);
 }
 
 double safe_cos_Dn(double x,int n,enum safe_err *safe)
 {
-   switch( n%4 ) {
-      case 0:
-         return( cos(x) );
-      case 1:
-         return( -sin(x) );
-      case 2:
-         return( -cos(x) );
-      case 3:
-         return( sin(x) );
-   }
-   if( safe_print_errors ) {
-      ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"cos_D: Unreachable point reached?!?");
-   }
-   *safe = safe_range_error;
-   return 0.0;
+  if(n < 0) return trig_domain_error(__func__,x,safe);
+  switch(n%4){
+    case 0: return safe_cos_D0(x,safe);
+    case 1: return -safe_sin_D0(x,safe);
+    case 2: return -safe_cos_D0(x,safe);
+    default: return safe_sin_D0(x,safe);
+  }
 }
 
 double safe_sin_Dn(double x,int n,enum safe_err *safe)
 {
-   return( safe_cos_Dn(x,n+3,safe) );
+  if(n < 0) return trig_domain_error(__func__,x,safe);
+  /* sin = cos'''. Reduce the order before adding three to avoid signed overflow. */
+  return safe_cos_Dn(x,n%4+3,safe);
 }
 
 #ifdef HAVE_ERF
@@ -919,24 +906,36 @@ double safe_sqrt_Dn(double x,int n,enum safe_err *safe)
    return( b * safe_sqrt_D0(x,safe) * safe_rec(safe_upower(x,n,safe),safe) );
 }
 
-static double tan_k_Dn(double u,int k,int n,enum safe_err *safe)
-/* k >= 0 */
-/**
- ***  nth derivative of tan^k evaluated at x, where u=tan(x)
- **/
-{
-   /* (tan^k)' = k * (tan^(k+1) + tan^(k-1)) */
-   if( n == 0 )
-      return( safe_upower(u,k,safe) );
-   else if( k == 0 )
-      return( 0.0 );
-   else
-      return( k * (tan_k_Dn(u,k+1,n-1,safe) + tan_k_Dn(u,k-1,n-1,safe)) );
-}
-
 double safe_tan_Dn(double x,int n,enum safe_err *safe)
 {
-   return( tan_k_Dn(safe_tan_D0(x,safe),1,n,safe) );
+  if(n == 0) return safe_tan_D0(x,safe);
+  if(n == 1) return safe_tan_D1(x,safe);
+  if(n == 2) return safe_tan_D2(x,safe);
+  if(n < 0 || !asc_finite(x))
+    return trig_domain_error(__func__,x,safe);
+
+  /* Differentiate f' = 1 + f^2 by the product rule. All terms have
+     the same sign. For k >= 3, |d[k+1]| >= 2*k*|d[k-1]|, so already
+     |d[512]| >= 512!/256! * |tan(x)| overflows for any nonzero double
+     tangent. Odd derivatives grow at least as fast from d[1] >= 1. */
+  enum { limit = 512 };
+  long double d[limit];
+  d[0] = safe_tan_D0(x,safe);
+  if(d[0] == 0.0L && n%2 == 0) return 0.0;
+  if(n >= limit)
+    return trig_error(__func__,x,safe,safe_overflow,n%2 || d[0] > 0 ? BIGNUM : -BIGNUM);
+  d[1] = 1.0L+d[0]*d[0];
+  for(int k = 1; k < n; ++k){
+    long double sum = 0.0L, binomial = 1.0L;
+    for(int j = 0; j <= k; ++j){
+      sum += binomial*d[j]*d[k-j];
+      binomial *= (long double)(k-j)/(j+1);
+    }
+    if(!isfinite(sum) || ((k+1)%2 == n%2 && fabsl(sum) > DBL_MAX))
+      return trig_error(__func__,x,safe,safe_overflow,sum < 0 ? -BIGNUM : BIGNUM);
+    d[k+1] = sum;
+  }
+  return d[n];
 }
 
 static double cheap_pow(double x,double y,enum safe_err *safe)
