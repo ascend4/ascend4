@@ -48,7 +48,6 @@
 # define MSG(ARGS...) ((void)0)
 #endif
 
-/*boolean safe_ok = TRUE;*/
 static int safe_print_errors = FALSE;
 
 void safe_error_to_stderr(enum safe_err *not_safe){
@@ -62,6 +61,7 @@ void safe_error_to_stderr(enum safe_err *not_safe){
       return;
     case safe_div_by_zero:
       ERROR_REPORTER_NOLINE(ASC_PROG_WARNING,"Division by zero");
+      break;
     case safe_complex_result:
       ERROR_REPORTER_NOLINE(ASC_PROG_WARNING,"Complex result");
       break;
@@ -342,104 +342,104 @@ int safe_is_int(double x,enum safe_err *safe)
 #undef TOLERANCE
 }
 
+/* A solver can request a derivative without first evaluating the value.
+   Each callback therefore checks its own real domain and leaves a prior
+   error untouched on success. */
+static double trig_error(const char *name, double x, enum safe_err *safe,
+                         enum safe_err error, double fallback)
+{
+  if(safe_print_errors){
+    ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"%s: %s at %g, returning %g.",name,
+        error == safe_overflow ? "overflow" : "undefined",x,fallback);
+  }
+  *safe = error;
+  return fallback;
+}
+
+static double trig_domain_error(const char *name, double x, enum safe_err *safe)
+{
+  return trig_error(name,x,safe,safe_range_error,0.0);
+}
+
 double safe_sin_D0(double x,enum safe_err *safe)
 {
-  (void)safe;
-  return(sin(x));
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return sin(x);
 }
 
 double safe_sinh_D0(double x,enum safe_err *safe)
 {
-  (void)safe;
-  return(sinh(x));
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  /* Check before calling libm, since overflow may trap. */
+  if(fabs(x) > F_LIM_SINH_COSH)
+    return trig_error(__func__,x,safe,safe_overflow,copysign(BIGNUM,x));
+  return sinh(x);
 }
 
 double safe_cos_D0(double x,enum safe_err *safe)
 {
-  (void)safe;
-  return(cos(x));
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return cos(x);
 }
 
 double safe_cosh_D0(double x,enum safe_err *safe)
 {
-  (void)safe;
-  return(cosh(x));
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  if(fabs(x) > F_LIM_SINH_COSH)
+    return trig_error(__func__,x,safe,safe_overflow,BIGNUM);
+  return cosh(x);
 }
 
 double safe_tan_D0(double x,enum safe_err *safe)
 {
-   return( safe_div_D0( sin(x) , cos(x) , safe) );
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return safe_div_D0(sin(x),cos(x),safe);
 }
 
 double safe_tanh_D0(double x,enum safe_err *safe)
 {
-  (void)safe;
-  return( tanh(x) );
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return tanh(x);
 }
 
 double safe_arcsin_D0(double x,enum safe_err *safe)
 {
-   if( x < -1.0 || 1.0 < x ) {
-      double bogus = 0.0;
-      if( safe_print_errors ) {
-	 ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"arcsin_D0: arcsin undefined at %g: Returning %g.",x,bogus);
-      }
-      *safe = safe_range_error;
-      return(bogus);
-   }
-   return( asin(x) );
+  if(!asc_finite(x) || fabs(x) > 1.0)
+    return trig_domain_error(__func__,x,safe);
+  return asin(x);
 }
 
 double safe_arcsinh_D0(double x,enum safe_err *safe)
 {
-  (void)safe;
-  return( arcsinh(x) );
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return arcsinh(x);
 }
 
 double safe_arccos_D0(double x,enum safe_err *safe)
 {
-   if( x < -1.0 || 1.0 < x ) {
-      double bogus = 0.0;
-      if( safe_print_errors ) {
-	 ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"arccos_D0: arccos undefined at %g: returning %g.",x,bogus);
-      }
-      *safe = safe_range_error;
-      return(bogus);
-   }
-   return( acos(x) );
+  if(!asc_finite(x) || fabs(x) > 1.0)
+    return trig_domain_error(__func__,x,safe);
+  return acos(x);
 }
 
 double safe_arccosh_D0(double x,enum safe_err *safe)
 {
-   if( x < 1.0 ) {
-      double bogus = 0.0;
-      if( safe_print_errors ) {
-	 ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"arccosh_D0: undefined at %g: returning %g.",x,bogus);
-      }
-      *safe = safe_range_error;
-      return(bogus);
-   }
-
-   return( arccosh(x) );
+  if(!asc_finite(x) || x < 1.0)
+    return trig_domain_error(__func__,x,safe);
+  return arccosh(x);
 }
 
 double safe_arctan_D0(double x,enum safe_err *safe)
 {
-  (void)safe;
-  return( atan(x) );
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return atan(x);
 }
 
 double safe_arctanh_D0(double x,enum safe_err *safe)
 {
-   if( x < -1.0 || 1.0 < x ) {
-      double bogus = 0.0;
-      if( safe_print_errors ) {
-	 ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"arctanh_D0: undefined at %g: returning %g.",x,bogus);
-      }
-      *safe = safe_range_error;
-      return(bogus);
-   }
-   return( arctanh(x) );
+  if(!asc_finite(x) || fabs(x) >= 1.0)
+    return trig_domain_error(__func__,x,safe);
+  return arctanh(x);
 }
 
 #ifdef HAVE_ERF
@@ -547,73 +547,76 @@ double safe_hold_D0(double x,enum safe_err *safe)
 
 double safe_sin_D1(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( cos(x) );
+  return safe_cos_D0(x,safe);
 }
 
 double safe_sinh_D1(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( cosh(x) );
+  return safe_cosh_D0(x,safe);
 }
 
 double safe_cos_D1(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( -sin(x) );
+  return -safe_sin_D0(x,safe);
 }
 
 double safe_cosh_D1(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( sinh(x) );
+  return safe_sinh_D0(x,safe);
 }
 
 double safe_tan_D1(double x,enum safe_err *safe)
 {
-   x = cos(x);
-   return( safe_rec(safe_sqr_D0(x,safe),safe) );
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return safe_rec(sqr(cos(x)),safe);
 }
 
 double safe_tanh_D1(double x,enum safe_err *safe)
 {
-  (void)safe;
-  if (x < -200 || x > 200) {
-    return 0.0;
-  }
-  return( dtanh(x) );
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return dtanh(x);
 }
 
 double safe_arcsin_D1(double x,enum safe_err *safe)
 {
-   return( safe_rec(safe_sqrt_D0(1.0 - safe_sqr_D0(x,safe),safe),safe) );
+  if(!asc_finite(x) || fabs(x) > 1.0)
+    return trig_domain_error(__func__,x,safe);
+  if(fabs(x) == 1.0) return trig_error(__func__,x,safe,safe_div_by_zero,BIGNUM);
+  return dasin(x);
 }
 
 double safe_arcsinh_D1(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( darcsinh(x) );
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return darcsinh(x);
 }
 
 double safe_arccos_D1(double x,enum safe_err *safe)
 {
-   return( -safe_arcsin_D1(x,safe) );
+  return -safe_arcsin_D1(x,safe);
 }
 
 double safe_arccosh_D1(double x,enum safe_err *safe)
 {
-   return( safe_rec(safe_sqrt_D0(safe_sqr_D0(x,safe) - 1.0,safe),safe) );
+  /* x*x - 1 is positive for x < -1 too, but cosh only takes values >= 1. */
+  if(!asc_finite(x) || x < 1.0)
+    return trig_domain_error(__func__,x,safe);
+  if(x == 1.0) return trig_error(__func__,x,safe,safe_div_by_zero,BIGNUM);
+  return darccosh(x);
 }
 
 double safe_arctan_D1(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( datan(x) );
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return datan(x);
 }
 
 double safe_arctanh_D1(double x,enum safe_err *safe)
 {
-   return( safe_rec(1.0 - safe_sqr_D0(x,safe),safe) );
+  if(!asc_finite(x) || fabs(x) > 1.0)
+    return trig_domain_error(__func__,x,safe);
+  if(fabs(x) == 1.0) return trig_error(__func__,x,safe,safe_div_by_zero,BIGNUM);
+  return darctanh(x);
 }
 
 #ifdef HAVE_ERF
@@ -687,95 +690,75 @@ double safe_hold_D1(double x,enum safe_err *safe)
 
 double safe_sin_D2(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( dcos(x) );
+  return -safe_sin_D0(x,safe);
 }
 
 double safe_sinh_D2(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( sinh(x) );
+  return safe_sinh_D0(x,safe);
 }
 
 double safe_cos_D2(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( dcos2(x) );
+  return -safe_cos_D0(x,safe);
 }
 
 double safe_cosh_D2(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( cosh(x) );
+  return safe_cosh_D0(x,safe);
 }
 
 double safe_tan_D2(double x,enum safe_err *safe)
 {
-   if( fabs(cos(x)) == 0.0 ) {
-      double bogus = BIGNUM;
-      if( safe_print_errors ) {
-         ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"tan_D2: Infinite at %g: returning %g.",x,bogus);
-      }
-      *safe = safe_range_error;
-      return(bogus);
-   }
-   return dtan2(x);
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  if(cos(x) == 0.0) return trig_error(__func__,x,safe,safe_range_error,BIGNUM);
+  return dtan2(x);
 }
 
 double safe_tanh_D2(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( dtanh2(x) );
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return dtanh2(x);
 }
 
 double safe_arcsin_D2(double x,enum safe_err *safe)
 {
-  double t;
-   t = safe_rec(1.0 - safe_sqr_D0(x,safe),safe);
-   return( safe_mul_D0( safe_mul_D0(x,t,safe) , safe_mul_D0(t,t,safe) ,safe) );
+  if(!asc_finite(x) || fabs(x) > 1.0)
+    return trig_domain_error(__func__,x,safe);
+  if(fabs(x) == 1.0)
+    return trig_error(__func__,x,safe,safe_div_by_zero,copysign(BIGNUM,x));
+  return dasin2(x);
 }
 
 double safe_arcsinh_D2(double x,enum safe_err *safe)
 {
-  (void)safe;
-  return( darcsinh2(x) );
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return darcsinh2(x);
 }
 
 double safe_arccos_D2(double x,enum safe_err *safe)
 {
-   return( -safe_arcsin_D2(x,safe) );
+  return -safe_arcsin_D2(x,safe);
 }
 
 double safe_arccosh_D2(double x,enum safe_err *safe)
 {
-   if( fabs(x) <= 1.0 ) {
-      double bogus = -BIGNUM;
-      if( safe_print_errors ) {
-	 ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"arccosh_D2: Undefined at %g: returning %g",x,bogus);
-      }
-      *safe = safe_range_error;
-      return(bogus);
-   }
-   return darccosh2(x);
+  if(!asc_finite(x) || x <= 1.0)
+    return trig_error(__func__,x,safe,safe_range_error,-BIGNUM);
+  return darccosh2(x);
 }
 
 double safe_arctan_D2(double x,enum safe_err *safe)
 {
-  (void)safe;
-   return( datan2(x) );
+  if(!asc_finite(x)) return trig_domain_error(__func__,x,safe);
+  return datan2(x);
 }
 
 double safe_arctanh_D2(double x,enum safe_err *safe)
 {
-   if( fabs(x) == 1.0 ) {
-      double bogus = BIGNUM;
-      if( safe_print_errors ) {
-	 ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"arctanh_D2: undefined at %g: returning %g.",x,bogus);
-      }
-      *safe = safe_range_error;
-      return(bogus);
-   }
-   return( darctanh2(x) );
+  if(!asc_finite(x) || fabs(x) >= 1.0)
+    return trig_error(__func__,x,safe,safe_range_error,copysign(BIGNUM,x));
+  return darctanh2(x);
 }
 
 #ifdef HAVE_ERF

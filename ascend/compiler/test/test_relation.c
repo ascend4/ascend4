@@ -265,9 +265,9 @@ static void test_relation5(void){
 	}
 	
 	{
-		const char *eqnv[] = {"eq5","eq6","eq7","eq8","eq9","eq10","eq11"};
-		const double rvalv[] = {0,0,0,0,0,F_PI_HALF,0};
-		for(int i=0; i< 7; ++i){ // FIXME add test for eq10
+		const char *eqnv[] = {"eq5","eq6","eq7","eq8","eq9","eq10","eq11","eq12","eq13"};
+		const double rvalv[] = {0,0,0,0,0,F_PI_HALF,0,sinh(-710.),cosh(710.)};
+		for(size_t i=0; i<sizeof(eqnv)/sizeof(*eqnv); ++i){
 			const char *eqni = eqnv[i];
 			struct Instance *eqi = ChildByChar(root, AddSymbol(eqni));
 			CU_ASSERT_FATAL(eqi != NULL);
@@ -292,7 +292,7 @@ static void test_relation5(void){
 			const struct relation_term *t = RelationTerm(rel, 1, 0);
 			MSG("%s: RHS term type = %d",eqni,RelationTermType(t));
 			CU_ASSERT(RelationTermType(t) == e_real);
-			CU_ASSERT(R_TERM(t)->value == rvalv[i]);
+			CU_ASSERT_DOUBLE_EQUAL(R_TERM(t)->value,rvalv[i],1e-14*fabs(rvalv[i]));
 		}
 	}
 

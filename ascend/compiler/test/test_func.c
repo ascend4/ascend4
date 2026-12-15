@@ -15,8 +15,9 @@
 	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 *//**
 	@file
-	Unit test functions for compiler. Nothing here yet.
+	Unit tests for compiler functions and their derivatives.
 */
+#include <float.h>
 #include <string.h>
 
 #include <ascend/general/env.h>
@@ -242,8 +243,6 @@ static void test_test1(void){
 	CU_ASSERT_DOUBLE_EQUAL(FuncDeriv2(f,100),-200./100020001.,EPS);
 	CU_ASSERT(0==CmpDimen(FuncDimens(f),Dimensionless()));
 	
-	/* TODO test undefined values, exceptions/FPEs */
-
 	// hyp trig
 
 	f = LookupFunc("sinh");
@@ -368,12 +367,131 @@ static void test_test1(void){
 	gl_destroy_pool();
 }
 
+/* Check the registered safe callbacks against independent analytic values.
+   Use relative tolerances so a small, representable derivative cannot pass as zero. */
+static void check_safe_trig(const char *name, double x, double y, double d1, double d2){
+	const struct Func *f = LookupFunc(name);
+	enum safe_err err = safe_ok;
+	CU_ASSERT_PTR_NOT_NULL_FATAL(f);
+	CU_ASSERT_DOUBLE_EQUAL(f->safevalue(x,&err),y,1e-13*fabs(y));
+	CU_ASSERT_DOUBLE_EQUAL(f->safederiv(x,&err),d1,1e-13*fabs(d1));
+	CU_ASSERT_DOUBLE_EQUAL(f->safederiv2(x,&err),d2,1e-13*fabs(d2));
+	CU_ASSERT_EQUAL(err,safe_ok);
+}
+
+static void test_safe_trig(void){
+	/* At +/-1/sqrt(2), arcsin'' is exactly +/-2. Checking at zero
+	   would miss an incorrect exponent in the denominator. */
+	const double r = sqrt(0.5);
+	const double h = log(2.0); /* sinh(h) = 3/4, cosh(h) = 5/4 */
+	for(int s = -1; s <= 1; s += 2){
+		check_safe_trig("sin",s*M_PI/4,s*r,r,-s*r);
+		check_safe_trig("cos",s*M_PI/4,r,-s*r,-r);
+		check_safe_trig("tan",s*M_PI/4,s,2,4*s);
+		check_safe_trig("arcsin",s*r,s*M_PI/4,sqrt(2.0),2*s);
+		check_safe_trig("arccos",s*r,(2-s)*M_PI/4,-sqrt(2.0),-2*s);
+		check_safe_trig("arctan",s,s*M_PI/4,0.5,-0.5*s);
+		check_safe_trig("sinh",s*h,s*0.75,1.25,s*0.75);
+		check_safe_trig("cosh",s*h,1.25,s*0.75,1.25);
+		check_safe_trig("tanh",s*h,s*0.6,16./25,-s*96./125);
+		check_safe_trig("arcsinh",s*0.75,s*h,0.8,-s*48./125);
+		check_safe_trig("arctanh",s*0.6,s*h,25./16,s*375./128);
+	}
+	check_safe_trig("arccosh",1.25,h,4./3,-80./27);
+}
+
+/* Some endpoints have a finite value but neither derivative exists. */
+static void check_trig_domain(const char *name, double x, enum safe_err value_err, double value){
+	const struct Func *f = LookupFunc(name);
+	enum safe_err err = safe_ok;
+	CU_ASSERT_PTR_NOT_NULL_FATAL(f);
+	double y = f->safevalue(x,&err);
+	CU_ASSERT(asc_finite(y));
+	CU_ASSERT_EQUAL(err,value_err);
+	if(value_err == safe_ok){
+		CU_ASSERT_DOUBLE_EQUAL(y,value,1e-14);
+	}
+	err = safe_ok;
+	CU_ASSERT(asc_finite(f->safederiv(x,&err)));
+	CU_ASSERT_NOT_EQUAL(err,safe_ok);
+	err = safe_ok;
+	CU_ASSERT(asc_finite(f->safederiv2(x,&err)));
+	CU_ASSERT_NOT_EQUAL(err,safe_ok);
+}
+
+static void test_safe_trig_domains(void){
+	const char *names[] = {
+		"sin","cos","tan","arcsin","arccos","arctan",
+		"sinh","cosh","tanh","arcsinh","arccosh","arctanh"
+	};
+	for(size_t i = 0; i < sizeof(names)/sizeof(names[0]); ++i){
+		check_trig_domain(names[i],NAN,safe_range_error,0);
+		check_trig_domain(names[i],INFINITY,safe_range_error,0);
+		check_trig_domain(names[i],-INFINITY,safe_range_error,0);
+
+		/* A valid term must preserve an earlier error in the expression. */
+		const struct Func *f = LookupFunc(names[i]);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(f);
+		const double x = FuncId(f) == F_ARCCOSH ? 1.25 : 0.5;
+		enum safe_err err = safe_problem;
+		f->safevalue(x,&err);
+		CU_ASSERT_EQUAL(err,safe_problem);
+		f->safederiv(x,&err);
+		CU_ASSERT_EQUAL(err,safe_problem);
+		f->safederiv2(x,&err);
+		CU_ASSERT_EQUAL(err,safe_problem);
+	}
+	for(int s = -1; s <= 1; s += 2){
+		check_trig_domain("arcsin",s,safe_ok,s*M_PI/2);
+		check_trig_domain("arccos",s,safe_ok,(1-s)*M_PI/2);
+		check_trig_domain("arcsin",s*1.5,safe_range_error,0);
+		check_trig_domain("arccos",s*1.5,safe_range_error,0);
+		check_trig_domain("arctanh",s,safe_range_error,0);
+		check_trig_domain("arctanh",s*1.5,safe_range_error,0);
+		const double overflow = nextafter(F_LIM_SINH_COSH,INFINITY);
+		check_trig_domain("sinh",s*overflow,safe_overflow,0);
+		check_trig_domain("cosh",s*overflow,safe_overflow,0);
+	}
+	check_trig_domain("arccosh",1,safe_ok,0);
+	check_trig_domain("arccosh",0.5,safe_range_error,0);
+	check_trig_domain("arccosh",-2,safe_range_error,0);
+}
+
+static void test_safe_trig_extremes(void){
+	/* Squaring 1 +/- u first would lose the u^2 term. */
+	const double u = ldexp(1.0,-27);
+	const double a = u*(2.0-u), b = u*(2.0+u);
+	check_safe_trig("arcsin",1-u,asin(1-u),1/sqrt(a),(1-u)/pow(a,1.5));
+	check_safe_trig("arccos",1-u,acos(1-u),-1/sqrt(a),-(1-u)/pow(a,1.5));
+	check_safe_trig("arctanh",1-u,atanh(1-u),1/a,2*(1-u)/(a*a));
+	check_safe_trig("arccosh",1+u,acosh(1+u),1/sqrt(b),-(1+u)/pow(b,1.5));
+
+	/* tanh(205) rounds to one, yet sech^2(205) is still representable. */
+	const double t = 4*exp(-410.);
+	check_safe_trig("tanh",205.,1,t,-2*t);
+	check_safe_trig("tanh",-1000.,-1,0,0);
+	check_safe_trig("sinh",-710.,-sinh(710.),cosh(710.),-sinh(710.));
+	const double lim = F_LIM_SINH_COSH;
+	check_safe_trig("cosh",lim,cosh(lim),sinh(lim),cosh(lim));
+	check_safe_trig("arctan",1e100,M_PI/2,1e-200,-2e-300);
+	check_safe_trig("arctan",DBL_MAX,M_PI/2,0,0);
+	check_safe_trig("arcsinh",-1e-18,-1e-18,1,1e-18);
+	check_safe_trig("arctanh",1e-18,1e-18,1,2e-18);
+	check_safe_trig("arcsinh",-1e100,-log(2e100),1e-100,1e-200);
+	check_safe_trig("arccosh",1e100,log(2e100),1e-100,-1e-200);
+	check_safe_trig("arcsinh",1e200,log(2e200),1e-200,0);
+	check_safe_trig("arccosh",1e200,log(2e200),1e-200,0);
+}
+
 /*===========================================================================*/
 /* Registration information */
 
 /* the list of tests */
 
 #define TESTS(T) \
-	T(test1)
+	T(test1) \
+	T(safe_trig) \
+	T(safe_trig_domains) \
+	T(safe_trig_extremes)
 
 REGISTER_TESTS_SIMPLE(compiler_func, TESTS)

@@ -233,33 +233,38 @@ double dcbrt2(double d){
   return (double)-0.2222222222222222/pow(c,5.0);
 }
 
+/* Near either endpoint, squaring d first can lose the small correction
+   in 1 - d*d. The factored form keeps it in both derivatives. */
 double dasin(double d){
-  return 1.0/sqrt(1.0-d*d);
+  return 1.0/sqrt((1.0-d)*(1.0+d));
 }
 
 double dasin2(double d){
-  double c;
-  c=1.0-d*d;
+  /* Differentiating (1-d^2)^(-1/2) gives d/(1-d^2)^(3/2). */
+  double c = (1.0-d)*(1.0+d);
   return d/(c*sqrt(c));
 }
 
 double dacos(double d)
 {
-  return -1.0/sqrt(1-d*d);
+  return -dasin(d);
 }
 
 double dacos2(double d){
-  double c;
-  c=1.0-d*d;
-  return -d/(c*sqrt(c));
+  return -dasin2(d);
 }
 
 double datan(double d){
+  /* For large d, adding 1 has no effect and d*d can overflow. */
+  if(fabs(d) > F_LIM_SQR) return (1.0/d)/d;
   return 1.0/(1.0+d*d);
 }
 
 double datan2(double d){
-  return -2*d/sqr(1+d*d);
+  /* At d = 1e100, (1+d^2)^2 overflows but -2*d*g^2 is about -2e-300.
+     Multiply by d before the second g to avoid underflow in g*g. */
+  double g = datan(d);
+  return -2.0*(d*g)*g;
 }
 
 #ifdef HAVE_ERF
@@ -351,66 +356,63 @@ double derfc_scaled2(double d)
 }
 #endif /* HAVE_ERF */
 
+/* Take the reciprocal before squaring. Beyond the exponential limit
+   both tanh derivatives round to zero and cosh itself can overflow. */
+static double sech_for_tanh(double d){
+  return fabs(d) > F_LIM_EXP ? 0.0 : 1.0/cosh(d);
+}
+
 double dtanh(double d){
-  double c;
-  c = cosh(d);
-  c = 1/(c*c);
-  return c;
+  double s = sech_for_tanh(d);
+  return s*s;
 }
 
 double dtanh2(double d){
-  double c;
-  c = cosh(d);
-  return -ldexp(tanh(d),1)/(c*c);
+  double s = sech_for_tanh(d);
+  return -2.0*tanh(d)*s*s;
 }
 
 double arcsinh(double d){
-  return log(d+sqrt(d*d+1.0));
+  /* For large negative d, d + sqrt(d*d + 1) can round to zero in
+     the logarithmic formula. Let libm handle that cancellation. */
+  return asinh(d);
 }
 
 double darcsinh(double d){
-  return 1.0/sqrt(d*d+1.0);
+  return 1.0/hypot(d,1.0);
 }
 
 double darcsinh2(double d){
-  double c;
-  c=d*d+1.0;
-  return -d/sqrt(c*c*c);
+  /* For both inverse hyperbolic derivatives below, form d*g first.
+     Cubing the denominator can overflow even for finite curvature. */
+  double g = darcsinh(d);
+  return -d*g*g*g;
 }
 
 double arccosh(double d){
-  return log(d+sqrt(d*d-1.0));
+  return acosh(d);
 }
 
 double darccosh(double d){
-  return 1.0/sqrt(d*d-1.0);
+  return 1.0/sqrt(d-1.0)/sqrt(d+1.0);
 }
 
 double darccosh2(double d){
-  double c;
-  c=d*d-1.0;
-  return -d/sqrt(c*c*c);
+  double g = darccosh(d);
+  return -d*g*g*g;
 }
 
 double arctanh(double d){
-  return  ldexp( log((d+1.0)/(1.0-d)) ,-1);
-/* an alternative, more expensive but perhaps less exception prone
-*  coding of arctanh is:
-* return log(sqrt((d+1.0)/(1.0-d)));
-* which for d near -1 will be less likely to underflow and send 0
-* to the log function. Until otherwise noted we are running the
-* cheap version.
-*/
+  return atanh(d);
 }
 
 double darctanh(double d){
-  return  1.0/(1-d*d);
+  return 1.0/((1.0-d)*(1.0+d));
 }
 
 double darctanh2(double d){
-  double c;
-  c=1.0-d*d;
-  return ldexp( d/(c*c) ,1);
+  double c = (1.0-d)*(1.0+d);
+  return 2.0*d/(c*c);
 }
 
 

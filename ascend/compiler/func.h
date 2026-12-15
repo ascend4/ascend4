@@ -47,6 +47,7 @@
 #define F_PI          3.1415926535897932385E0
 #define F_PI_HALF     1.5707963267948966192E0
 #define F_LIM_EXP     709.78                  /**< approximately ln(maxdouble) */
+#define F_LIM_SINH_COSH 710.4758600739439     /**< largest binary64 input below ln(2*DBL_MAX) */
 #define F_LIM_CUBE    5.6438030941223618e101  /**< cbrt(maxdouble)*/
 #define F_LIM_SQR     1.0e154                 /**< sqrt(maxdouble) */
 
