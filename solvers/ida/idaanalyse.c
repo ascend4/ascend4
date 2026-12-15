@@ -29,6 +29,7 @@
 
 #include <ascend/system/diffvars.h>
 #include <ascend/system/slv_stdcalls.h>
+#include <ascend/system/slv_client.h>
 #include <ascend/system/block.h>
 #include <ascend/system/diffvars.h>
 #include <ascend/system/diffvars_impl.h>
@@ -282,14 +283,21 @@ static int integrator_ida_check_vars(IntegratorSystem *integ){
 	system_var_list_debug(integ->system);
 #endif
 
+	/* A setup method may FIX or FREE variables after the solver system
+	 * was built. Synchronise the cached flags used by var_apply_filter
+	 * for the whole solver list, including time and the derivatives. */
+	struct var_variable **vars = slv_get_solvers_var_list(integ->system);
+	int nvars = slv_get_num_solvers_vars(integ->system);
+	for(i = 0; i < nvars; ++i){
+		if(var_flags(vars[i]) & VAR_SVAR) (void)var_fixed(vars[i]);
+	}
+
 	/* add the variables from the derivative chains */
 	for(i=0; i<diffvars->nseqs; ++i){
 		seq = diffvars->seqs[i];
 		asc_assert(seq.n >= 1);
 		v = seq.vars[0];
 
-		/* update the var_fixed flag */
-		(void)var_fixed(v);
 		vok = var_apply_filter(v,&integrator_ida_nonderiv);
 
 		if(vok && !var_incident(v)){
@@ -619,7 +627,7 @@ int integrator_ida_check_index(IntegratorSystem *integ){
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Error calculating dg/dya");
 		ASC_FREE(df_dydp.vars);
 		ASC_FREE(df_dydp.rels);
-		if(df_dydp.M)mtx_destroy(df_dydp.M);
+		if(df_dydp.M)asc_mtx_destroy(df_dydp.M);
 		return 1;
 	}
 	MSG("dg/dya: nr = %d, nv = %d",dg_dya.n_rels,dg_dya.n_vars);
@@ -658,7 +666,7 @@ int integrator_ida_check_index(IntegratorSystem *integ){
 
 	ASC_FREE(dg_dya.vars);
 	ASC_FREE(dg_dya.rels);
-	if(dg_dya.M)mtx_destroy(dg_dya.M);
+	if(dg_dya.M)asc_mtx_destroy(dg_dya.M);
 
 	if(df_dydp.n_rels <= 0){
 		ERROR_REPORTER_HERE(ASC_PROG_WARNING,"No differential equations were found in the DAE system!");
@@ -666,7 +674,7 @@ int integrator_ida_check_index(IntegratorSystem *integ){
 		ERROR_REPORTER_HERE(ASC_PROG_WARNING,"The differential part of the the jacobian dg/dya is not square!");
 		ASC_FREE(df_dydp.vars);
 		ASC_FREE(df_dydp.rels);
-		if(df_dydp.M)mtx_destroy(df_dydp.M);
+		if(df_dydp.M)asc_mtx_destroy(df_dydp.M);
 		return 1;
 	}else{
 		/* check the rank */
@@ -695,7 +703,7 @@ int integrator_ida_check_index(IntegratorSystem *integ){
 
 	ASC_FREE(df_dydp.vars);
 	ASC_FREE(df_dydp.rels);
-	if(df_dydp.M)mtx_destroy(df_dydp.M);
+	if(df_dydp.M)asc_mtx_destroy(df_dydp.M);
 	return index_error;
 #else
 	MSG("check_index disabled");
@@ -906,6 +914,10 @@ int integrator_ida_analyse(IntegratorSystem *integ){
 	MSG("At the end of ida_analyse, there are %d rels active"
 		,slv_count_solvers_rels(integ->system, &integrator_ida_rel)
 	);
+
+	if(SLV_PARAM_BOOL(&(integ->params), IDA_PARAM_DIAGNOSTICS)){
+		integrator_ida_report_diagnostics(integ);
+	}
 
 	return 0;
 }

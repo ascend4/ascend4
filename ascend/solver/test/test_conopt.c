@@ -39,9 +39,67 @@
 #include <ascend/system/system.h>
 #include <ascend/system/slv_client.h>
 #include <ascend/solver/solver.h>
+#include <ascend/solver/conoptconfig.h>
+#ifdef ASC_WITH_CONOPT
+# include <ascend/solver/conopt_dl.h>
+#endif
 #include <ascend/system/slv_server.h>
 
 #include <test/common.h>
+
+static void test_license_parse(void){
+#ifdef ASC_CONOPT_API4
+	struct asc_conopt_license license;
+	CU_ASSERT_EQUAL(
+		ASC_CONOPT_LICENSE_APPLIED,
+		asc_conopt_parse_license("Example User,11,22,33",&license)
+	);
+	CU_ASSERT_STRING_EQUAL("Example User",license.licstring);
+	CU_ASSERT_EQUAL(11,license.licint1);
+	CU_ASSERT_EQUAL(22,license.licint2);
+	CU_ASSERT_EQUAL(33,license.licint3);
+	asc_conopt_license_destroy(&license);
+	CU_ASSERT_PTR_NULL(license.licstring);
+
+	CU_ASSERT_EQUAL(
+		ASC_CONOPT_LICENSE_APPLIED,
+		asc_conopt_parse_license("Example Organisation, Research Group, -1, 0, 42",&license)
+	);
+	CU_ASSERT_STRING_EQUAL("Example Organisation, Research Group",license.licstring);
+	CU_ASSERT_EQUAL(-1,license.licint1);
+	CU_ASSERT_EQUAL(0,license.licint2);
+	CU_ASSERT_EQUAL(42,license.licint3);
+	asc_conopt_license_destroy(&license);
+#else
+	CU_SKIP("CONOPT support is not enabled.");
+#endif
+}
+
+static void test_license_parse_errors(void){
+#ifdef ASC_CONOPT_API4
+	static const char *invalid[] = {
+		NULL,
+		"",
+		"Example User,1,2",
+		",1,2,3",
+		"Example User,one,2,3",
+		"Example User,1,2,3x",
+		"Example User,1,2,21474836470",
+		"Example User,1,2,3\n"
+	};
+	struct asc_conopt_license license;
+	size_t i;
+	for(i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i){
+		CU_ASSERT_EQUAL(
+			ASC_CONOPT_LICENSE_ERROR,
+			asc_conopt_parse_license(invalid[i],&license)
+		);
+		CU_ASSERT_PTR_NULL(license.licstring);
+	}
+#else
+	CU_SKIP("CONOPT support is not enabled.");
+#endif
+}
 
 /*
 	Test solving a simple CONOPT model
@@ -50,12 +108,22 @@ static void test_conopt(const char *filenamestem){
 	char env1[2*PATH_MAX];
 	int solver_index;
 
+#ifdef ASC_CONOPT_API4
+	{
+		int license_status = asc_conopt_license_status(NULL);
+		if(license_status == ASC_CONOPT_LICENSE_ABSENT){
+			CU_SKIP("No CONOPT license was configured; licensed solve skipped.");
+		}
+		CU_ASSERT_EQUAL_FATAL(ASC_CONOPT_LICENSE_APPLIED,license_status);
+	}
+#endif
+
 	Asc_CompilerInit(1);
 
 	/* set the needed environment variables so that models, solvers can be found */
 	snprintf(env1,2*PATH_MAX,ASC_ENV_LIBRARY "=%s","models");
 	CU_TEST(0 == Asc_PutEnv(env1));
-	CU_TEST(0 == Asc_PutEnv(ASC_ENV_SOLVERS "=solvers/conopt" OSPATH_DIV "solvers/qrslv" OSPATH_DIV "solver/cmslv"));
+	CU_TEST(0 == Asc_PutEnv(ASC_ENV_SOLVERS "=solvers/conopt" OSPATH_DIV "solvers/qrslv" OSPATH_DIV "solvers/cmslv"));
 	/* read back and display the ASCENDLIBRARY setting */
 	char *lib = Asc_GetEnv(ASC_ENV_LIBRARY);
 	CONSOLE_DEBUG("%s = %s\n",ASC_ENV_LIBRARY,lib);
@@ -64,13 +132,13 @@ static void test_conopt(const char *filenamestem){
 	/* load the CONOPT solver, presumably from the ASCENDSOLVERS path */
 	if(0 != package_load("conopt",NULL)){
 		Asc_CompilerDestroy();
-		CONSOLE_DEBUG("Skipping CONOPT test: solver not available");
+		CU_SKIP("CONOPT solver package is not available at runtime.");
 		return;
 	}
 	solver_index = slv_lookup_client("CONOPT");
 	if(solver_index==-1){
 		Asc_CompilerDestroy();
-		CONSOLE_DEBUG("Skipping CONOPT test: solver not registered");
+		CU_FAIL("CONOPT solver package loaded but did not register solver 'CONOPT'.");
 		return;
 	}
 
@@ -150,7 +218,7 @@ static void test_conopt(const char *filenamestem){
 /*===========================================================================*/
 /* Registration information */
 
-#define TESTS1(T) \
+#define ACTIVE_CONOPT_TESTS(T) \
 	T(test11) \
 	T(test12) \
 	T(test13) \
@@ -164,10 +232,12 @@ self_test method. */
 #define T(N) static void test_##N(void){\
 		test_conopt(#N);\
 	}
-TESTS1(T)
+ACTIVE_CONOPT_TESTS(T)
 #undef T
 
 #define TESTS(T) \
-	TESTS1(T)
+	T(license_parse) \
+	T(license_parse_errors) \
+	ACTIVE_CONOPT_TESTS(T)
 
 REGISTER_TESTS_SIMPLE(solver_conopt, TESTS)

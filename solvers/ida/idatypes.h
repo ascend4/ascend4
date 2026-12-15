@@ -25,6 +25,26 @@
 #include "ida.h"
 #include <ascend/integrator/integrator.h>
 
+enum ida_parameters {
+	IDA_PARAM_LINSOLVER,
+	IDA_PARAM_MAXL,
+	IDA_PARAM_MAXORD,
+	IDA_PARAM_AUTODIFF,
+	IDA_PARAM_CALCIC,
+	IDA_PARAM_SAFEEVAL,
+	IDA_PARAM_RTOL,
+	IDA_PARAM_ATOL,
+	IDA_PARAM_ATOLVECT,
+	IDA_PARAM_GSMODIFIED,
+	IDA_PARAM_MAXNCF,
+	IDA_PARAM_PREC,
+	IDA_PARAM_ZENO_NCYCLES,
+	IDA_PARAM_ZENO_DURATION,
+	IDA_PARAM_STATS,
+	IDA_PARAM_DIAGNOSTICS,
+	IDA_PARAMS_SIZE
+};
+
 /* forward dec needed for IntegratorIdaPrecFreeFn */
 struct IntegratorIdaDataStruct;
 
@@ -45,12 +65,16 @@ typedef char *IdaFlagNameFn(long int);
 	common IntegratorSystem struct.
 */
 typedef struct IntegratorIdaDataStruct{
+#ifdef ASC_IDA_USE_IDAS
+	struct IdaSensitivity *sens; /**< borrowed only for a forward solve */
+#endif
 
 	struct rel_relation **rellist;   /**< NULL terminated list of ACTIVE rels */
 	int nrels; /* number of ACTIVE rels */
 
 	struct bnd_boundary **bndlist;	 /**< NULL-terminated list of boundaries, for use in the root-finding  code */
 	int nbnds; /* number of boundaries */
+	realtype *boundary_root_tol; /**< event-local root roundoff bands, indexed by boundary */
 	struct when_reinit **guardroots; /**< active-case simple comparison guards used as extra IDA roots */
 	struct Instance **guardcontexts; /**< evaluation context for each active direct guard root */
 	int nguardroots; /* number of active direct guard roots */
@@ -77,7 +101,9 @@ typedef struct IntegratorIdaDataStruct{
 #endif
 #if SUNDIALS_VERSION_MAJOR >= 5
 	SUNLinearSolver linear_solver;
-	SUNMatrix dense_matrix;
+	SUNMatrix matrix;
+	struct IdaSparsePattern *sparse;
+	int allocated_n;
 #endif
 
 } IntegratorIdaData;

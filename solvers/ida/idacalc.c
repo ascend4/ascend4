@@ -26,6 +26,9 @@
 
 #include "idacalc.h"
 #include "idatypes.h"
+#ifdef ASC_IDA_USE_IDAS
+# include "idasens.h"
+#endif
 #include "idalinear.h"
 #include "idaanalyse.h"
 
@@ -162,7 +165,7 @@ int integrator_ida_fex(realtype tt, N_Vector yy, N_Vector yp, N_Vector rr, void 
 	integrator_set_ydot(integ, NV_DATA_S(yp));
 
 	/* perform bounds checking on all variables */
-	if(slv_check_bounds(integ->system, 0, -1, NULL)){
+	if(slv_check_bounds_recoverable(integ->system, 0, -1, "IDA residual trial")){
 		/* ERROR_REPORTER_HERE(ASC_PROG_WARNING,"Variable(s) out of bounds"); */
 		return 1;
 	}
@@ -301,14 +304,20 @@ int integrator_ida_djex(realtype tt, realtype c_j
 	variables = ASC_NEW_ARRAY(struct var_variable*, NV_LENGTH_S(yy) * 2);
 	derivatives = ASC_NEW_ARRAY(double, NV_LENGTH_S(yy) * 2);
 
+	if(!variables || !derivatives){
+		ASC_FREE(variables); ASC_FREE(derivatives);
+		return -1;
+	}
+
 	/* pass the values of everything back to the compiler */
 	integrator_set_t(integ, (double)tt);
 	integrator_set_y(integ, NV_DATA_S(yy));
 	integrator_set_ydot(integ, NV_DATA_S(yp));
 
 	/* perform bounds checking on all variables */
-	if(slv_check_bounds(integ->system, 0, -1, NULL)){
-		/* ERROR_REPORTER_HERE(ASC_PROG_WARNING,"Variable(s) out of bounds"); */
+	if(slv_check_bounds_recoverable(integ->system, 0, -1, "IDA dense Jacobian trial")){
+		ASC_FREE(variables);
+		ASC_FREE(derivatives);
 		return 1;
 	}
 
@@ -695,5 +704,8 @@ int integrator_ida_rootfn(realtype tt, N_Vector yy, N_Vector yp, realtype *gout,
 		}
 	}
 
+#ifdef ASC_IDA_USE_IDAS
+	if(enginedata->sens) return ida_sens_track_roots(enginedata, gout);
+#endif
 	return 0; /* no way to detect errors in bndman_*_eval at this stage */
 }

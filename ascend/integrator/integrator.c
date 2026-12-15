@@ -24,6 +24,9 @@
 */
 #include <time.h>
 #include <string.h>
+#include <limits.h>
+#include <math.h>
+#include <stdint.h>
 
 #include <ascend/general/panic.h>
 #include <ascend/general/ascMalloc.h>
@@ -32,6 +35,7 @@
 #include <ascend/compiler/evaluate.h>
 #include <ascend/compiler/exprs.h>
 #include <ascend/compiler/find.h>
+#include <ascend/compiler/func.h>
 #include <ascend/compiler/instquery.h>
 #include <ascend/compiler/packages.h>
 #include <ascend/compiler/relerr.h>
@@ -42,6 +46,7 @@
 
 #include <ascend/system/slv_common.h>
 #include <ascend/system/conditional.h>
+#include <ascend/system/cond_config.h>
 #include <ascend/system/slv_stdcalls.h>
 #include <ascend/system/slv_client.h>
 #include <ascend/system/block.h>
@@ -65,6 +70,64 @@
 # define MSG(...)
 #endif
 
+#define INTEGRATOR_VERSION_HOOKS_MAX 128
+
+typedef struct IntegratorVersionHookStruct{
+	char *name;
+	IntegratorGetVersionFn *getversion;
+} IntegratorVersionHook;
+
+static IntegratorVersionHook g_integrator_version_hooks[INTEGRATOR_VERSION_HOOKS_MAX];
+static int g_integrator_version_hooks_count = 0;
+
+static void integrator_clear_version_hooks(void){
+	int i;
+	for(i = 0; i < g_integrator_version_hooks_count; ++i){
+		if(g_integrator_version_hooks[i].name != NULL){
+			ASC_FREE(g_integrator_version_hooks[i].name);
+		}
+		g_integrator_version_hooks[i].name = NULL;
+		g_integrator_version_hooks[i].getversion = NULL;
+	}
+	g_integrator_version_hooks_count = 0;
+}
+
+int integrator_register_version(const char *integrator_name, IntegratorGetVersionFn *getversion){
+	int i;
+	if(integrator_name == NULL || getversion == NULL){
+		return 1;
+	}
+	for(i = 0; i < g_integrator_version_hooks_count; ++i){
+		if(strcmp(g_integrator_version_hooks[i].name,integrator_name) == 0){
+			g_integrator_version_hooks[i].getversion = getversion;
+			return 0;
+		}
+	}
+	if(g_integrator_version_hooks_count >= INTEGRATOR_VERSION_HOOKS_MAX){
+		return 1;
+	}
+	g_integrator_version_hooks[g_integrator_version_hooks_count].name = ASC_STRDUP(integrator_name);
+	if(g_integrator_version_hooks[g_integrator_version_hooks_count].name == NULL){
+		return 1;
+	}
+	g_integrator_version_hooks[g_integrator_version_hooks_count].getversion = getversion;
+	g_integrator_version_hooks_count++;
+	return 0;
+}
+
+int integrator_get_version(const char *integrator_name, char *buf, size_t buflen){
+	int i;
+	if(integrator_name == NULL || buf == NULL || buflen == 0){
+		return 1;
+	}
+	for(i = 0; i < g_integrator_version_hooks_count; ++i){
+		if(strcmp(g_integrator_version_hooks[i].name,integrator_name) == 0){
+			return g_integrator_version_hooks[i].getversion(buf,buflen);
+		}
+	}
+	return 1;
+}
+
 #ifdef INTEGRATOR_DEBUG
 static void integ_debug_list(const char *label, struct gl_list_t *list){
 	if(list == NULL){
@@ -80,18 +143,6 @@ static void integ_debug_list(const char *label, struct gl_list_t *list){
 	);
 }
 #endif
-
-static int integrator_guard_push_value(struct value_t *stack, int *sp, struct value_t value){
-	stack[(*sp)++] = value;
-	return 0;
-}
-
-static void integrator_guard_destroy_stack(struct value_t *stack, int sp){
-	int i;
-	for(i = 0; i < sp; ++i){
-		DestroyValue(&stack[i]);
-	}
-}
 
 int integrator_direct_guard_rootable(const struct Expr *expr){
 	int depth = 0;
@@ -140,161 +191,172 @@ int integrator_direct_guard_rootable(const struct Expr *expr){
 	return 0;
 }
 
-int integrator_eval_direct_guard_root(const struct Expr *expr,
-	struct Instance *context, double *residual){
-	const struct Expr *ex;
-	struct value_t *stack = NULL;
-	struct value_t value;
-	int sp = 0;
-	int n = 0;
+static double integrator_event_number(struct value_t v){
+	if(v.t == real_value) return RealValue(v);
+	if(v.t == integer_value) return (double)IntegerValue(v);
+	return NAN;
+}
 
-	if(expr == NULL || context == NULL || residual == NULL){
-		return 1;
+/* The primal evaluator already handles name lookup, dimensions and integer
+   arithmetic. Directional evaluation also needs the resolved atom identity. */
+static struct value_t integrator_event_atom(const struct Expr *ex, struct Instance *context,
+		IntegratorEventSeedFn *seed, void *data, int n, double *row){
+	if(!n){
+		struct value_t value;
+		asc_assert(GetEvaluationContext() == NULL);
+		SetEvaluationContext(context);
+		value = EvaluateExpr(ex, NextExpr(ex), InstanceEvaluateName);
+		SetEvaluationContext(NULL);
+		return value;
 	}
-	if(!integrator_direct_guard_rootable(expr)){
-		return 14;
+	REL_ERRORLIST err = REL_ERRORLIST_EMPTY;
+	struct gl_list_t *list = FindInstances(context, ExprName(ex), &err);
+	struct Instance *inst = list && gl_length(list) == 1 ? gl_fetch(list, 1) : NULL;
+	if(list) gl_destroy(list);
+	if(!inst) return CreateErrorValue(incorrect_name);
+	switch(InstanceKind(inst)){
+	case REAL_CONSTANT_INST:
+	case REAL_ATOM_INST:{
+		double value = RealAtomValue(inst);
+		if(seed(data, inst, ExprType(ex) == e_pre, &value, n, row)) return CreateErrorValue(undefined_value);
+		row[n] = fabs(row[n-1]);
+		return CreateRealValue(value, RealAtomDims(inst), 0);
 	}
+	case INTEGER_ATOM_INST:
+	case INTEGER_CONSTANT_INST:
+		return CreateIntegerValue(GetIntegerAtomValue(inst), 0);
+	default:
+		return CreateErrorValue(type_conflict);
+	}
+}
 
-	for(ex = expr; ex != NULL; ex = NextExpr(ex)){
-		++n;
-	}
-	stack = ASC_NEW_ARRAY(struct value_t, n > 0 ? n : 1);
-	if(stack == NULL){
-		return 2;
-	}
+int integrator_eval_event_expr(const struct Expr *expr, struct Instance *context, double *result,
+		IntegratorEventSeedFn *seed, void *data, int n, double *directions, double *last_scale){
+	size_t count = 0, sp = 0;
+	int status = 1;
+	if(!expr || !context || !result || n < 0 || (n && (!directions || !seed))) return 1;
+	const size_t width = (size_t)n + 1;
+	for(const struct Expr *ex = expr; ex; ex = NextExpr(ex)) ++count;
+	if(count > SIZE_MAX / sizeof(struct value_t) || count > SIZE_MAX / sizeof(double) / width) return 1;
+	struct value_t *stack = ASC_NEW_ARRAY(struct value_t, count);
+	double *rows = n ? ASC_NEW_ARRAY_CLEAR(double, count * width) : NULL;
+	if(!stack || (n && !rows)) goto cleanup;
 
-	for(ex = expr; ex != NULL; ex = NextExpr(ex)){
+	for(const struct Expr *ex = expr; ex; ex = NextExpr(ex)){
+		struct value_t v;
+		/* Each token can push at most one value. Check both stacks before
+		   writing the row, even if a callback extended the expression. */
+		if(sp >= count) goto cleanup;
+		double *row = n ? rows + sp * width : NULL;
+		if(row) memset(row, 0, width * sizeof(double));
 		switch(ExprType(ex)){
-		case e_zero:
-			value = CreateRealValue(0.0, WildDimension(), 1);
-			integrator_guard_push_value(stack, &sp, value);
-			break;
-		case e_real:
-			value = CreateRealValue(ExprRValue(ex), ExprRDimensions(ex), 1);
-			integrator_guard_push_value(stack, &sp, value);
-			break;
-		case e_int:
-			value = CreateIntegerValue(ExprIValue(ex), 1);
-			integrator_guard_push_value(stack, &sp, value);
-			break;
+		case e_zero: v = CreateRealValue(0.0, WildDimension(), 1); break;
+		case e_real: v = CreateRealValue(ExprRValue(ex), ExprRDimensions(ex), 1); break;
+		case e_int: v = CreateIntegerValue(ExprIValue(ex), 1); break;
+		case e_pre:
 		case e_var:
-		case e_der:
-			asc_assert(GetEvaluationContext() == NULL);
-			SetEvaluationContext(context);
-			value = EvaluateExpr(ex, NextExpr(ex), InstanceEvaluateName);
-			SetEvaluationContext(NULL);
-			if(value.t == error_value){
-				integrator_guard_destroy_stack(stack, sp);
-				ASC_FREE(stack);
-				return 3;
-			}
-			integrator_guard_push_value(stack, &sp, value);
-			break;
-		case e_func:
-			if(sp < 1){
-				integrator_guard_destroy_stack(stack, sp);
-				ASC_FREE(stack);
-				return 4;
-			}
-			value = ApplyFunction(stack[sp - 1], ExprFunc(ex));
-			DestroyValue(&stack[sp - 1]);
-			if(value.t == error_value){
-				integrator_guard_destroy_stack(stack, sp - 1);
-				ASC_FREE(stack);
-				return 5;
-			}
-			stack[sp - 1] = value;
+			v = integrator_event_atom(ex, context, seed, data, n, row);
 			break;
 		case e_uminus:
-			if(sp < 1){
-				integrator_guard_destroy_stack(stack, sp);
-				ASC_FREE(stack);
-				return 6;
+		case e_func:{
+			if(!sp) goto cleanup;
+			if(n){
+				double u = integrator_event_number(stack[sp-1]), factor = -1;
+				if(ExprType(ex) == e_func){
+					enum safe_err err = safe_ok;
+					const struct Func *f = ExprFunc(ex);
+					if(FuncId(f) == F_ABS && u == 0) goto cleanup;
+					factor = FuncDerivSafe(f, u, &err);
+					if(err != safe_ok || !isfinite(factor)) goto cleanup;
+				}
+				row = rows + (sp-1) * width;
+				for(int k = 0; k < n; ++k) row[k] *= factor;
+				row[n] *= fabs(factor);
 			}
-			value = NegateValue(stack[sp - 1]);
-			DestroyValue(&stack[sp - 1]);
-			if(value.t == error_value){
-				integrator_guard_destroy_stack(stack, sp - 1);
-				ASC_FREE(stack);
-				return 7;
-			}
-			stack[sp - 1] = value;
+			v = ExprType(ex) == e_func ? ApplyFunction(stack[sp-1], ExprFunc(ex)) : NegateValue(stack[sp-1]);
+			--sp;
+			DestroyValue(&stack[sp]);
 			break;
-		case e_plus:
-		case e_minus:
-		case e_times:
-		case e_divide:
-		case e_power:
-		case e_ipower:
-			if(sp < 2){
-				integrator_guard_destroy_stack(stack, sp);
-				ASC_FREE(stack);
-				return 8;
-			}
+		}
+		case e_plus: case e_minus: case e_times: case e_divide: case e_power: case e_ipower:
+		case e_less: case e_greater: case e_lesseq: case e_greatereq:{
+			if(sp < 2) goto cleanup;
+			struct value_t a = stack[sp-2], b = stack[sp-1];
+			double x = integrator_event_number(a), y = integrator_event_number(b);
+			double dx = 1, dy = -1;
 			switch(ExprType(ex)){
 			case e_plus:
-				value = AddValues(stack[sp - 2], stack[sp - 1]);
-				break;
-			case e_minus:
-				value = SubtractValues(stack[sp - 2], stack[sp - 1]);
+				v = AddValues(a, b);
+				dy = 1;
 				break;
 			case e_times:
-				value = MultiplyValues(stack[sp - 2], stack[sp - 1]);
+				v = MultiplyValues(a, b);
+				dx = y;
+				dy = x;
 				break;
 			case e_divide:
-				value = DivideValues(stack[sp - 2], stack[sp - 1]);
+				if(y == 0) goto cleanup;
+				v = DivideValues(a, b);
+				if(n){
+					dx = 1 / y;
+					dy = -(x / y) / y;
+				}
 				break;
-			case e_power:
-			case e_ipower:
-				value = PowerValues(stack[sp - 2], stack[sp - 1]);
+			case e_power: case e_ipower:
+				if(n && x <= 0){
+					/* Only a constant integer exponent is smooth here. */
+					if(trunc(y) != y || (x == 0 && y < 1)) goto cleanup;
+					for(int k = 0; k < n; ++k){
+						if(rows[(sp-1)*width+k] != 0) goto cleanup;
+					}
+				}
+				v = PowerValues(a, b);
+				if(n){
+					dx = y == 0 ? 0 : y * pow(x, y - 1);
+					dy = x > 0 ? log(x) * integrator_event_number(v) : 0;
+				}
 				break;
 			default:
-				value = CreateErrorValue(type_conflict);
+				v = SubtractValues(a, b);
+				break;
 			}
-			DestroyValue(&stack[sp - 1]);
-			DestroyValue(&stack[sp - 2]);
 			sp -= 2;
-			if(value.t == error_value){
-				integrator_guard_destroy_stack(stack, sp);
-				ASC_FREE(stack);
-				return 9;
+			DestroyValue(&stack[sp]);
+			DestroyValue(&stack[sp+1]);
+			if(n){
+				double *left = rows + sp * width, *right = left + width;
+				for(int k = 0; k < n; ++k) left[k] = dx * left[k] + dy * right[k];
+				left[n] = fabs(dx) * left[n] + fabs(dy) * right[n];
 			}
-			stack[sp++] = value;
 			break;
-		case e_less:
-		case e_greater:
-		case e_lesseq:
-		case e_greatereq:
-			if(sp != 2){
-				integrator_guard_destroy_stack(stack, sp);
-				ASC_FREE(stack);
-				return 10;
-			}
-			value = SubtractValues(stack[sp - 2], stack[sp - 1]);
-			DestroyValue(&stack[sp - 1]);
-			DestroyValue(&stack[sp - 2]);
-			if(value.t == real_value){
-				*residual = RealValue(value);
-			}else if(value.t == integer_value){
-				*residual = (double)IntegerValue(value);
-			}else{
-				DestroyValue(&value);
-				ASC_FREE(stack);
-				return 11;
-			}
-			DestroyValue(&value);
-			ASC_FREE(stack);
-			return 0;
-		default:
-			integrator_guard_destroy_stack(stack, sp);
-			ASC_FREE(stack);
-			return 12;
 		}
+		default:
+			goto cleanup;
+		}
+		stack[sp++] = v;
+		if(!isfinite(integrator_event_number(v))) goto cleanup;
 	}
-
-	integrator_guard_destroy_stack(stack, sp);
+	if(sp != 1) goto cleanup;
+	*result = integrator_event_number(stack[0]);
+	for(int k = 0; k < n; ++k){
+		if(!isfinite(rows[k])) goto cleanup;
+		directions[k] = rows[k];
+	}
+	if(n && last_scale) *last_scale = rows[n];
+	status = 0;
+cleanup:
+	while(sp){
+		--sp;
+		DestroyValue(&stack[sp]);
+	}
 	ASC_FREE(stack);
-	return 13;
+	ASC_FREE(rows);
+	return status;
+}
+
+int integrator_eval_direct_guard_root(const struct Expr *expr, struct Instance *context, double *residual){
+	if(!integrator_direct_guard_rootable(expr)) return 14;
+	return integrator_eval_event_expr(expr, context, residual, NULL, NULL, 0, NULL, NULL);
 }
 
 static int integrator_report_initial_status_failure(const slv_status_t *status, int presolve);
@@ -460,60 +522,9 @@ typedef struct IntegratorPreValueEntry{
 } IntegratorPreValueEntry;
 
 typedef struct IntegratorPreSnapshot{
-	IntegratorSystem *sys;
 	IntegratorPreValueEntry *entries;
-	unsigned long nentries;
+	size_t nentries, capacity;
 } IntegratorPreSnapshot;
-
-static void integrator_pre_snapshot_destroy(IntegratorPreSnapshot *snapshot){
-	if(snapshot->entries != NULL){
-		ASC_FREE(snapshot->entries);
-		snapshot->entries = NULL;
-	}
-	snapshot->nentries = 0;
-}
-
-static int integrator_pre_snapshot_contains(const IntegratorPreSnapshot *snapshot, const struct Instance *inst){
-	unsigned long i;
-	for(i = 0; i < snapshot->nentries; ++i){
-		if(snapshot->entries[i].inst == inst){
-			return 1;
-		}
-	}
-	return 0;
-}
-
-static int integrator_pre_snapshot_build(IntegratorPreSnapshot *snapshot, IntegratorSystem *sys){
-	struct var_variable **vars;
-	unsigned long i, nvars, capacity;
-	const struct Instance *xinst = NULL;
-
-	snapshot->sys = sys;
-	snapshot->entries = NULL;
-	snapshot->nentries = 0;
-
-	nvars = (unsigned long)slv_get_num_master_vars(sys->system);
-	capacity = nvars + 1;
-	snapshot->entries = ASC_NEW_ARRAY(IntegratorPreValueEntry, capacity);
-	vars = slv_get_master_var_list(sys->system);
-	for(i = 0; i < nvars; ++i){
-		const struct Instance *inst = (const struct Instance *)var_instance(vars[i]);
-		snapshot->entries[snapshot->nentries].inst = inst;
-		snapshot->entries[snapshot->nentries].value = var_value(vars[i]);
-		snapshot->entries[snapshot->nentries].dims = RealAtomDims((struct Instance *)inst);
-		++snapshot->nentries;
-	}
-	if(sys->x != NULL){
-		xinst = (const struct Instance *)var_instance(sys->x);
-		if(xinst != NULL && !integrator_pre_snapshot_contains(snapshot, xinst)){
-			snapshot->entries[snapshot->nentries].inst = xinst;
-			snapshot->entries[snapshot->nentries].value = var_value(sys->x);
-			snapshot->entries[snapshot->nentries].dims = RealAtomDims((struct Instance *)xinst);
-			++snapshot->nentries;
-		}
-	}
-	return 0;
-}
 
 static const IntegratorPreValueEntry *integrator_pre_snapshot_lookup(const IntegratorPreSnapshot *snapshot, const struct Instance *inst){
 	unsigned long i;
@@ -523,6 +534,25 @@ static const IntegratorPreValueEntry *integrator_pre_snapshot_lookup(const Integ
 		}
 	}
 	return NULL;
+}
+
+/* Save the original atom on its first write in this action batch. This
+   includes unattached event memory. Every other real still has its pre
+   value until a consistency solve starts the next batch. */
+static int integrator_pre_capture(IntegratorPreSnapshot *snapshot, struct Instance *target){
+	if(integrator_pre_snapshot_lookup(snapshot, target)) return 0;
+	if(snapshot->nentries == snapshot->capacity){
+		if(snapshot->capacity > SIZE_MAX / sizeof(*snapshot->entries) / 2) return 1;
+		size_t n = snapshot->capacity ? 2 * snapshot->capacity : 4;
+		IntegratorPreValueEntry *entries = ASC_REALLOC(snapshot->entries, n * sizeof(*entries));
+		if(!entries) return 1;
+		snapshot->entries = entries;
+		snapshot->capacity = n;
+	}
+	snapshot->entries[snapshot->nentries++] = (IntegratorPreValueEntry){
+		target, RealAtomValue(target), RealAtomDims(target)
+	};
+	return 0;
 }
 
 static struct value_t integrator_evaluate_pre_name(const struct Name *nptr, void *userdata){
@@ -650,7 +680,7 @@ static int integrator_reinit_already_applied(const struct gl_list_t *applied_rei
 
 static int integrator_apply_case_reinits(IntegratorSystem *sys, struct Instance *context,
 		struct gl_list_t *reinit_list, IntegratorPreSnapshot *snapshot,
-		struct gl_list_t *applied_reinits, int *applied_count){
+		struct gl_list_t *applied_reinits, int *applied_count, const IntegratorReinitHooks *hooks){
 	unsigned long i, len;
 
 	if(reinit_list == NULL){
@@ -679,6 +709,8 @@ static int integrator_apply_case_reinits(IntegratorSystem *sys, struct Instance 
 		if(guard != NULL){
 			struct value_t guard_value;
 			int guard_true;
+			if(hooks && hooks->check_guard && integrator_direct_guard_rootable(guard)
+					&& hooks->check_guard(sys, context, guard)) return 1;
 			asc_assert(GetEvaluationContext() == NULL);
 			SetEvaluationContext(context);
 			SetEvaluationPreNameFn(integrator_evaluate_pre_name, snapshot);
@@ -699,6 +731,22 @@ static int integrator_apply_case_reinits(IntegratorSystem *sys, struct Instance 
 				return 1;
 			}
 			DestroyValue(&guard_value);
+			/* A strict comparison is false exactly at its zero. Use the
+			   outgoing side while the action is still at the returned root.
+			   Earlier actions can move the guard away from the crossing. */
+			for(int j = 0; hooks && j < hooks->n_crossings; ++j){
+				const IntegratorGuardCrossing *crossing = &hooks->crossings[j];
+				if(crossing->action != wr) continue;
+				double residual;
+				if(integrator_eval_direct_guard_root(guard, context, &residual)) return 1;
+				if(residual == crossing->residual){
+					const struct Expr *op = guard;
+					while(NextExpr(op)) op = NextExpr(op);
+					guard_true = (ExprType(op) == e_less || ExprType(op) == e_lesseq)
+						? crossing->direction < 0 : crossing->direction > 0;
+				}
+				break;
+			}
 			if(!guard_true){
 				continue;
 			}
@@ -731,7 +779,14 @@ static int integrator_apply_case_reinits(IntegratorSystem *sys, struct Instance 
 		SetEvaluationPreNameFn(NULL, NULL);
 		SetEvaluationContext(NULL);
 
-		if(target_is_diff_state || target_is_discrete_real){
+		int real_target = target_is_diff_state || target_is_discrete_real;
+		if((real_target && integrator_pre_capture(snapshot, target))
+				|| (hooks && hooks->before_action && hooks->before_action(sys, target, context,
+					real_target ? when_reinit_rhs(wr) : NULL))){
+			DestroyValue(&value);
+			return 1;
+		}
+		if(real_target){
 			switch(value.t){
 			case real_value:
 				SetRealAtomValue(target, RealValue(value), 0);
@@ -871,6 +926,7 @@ struct gl_list_t *integrator_get_engines_growable(){
 }
 
 void integrator_free_engines(){
+	integrator_clear_version_hooks();
 	integrator_get_list(1);
 }
 
@@ -933,6 +989,7 @@ const IntegratorInternals *integrator_get_engine(const IntegratorSystem *sys){
 	@TODO rename this, bad choice/confusing name.
 */
 void integrator_free_engine(IntegratorSystem *sys){
+	sys->solve_forward = NULL;
 	if(sys->engine==INTEG_UNKNOWN)return;
 	if(sys->enginedata){
 		if(sys->internals){
@@ -1218,138 +1275,120 @@ int integrator_has_initial_relations(IntegratorSystem *sys){
 }
 
 int integrator_initialise_with_solver(IntegratorSystem *sys, int solver_index){
-	struct Instance *root;
-	slv_system_t init_sys = NULL;
-	slv_system_t normal_sys = NULL;
-	unsigned long res;
-	struct var_variable **vlist = NULL;
-	unsigned long nvars = 0, i = 0;
-	struct Instance **defaults = NULL;
-	unsigned long ndefaults = 0;
+	return integrator_initialise_with_hook(sys, solver_index, NULL);
+}
 
-	if(sys == NULL){
+int integrator_initialise_with_hook(IntegratorSystem *sys, int solver_index,
+		IntegratorInitialiseFn *on_converged){
+	struct Instance *root;
+	slv_system_t system;
+	SlvClientToken saved_client;
+	int saved_solver, temporary_client = 0, result = 0;
+	struct var_variable **vlist;
+	struct Instance **defaults = NULL;
+	unsigned long nvars, ndefaults = 0, i;
+	slv_status_t status;
+
+	if(sys == NULL || sys->system == NULL){
 		return 1;
 	}
 	root = integrator_root_instance(sys);
 	if(root == NULL || !integrator_root_has_initial_relations(root)){
 		return 0;
 	}
-	if(solver_index < 0){
+	if(solver_index < 0 || solver_engine(solver_index) == NULL){
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"No algebraic solver selected for initialization");
 		return 2;
 	}
-	if(sys->system != NULL){
-		system_destroy(sys->system);
-		sys->system = NULL;
-	}
-	integrator_clear_analysis(sys);
 
-	init_sys = system_build_with_mode(root, SYSTEM_BUILD_INITIAL);
-	if(init_sys == NULL){
-		system_set_build_mode(root, SYSTEM_BUILD_NORMAL);
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to build initialization-mode system");
-		return 3;
-	}
-	if(slv_select_solver(init_sys, solver_index) == -1){
-		system_destroy(init_sys);
-		system_set_build_mode(root, SYSTEM_BUILD_NORMAL);
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to select algebraic solver for initialization solve");
-		return 4;
+	/* Borrow the caller's system; never destroy it. Like CMSlv, retain the
+	   original client when a different algebraic engine is needed. Reusing
+	   the same engine also preserves the user's initialization parameters. */
+	system = sys->system;
+	saved_solver = slv_get_selected_solver(system);
+	saved_client = slv_get_client_token(system);
+	if(saved_solver != solver_index || saved_client == NULL){
+		/* Detach first, so even a failed client constructor cannot leave the
+		   saved token paired with the temporary engine's function table. */
+		slv_set_client_token(system, NULL);
+		temporary_client = 1;
+		if(slv_switch_solver(system, solver_index) < 0
+				|| slv_get_client_token(system) == NULL){
+			ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to select algebraic solver for initialization");
+			result = 4;
+			goto restore_client;
+		}
 	}
 
-	vlist = slv_get_solvers_var_list(init_sys);
-	nvars = (unsigned long)slv_get_num_solvers_vars(init_sys);
+	vlist = slv_get_solvers_var_list(system);
+	nvars = (unsigned long)slv_get_num_solvers_vars(system);
 	if(nvars > 0){
-		defaults = ASC_NEW_ARRAY_CLEAR(struct Instance *, nvars);
+		defaults = ASC_NEW_ARRAY(struct Instance *, nvars);
+		if(defaults == NULL){
+			ERROR_REPORTER_HERE(ASC_PROG_ERR,"Insufficient memory for initialization metadata");
+			result = 3;
+			goto restore_client;
+		}
 	}
 	for(i = 0; i < nvars; ++i){
-		struct var_variable *var = vlist[i];
-		struct Instance *inst;
-		if(var == NULL){
-			continue;
-		}
-		inst = (struct Instance *)var_instance(var);
-		if(inst != NULL && IsDerivativeInstance(inst) && DerivativeInstanceUsesAlgebraicDefault(inst)){
+		struct Instance *inst = (struct Instance *)var_instance(vlist[i]);
+		if(inst != NULL && IsDerivativeInstance(inst)
+				&& DerivativeInstanceUsesAlgebraicDefault(inst)){
 			DerivativeInstanceSetAlgebraicDefault(inst, FALSE);
 			defaults[ndefaults++] = inst;
 		}
 	}
+
+	system_set_build_mode(root, SYSTEM_BUILD_INITIAL);
+	reanalyze_solver_lists(system);
 	slv_block_set_dof_messages_enabled(FALSE);
-	if(slv_presolve(init_sys)){
-		slv_status_t status;
-		slv_get_status(init_sys, &status);
-		slv_block_set_dof_messages_enabled(TRUE);
-		for(i = 0; i < ndefaults; ++i){
-			if(defaults[i] != NULL){
-				DerivativeInstanceSetAlgebraicDefault(defaults[i], TRUE);
-			}
-		}
-		if(defaults != NULL){
-			ASC_FREE(defaults);
-		}
-		system_destroy(init_sys);
-		system_set_build_mode(root, SYSTEM_BUILD_NORMAL);
+	memset(&status, 0, sizeof(status));
+	result = slv_presolve(system);
+	slv_get_status(system, &status);
+	slv_block_set_dof_messages_enabled(TRUE);
+	if(result || status.over_defined || status.under_defined
+			|| status.struct_singular || status.inconsistent){
 		integrator_report_initial_status_failure(&status, 1);
-		return 5;
-	}
-	{
-		slv_status_t status;
-		slv_get_status(init_sys, &status);
-		slv_block_set_dof_messages_enabled(TRUE);
-		if(status.over_defined || status.under_defined || status.struct_singular || status.inconsistent){
-			for(i = 0; i < ndefaults; ++i){
-				if(defaults[i] != NULL){
-					DerivativeInstanceSetAlgebraicDefault(defaults[i], TRUE);
-				}
-			}
-			if(defaults != NULL){
-				ASC_FREE(defaults);
-			}
-			system_destroy(init_sys);
-			system_set_build_mode(root, SYSTEM_BUILD_NORMAL);
-			integrator_report_initial_status_failure(&status, 1);
-			return 5;
+		result = 5;
+	}else{
+		result = slv_solve(system);
+		slv_get_status(system, &status);
+		if(result || !status.ok || !status.converged){
+			integrator_report_initial_status_failure(&status, 0);
+			result = 6;
+		}else if(on_converged && on_converged(sys)){
+			result = 7;
 		}
 	}
-	res = slv_solve(init_sys);
-	{
-		slv_status_t status;
-		slv_get_status(init_sys, &status);
+
+	/* Restore temporary metadata on success AND failure. Keep attempted
+	   values/residuals in the instance tree for inspection and correction.
+	   INITIAL may have reordered the shared lists, so rebuild only the
+	   integrator's analysis, not the system or its instance mappings. */
 	for(i = 0; i < ndefaults; ++i){
-		if(defaults[i] != NULL){
-			DerivativeInstanceSetAlgebraicDefault(defaults[i], TRUE);
+		DerivativeInstanceSetAlgebraicDefault(defaults[i], TRUE);
+	}
+	ASC_FREE(defaults);
+	system_set_build_mode(root, SYSTEM_BUILD_NORMAL);
+	reanalyze_solver_lists(system);
+
+restore_client:
+	if(temporary_client){
+		if(slv_get_client_token(system) != NULL){
+			slv_destroy_client(system);
 		}
+		slv_set_solver_index(system, saved_solver);
+		slv_set_client_token(system, saved_client);
 	}
-	if(defaults != NULL){
-		ASC_FREE(defaults);
+	if(result == 3 || result == 4){
+		return result;
 	}
-	system_destroy(init_sys);
-	if(res || !status.ok || !status.converged){
-		system_set_build_mode(root, SYSTEM_BUILD_NORMAL);
-		integrator_report_initial_status_failure(&status, 0);
-		return 6;
-	}
-	}
-	normal_sys = system_build_with_mode(root, SYSTEM_BUILD_NORMAL);
-	if(normal_sys == NULL){
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to rebuild normal-mode system after initialization solve");
-		return 7;
-	}
-	if(solver_index >= 0 && slv_select_solver(normal_sys, solver_index) == -1){
-		system_destroy(normal_sys);
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to restore solver after initialization solve");
-		return 8;
-	}
-	if(sys->system != NULL){
-		system_destroy(sys->system);
-	}
-	sys->system = normal_sys;
 	integrator_clear_analysis(sys);
 	if(integrator_analyse(sys)){
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to reanalyse normal-mode system after initialization solve");
-		return 9;
+		if(!result) result = 9;
 	}
-	return 0;
+	return result;
 }
 
 int integrator_initialise_ode(IntegratorSystem *sys){
@@ -1360,7 +1399,9 @@ int integrator_initialise_ode(IntegratorSystem *sys){
 		return 1;
 	}
 	integrator_fix_ode_states(sys);
-	return 0;
+	/* Establish the normal ODE algebraic problem once. RHS callbacks must
+	   remain resolve/solve operations, not repeat structural preparation. */
+	return slv_presolve(sys->system);
 }
 
 static int integrator_report_initial_status_failure(const slv_status_t *status, int presolve){
@@ -1681,14 +1722,11 @@ static void integrator_clear_analysis(IntegratorSystem *sys){
     ASC_FREE(sys->obs);
     sys->obs = NULL;
   }
-  if(sys->observed_instances != NULL){
-    ASC_FREE(sys->observed_instances);
-    sys->observed_instances = NULL;
-  }
+  /* Explicit observer selections are user configuration, not analysis data.
+     Their instance handles remain valid across INITIAL reconfiguration. */
   sys->x = NULL;
   sys->n_y = 0;
   sys->n_obs = 0;
-  sys->n_observed_instances = 0;
   sys->nstates = 0;
   sys->nderivs = 0;
 }
@@ -2102,6 +2140,75 @@ int integrator_solve(IntegratorSystem *sys, long i0, long i1){
 	return (sys->internals->solvefn)(sys,start_index,finish_index);
 }
 
+int integrator_has_forward_sensitivities(const IntegratorSystem *sys){
+	return sys && sys->solve_forward != NULL;
+}
+
+void integrator_free_sensitivities(IntegratorSensitivityResult *r){
+	if(!r) return;
+	for(int i = 0; i < r->n_events; ++i){
+		IntegratorSensitivityEvent *e = &r->events[i];
+		for(int j = 0; j < e->n_actions; ++j) ASC_FREE(e->actions[j].target);
+		ASC_FREE(e->actions);
+		ASC_FREE(e->name);
+		ASC_FREE(e->dt);
+		ASC_FREE(e->limit_before);
+		ASC_FREE(e->limit_after);
+		ASC_FREE(e->event_before);
+		ASC_FREE(e->event_after);
+		ASC_FREE(e->outputs_before);
+		ASC_FREE(e->outputs_after);
+	}
+	ASC_FREE(r->events);
+	ASC_FREE(r->sample_events);
+	ASC_FREE(r->input_values);
+	ASC_FREE(r->output_values);
+	ASC_FREE(r->values);
+	ASC_FREE(r->times);
+	ASC_FREE(r);
+}
+
+IntegratorSensitivityResult *integrator_solve_forward(IntegratorSystem *sys,
+		long i0, long i1, const IntegratorSensitivityRequest *q){
+	IntegratorSensitivityResult *r;
+	size_t samples, inputs;
+	if(!integrator_has_forward_sensitivities(sys)){
+		ERROR_REPORTER_HERE(ASC_USER_ERROR,"This integrator does not support forward sensitivities");
+		return NULL;
+	}
+	if(!q || q->n_parameters < 0 || q->n_initial < 0 || q->n_outputs <= 0
+			|| q->n_parameters > INT_MAX - q->n_initial
+			|| q->n_parameters + q->n_initial == 0
+			|| (q->n_parameters && !q->parameters) || (q->n_initial && !q->initial_states)
+			|| !q->outputs || sys->n_y <= 0 || !sys->samples || !sys->reporter
+			|| i0 < 0 || i1 <= i0 || i1 >= INT_MAX || i1 >= integrator_getnsamples(sys)){
+		ERROR_REPORTER_HERE(ASC_USER_ERROR,"Invalid forward sensitivity request, analysis or sample range");
+		return NULL;
+	}
+	samples = (size_t)(i1 - i0) + 1;
+	inputs = q->n_parameters + q->n_initial;
+	if(samples > SIZE_MAX / sizeof(double) / inputs / q->n_outputs){
+		ERROR_REPORTER_HERE(ASC_USER_ERROR,"Sensitivity result is too large");
+		return NULL;
+	}
+	r = ASC_NEW_CLEAR(IntegratorSensitivityResult);
+	if(!r) return NULL;
+	r->n_samples = samples;
+	r->n_inputs = (int)inputs;
+	r->n_outputs = q->n_outputs;
+	r->times = ASC_NEW_ARRAY(double, samples);
+	r->input_values = ASC_NEW_ARRAY(double, inputs);
+	r->output_values = ASC_NEW_ARRAY(double, samples * q->n_outputs);
+	r->values = ASC_NEW_ARRAY(double, samples * inputs * q->n_outputs);
+	r->sample_events = ASC_NEW_ARRAY(int, samples);
+	if(!r->times || !r->input_values || !r->output_values || !r->values || !r->sample_events
+			|| sys->solve_forward(sys, i0, i1, q, r)){
+		integrator_free_sensitivities(r);
+		return NULL;
+	}
+	return r;
+}
+
 /*---------------------------------------------------------------
   HANDLING THE LIST OF TIMESTEMPS
 */
@@ -2446,17 +2553,17 @@ int integrator_debug(const IntegratorSystem *sys, FILE *fp){
 	}
 }
 
-int integrator_apply_reinits_tracked(IntegratorSystem *sys, struct gl_list_t *applied_reinits){
+int integrator_apply_reinits_with_hooks(IntegratorSystem *sys, struct gl_list_t *applied_reinits,
+		const IntegratorReinitHooks *hooks){
 	struct w_when **whens;
 	int32 nwhens, w;
-	IntegratorPreSnapshot snapshot;
+	IntegratorPreSnapshot snapshot = {0};
 	int applied = 0;
 
 	if(sys == NULL || sys->system == NULL){
 		return 0;
 	}
 
-	integrator_pre_snapshot_build(&snapshot, sys);
 	whens = slv_get_solvers_when_list(sys->system);
 	nwhens = slv_get_num_solvers_whens(sys->system);
 
@@ -2492,16 +2599,20 @@ int integrator_apply_reinits_tracked(IntegratorSystem *sys, struct gl_list_t *ap
 			if(solver_case != NULL && when_case_active(solver_case)){
 				struct gl_list_t *reinit_list = when_case_reinits_list(solver_case);
 				if(integrator_apply_case_reinits(sys, context,
-						reinit_list, &snapshot, applied_reinits, &applied) != 0){
-					integrator_pre_snapshot_destroy(&snapshot);
+						reinit_list, &snapshot, applied_reinits, &applied, hooks) != 0){
+					ASC_FREE(snapshot.entries);
 					return -1;
 				}
 			}
 		}
 	}
 
-	integrator_pre_snapshot_destroy(&snapshot);
+	ASC_FREE(snapshot.entries);
 	return applied;
+}
+
+int integrator_apply_reinits_tracked(IntegratorSystem *sys, struct gl_list_t *applied_reinits){
+	return integrator_apply_reinits_with_hooks(sys, applied_reinits, NULL);
 }
 
 int integrator_apply_reinits(IntegratorSystem *sys){

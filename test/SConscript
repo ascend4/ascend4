@@ -34,6 +34,16 @@ _cunit_libpath = test_env.get('CUNIT_LIBPATH')
 if _cunit_libpath:
 	test_env.Append(LIBPATH=_cunit_libpath)
 
+# CONOPT-specific tests include conopt_dl.h, which in turn includes the
+# installed CONOPT API header. libascend has this path already, but test_env is
+# cloned separately from the top-level environment.
+if 'CONOPT' in test_env['WITH_SOLVERS']:
+	_conopt_cpp = test_env.get('CONOPT_CPPPATH')
+	if _conopt_cpp:
+		test_env.AppendUnique(CPPPATH=_conopt_cpp)
+	if test_env.get('CONOPT_BUNDLED4'):
+		test_env.AppendUnique(CPPPATH=['#solvers/conopt'])
+
 conf = test_env.Configure()
 if not conf.CheckDeclaration('CU_set_test_output_capture', '#include <CUnit/TestRun.h>\n'):
 	print("ERROR: CUnit is missing CU_set_test_output_capture; install CUnit 2.3.0 or newer.")
@@ -54,6 +64,17 @@ int main(void){ return 0; }
 	print("ERROR: CUnit is missing CU_SKIP/CU_SKIP_IF; install CUnit 2.3.0 or newer.")
 	Exit(1)
 test_env = conf.Finish()
+
+# Keep the solver's private headers and definitions local to test_ida.c.
+if 'IDA_TEST_OBJECTS' in test_env:
+	ida = test_env['IDA_TEST_FLAGS']
+	ida_env = test_env.Clone()
+	ida_env.AppendUnique(CPPDEFINES=ida['CPPDEFINES'], CPPPATH=ida['CPPPATH'])
+	ida_env.AppendUnique(CPPDEFINES=['ASC_TEST_IDA_INTERNALS'])
+	cases = test_env.File('#ascend/integrator/test/test_ida.c')
+	srcs.remove(cases)
+	srcs += ida_env.Object(cases) + test_env['IDA_TEST_OBJECTS']
+	test_env.AppendUnique(LIBS=ida['LIBS'], LIBPATH=ida['LIBPATH'])
 
 testprog = test_env.Program('test',srcs)
 

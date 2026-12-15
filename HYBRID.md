@@ -103,15 +103,11 @@ Current rule:
 - `pre(x)` is accepted only inside `REINIT(...)`
 - outside event-time `REINIT(...)`, it is rejected
 
-The implemented event semantics deliberately advance `pre(x)` across
-same-time event iterations. That means:
-
-- most event iterations still see `x = pre(x)`
-- if an earlier event action in the same cascade changes `x`, a later
-  `REINIT(...)` sees that updated value through `pre(x)`
-
-This matches the intended fixed-point event-iteration semantics better than a
-frozen single pre-event snapshot.
+Within one batch of actions, `pre(x)` reads the value at the start of
+that batch. The integrator saves the original real atom on its first
+write, including event memory that appears only in actions. A plain `x`
+reads the current value. After a same-time consistency solve the next
+batch takes its `pre` values from the newly consistent state.
 
 ### 3. Event semantics remain declarative
 
@@ -459,6 +455,37 @@ The IDA wrapper now has a lightweight opt-in event trace:
 
 This is still developer-oriented rather than polished user-facing output, but
 it is already useful for diagnosing event-iteration and reconfiguration bugs.
+
+### 5. IDA reporting and event times
+
+The IDA driver advances with `IDA_ONE_STEP` toward the final time of the
+run. A step can span several requested reports. `IDAGetDky` supplies the
+state and its derivative at each of those times. The first requested
+report after the start no longer sets the scale for consistent initial
+conditions or the starting step.
+
+On a root return, the driver emits scheduled samples up to and including
+the root using the incoming trajectory. It then installs the returned
+root state and runs the existing event iteration. The reporter can see
+additional microstates at that same time, including the consistent state
+after restart. A later sample always uses the outgoing trajectory, even
+if it is less than `1e-4` time units away. A root at the final time still
+settles the model without requiring a further sample.
+
+Both backends use the crossing direction for a direct comparison at its
+root, including strict comparisons. If an earlier action moves the guard
+away from the returned residual, its current truth takes precedence.
+
+With IDAS, [forward sensitivity requests](solvers/ida/SENSITIVITY.md#boundary-events)
+support isolated transversal crossings, same-time action sequences and
+real event memory. Algebraic coordinates and equations can change while
+the dimension and differential state and derivative pairs stay fixed.
+Each event records a time gradient, action targets and batches, fixed-time
+limits and derivatives following the moving event. The sensitivity result
+keeps one matrix per requested sample, independent of the reporter's extra
+rows. At an ambiguous moving jump use the two event traces. The solver
+rejects detected ties that can change action order and multiple roots
+returned together. The primal event rules still apply to ordinary solves.
 
 ## Current Polish Gaps
 

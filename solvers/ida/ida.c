@@ -34,8 +34,15 @@
 #include "ida.h"
 #include "idalinear.h"
 #include "idaanalyse.h"
+#include "idasparse.h"
 #include "idatypes.h"
+#ifdef ASC_IDA_USE_IDAS
+# include "idasens.h"
+#endif
 #include "idaprec.h"
+
+#include <stdio.h>
+#include <stdint.h>
 #include "idacalc.h"
 #include "idaio.h"
 #include "idaboundary.h"
@@ -44,6 +51,7 @@
 #include <setjmp.h>
 #include <fenv.h>
 #include <math.h>
+#include <float.h>
 
 #ifdef ASC_WITH_MMIO
 # include <mmio.h>
@@ -55,8 +63,10 @@
 #include <ascend/general/panic.h>
 #include <ascend/compiler/instance_enum.h>
 #include <ascend/compiler/packages.h>
+#include <ascend/solver/solver.h>
 
 #include <ascend/system/slv_client.h>
+#include <ascend/system/conditional.h>
 #include <ascend/system/bndman.h>
 #include <ascend/system/relman.h>
 #include <ascend/system/block.h>
@@ -101,6 +111,28 @@ static IntegratorInitialiseFn integrator_ida_initialise;
 static IntegratorSolveFn integrator_ida_solve;
 static IntegratorFreeFn integrator_ida_free;
 
+static int integrator_ida_get_version(char *buf, size_t buflen){
+	if(buf == NULL || buflen == 0){
+		return 1;
+	}
+#ifdef ASC_IDA_KLU
+	const char *klu = "with KLU";
+#else
+	const char *klu = "KLU-less";
+#endif
+#ifdef ASC_IDA_USE_IDAS
+	const char *backend = "IDAS";
+#else
+	const char *backend = "IDA";
+#endif
+#ifdef SUNDIALS_VERSION
+	snprintf(buf,buflen,"SUNDIALS %s (%s); backend %s; LRSlv; QRSlv",SUNDIALS_VERSION,klu,backend);
+#else
+	snprintf(buf,buflen,"SUNDIALS %d.%d (%s); backend %s; LRSlv; QRSlv",SUNDIALS_VERSION_MAJOR,SUNDIALS_VERSION_MINOR,klu,backend);
+#endif
+	return 0;
+}
+
 /**
  This data structure contains pointers to the various functions that are
  exposed to libascend in order for ASCEND to drive this solver.
@@ -118,7 +150,11 @@ static const IntegratorInternals integrator_ida_internals = {
  */
 extern ASC_EXPORT int ida_register(void) {
 	MSG("Registering IDA...");
-	return integrator_register(&integrator_ida_internals);
+	if(integrator_register(&integrator_ida_internals)){
+		return 1;
+	}
+	integrator_register_version("IDA",integrator_ida_get_version);
+	return 0;
 }
 
 /*-------------------------------------------------------------
@@ -148,10 +184,15 @@ static void integrator_ida_create(IntegratorSystem *integ) {
 	MSG("ALLOCATING IDA ENGINE DATA");
 	IntegratorIdaData *enginedata;
 	enginedata = ASC_NEW(IntegratorIdaData);
+#ifdef ASC_IDA_USE_IDAS
+	enginedata->sens = NULL;
+	integ->solve_forward = ida_sens_solve;
+#endif
 	MSG("enginedata = %p",enginedata);
 	enginedata->rellist = NULL;
 	enginedata->bndlist = NULL;
 	enginedata->nbnds = 0;
+	enginedata->boundary_root_tol = NULL;
 	enginedata->guardroots = NULL;
 	enginedata->guardcontexts = NULL;
 	enginedata->nguardroots = 0;
@@ -175,7 +216,9 @@ static void integrator_ida_create(IntegratorSystem *integ) {
 	enginedata->flagnamefn = NULL;
 #if SUNDIALS_VERSION_MAJOR >= 5
 	enginedata->linear_solver = NULL;
-	enginedata->dense_matrix = NULL;
+	enginedata->matrix = NULL;
+	enginedata->sparse = NULL;
+	enginedata->allocated_n = 0;
 #endif
 #if SUNDIALS_VERSION_MAJOR >= 6
 	enginedata->sunctx = NULL;
@@ -211,6 +254,7 @@ static void integrator_ida_free(void *enginedata) {
 	}
 
 	ASC_FREE(d->rellist);
+	if(d->boundary_root_tol != NULL) ASC_FREE(d->boundary_root_tol);
 	if(d->guardroots != NULL){
 		ASC_FREE(d->guardroots);
 		d->guardroots = NULL;
@@ -229,9 +273,9 @@ static void integrator_ida_free(void *enginedata) {
 		SUNLinSolFree(d->linear_solver);
 		d->linear_solver = NULL;
 	}
-	if(d->dense_matrix != NULL){
-		SUNMatDestroy(d->dense_matrix);
-		d->dense_matrix = NULL;
+	if(d->matrix != NULL){
+		SUNMatDestroy(d->matrix);
+		d->matrix = NULL;
 	}
 #endif
 #if SUNDIALS_VERSION_MAJOR >= 6
@@ -243,6 +287,7 @@ static void integrator_ida_free(void *enginedata) {
 #ifdef DESTROY_DEBUG
 	MSG("Now destroying the enginedata");
 #endif
+	ida_sparse_free(d);
 	ASC_FREE(d);
 #ifdef DESTROY_DEBUG
 	MSG("enginedata freed");
@@ -255,7 +300,7 @@ static int integrator_ida_initialise(IntegratorSystem *integ){
 	if(!integrator_has_initial_relations(integ)){
 		return 0;
 	}
-	if(package_load("qrslv", NULL) != 0){
+	if(!solver_engine_named("QRSlv") && package_load("qrslv", NULL) != 0){
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Unable to load QRSlv for IDA initialization solve");
 		return 1;
 	}
@@ -264,6 +309,11 @@ static int integrator_ida_initialise(IntegratorSystem *integ){
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"QRSlv is unavailable for IDA initialization solve");
 		return 2;
 	}
+#ifdef ASC_IDA_USE_IDAS
+	if(integrator_ida_enginedata(integ)->sens){
+		return integrator_initialise_with_hook(integ, qrslv_index, ida_sens_initial);
+	}
+#endif
 	return integrator_initialise_with_solver(integ, qrslv_index);
 }
 
@@ -280,30 +330,12 @@ IntegratorIdaData *integrator_ida_enginedata(IntegratorSystem *integ) {
  PARAMETERS FOR IDA
  */
 
-enum ida_parameters {
-	IDA_PARAM_LINSOLVER,
-	IDA_PARAM_MAXL,
-	IDA_PARAM_MAXORD,
-	IDA_PARAM_AUTODIFF,
-	IDA_PARAM_CALCIC,
-	IDA_PARAM_SAFEEVAL,
-	IDA_PARAM_RTOL,
-	IDA_PARAM_ATOL,
-	IDA_PARAM_ATOLVECT,
-	IDA_PARAM_GSMODIFIED,
-	IDA_PARAM_MAXNCF,
-	IDA_PARAM_PREC,
-	IDA_PARAM_ZENO_NCYCLES,
-	IDA_PARAM_ZENO_DURATION,
-	IDA_PARAMS_SIZE
-};
-
 /**
  Here the full set of parameters is defined, along with upper/lower bounds,
  etc. The values are stuck into the integ->params structure.
 
- To add a new parameter, first give it a name IDA_PARAM_* in thge above enum ida_parameters
- list. Then add a slv_param_*(...) statement below to define the type, description and range
+ To add a new parameter, first give it a name IDA_PARAM_* in enum ida_parameters in
+ idatypes.h. Then add a slv_param_*(...) statement below to define the type, description and range
  for the new parameter.
 
  @return 0 on success
@@ -328,6 +360,10 @@ static int integrator_ida_params_default(IntegratorSystem *integ) {
 
 	/* reset the number of parameters to zero so that we can check it at the end */
 	p->num_parms = 0;
+
+	slv_param_bool(p, IDA_PARAM_STATS,
+		(SlvParameterInitBool) {{"stats", "Report IDA statistics", 1,
+		"Report solver selection and counters before consistency/integration resets."}, FALSE});
 
 	slv_param_bool(p,IDA_PARAM_AUTODIFF,
 		(SlvParameterInitBool) { {"autodiff"
@@ -387,10 +423,13 @@ static int integrator_ida_params_default(IntegratorSystem *integ) {
 				,"Linear solver",1
 				,"See IDA manual, section 5.5.3. Choose 'ASCEND' to use the linsolqr"
 				" direct linear solver bundled with ASCEND, 'DENSE' to use the dense"
-				" solver bundled with IDA, or one of the Krylov solvers SPGMR, SPBCG"
+				" solver bundled with IDA, KLU for optional sparse direct solving (requires autodiff),"
+				" or AUTO to select KLU when available with autodiff, at least 64 unknowns"
+				" and at most 10% structural density, otherwise DENSE,"
+				" or one of the Krylov solvers SPGMR, SPBCG"
 				" or SPTFQMR (which still need preconditioners to be implemented"
 				" before they can be very useful."
-			}, "DENSE"}, (char *[]) {"ASCEND","DENSE","BAND","SPGMR","SPBCG","SPTFQMR",NULL}
+			}, "AUTO"}, (char *[]) {"AUTO","ASCEND","DENSE","KLU","BAND","SPGMR","SPBCG","SPTFQMR",NULL}
 	);
 
 	slv_param_int(p,IDA_PARAM_MAXL
@@ -448,6 +487,14 @@ static int integrator_ida_params_default(IntegratorSystem *integ) {
 				,"Window in independent-variable units used with"
 				" 'zeno_ncycles' to detect rapidly accumulating boundary events."
 			}, 1e-4, 0.0, 1e20}
+	);
+
+	slv_param_bool(p,IDA_PARAM_DIAGNOSTICS
+		,(SlvParameterInitBool) { {"diagnostics"
+				,"Print IDA preflight diagnostics?",2
+				,"Emit a concise structural and DAE-partitioning report during"
+				" IDA analyse() before time integration begins."
+			}, FALSE}
 	);
 
 	asc_assert(p->num_parms == IDA_PARAMS_SIZE);
@@ -530,6 +577,31 @@ static int ida_check_event_accumulation(IntegratorSystem *integ, realtype event_
 /*******************************************
  * SOLVE SETUP FUNCTIONS
  *******************************************/
+
+/* Counters are emitted before IDAReInit resets them, including IC work. */
+static void ida_report_stats(IntegratorSystem *integ, void *mem, const char *phase){
+	long steps=0, residuals=0, setups=0, jac=0, nonlinear=0, failures=0, errfails=0;
+	if(!mem || !SLV_PARAM_BOOL(&integ->params, IDA_PARAM_STATS)) return;
+	if(IDAGetNumSteps(mem, &steps) != IDA_SUCCESS) return;
+	IDAGetNumResEvals(mem, &residuals);
+	IDAGetNumLinSolvSetups(mem, &setups);
+	if(((IntegratorIdaData *)integ->enginedata)->linear_solver) IDAGetNumJacEvals(mem, &jac);
+	IDAGetNumNonlinSolvIters(mem, &nonlinear);
+	IDAGetNumNonlinSolvConvFails(mem, &failures);
+	IDAGetNumErrTestFails(mem, &errfails);
+	fprintf(stderr, "IDA stats phase=%s t=%.17g steps=%ld residuals=%ld setups=%ld jacobians=%ld nonlinear=%ld convergence_failures=%ld error_failures=%ld\n",
+		phase, integrator_get_t(integ), steps, residuals, setups, jac, nonlinear, failures, errfails);
+#ifdef ASC_IDA_KLU
+	IntegratorIdaData *d = integ->enginedata;
+	if(d->sparse && d->linear_solver){
+		sun_klu_numeric *numeric = SUNLinSol_KLUGetNumeric(d->linear_solver);
+		sun_klu_common *common = SUNLinSol_KLUGetCommon(d->linear_solver);
+		if(numeric) fprintf(stderr, "IDA KLU factors phase=%s L_nnz=%lld U_nnz=%lld offdiag_nnz=%lld blocks=%lld peak_bytes=%zu\n",
+			phase, (long long)numeric->lnz, (long long)numeric->unz,
+			(long long)numeric->nzoff, (long long)numeric->nblocks, common->mempeak);
+	}
+#endif
+}
 
 int ida_load_rellist(IntegratorSystem *integ) {
 	IntegratorIdaData *enginedata;
@@ -658,7 +730,9 @@ static int ida_refresh_bnd_cond_states(IntegratorSystem *integ, int **states, in
 	}
 
 	for(i = 0; i < nbnds; ++i){
-		(*states)[i] = bndman_calc_satisfied(enginedata->bndlist[i]);
+		struct bnd_boundary *bnd = enginedata->bndlist[i];
+		(*states)[i] = bnd_ida_crossed(bnd) ? bnd_ida_value(bnd)
+			: bndman_calc_satisfied(bnd);
 	}
 
 	return 0;
@@ -707,19 +781,19 @@ int ida_malloc(IntegratorSystem *integ, void *ida_mem, realtype t0,
 #else
 		abstolvect = N_VNew_Serial(integ->n_y);
 #endif
+		if(!abstolvect) return 3;
 		integrator_get_atol(integ,NV_DATA_S(abstolvect));
-		IDASVtolerances(ida_mem, reltol, abstolvect);
+		flag = IDASVtolerances(ida_mem, reltol, abstolvect);
 		N_VDestroy_Serial(abstolvect);
 	} else {
 		/* scalar tolerances */
 		abstol = SLV_PARAM_REAL(&(integ->params),IDA_PARAM_ATOL);
 		MSG("using scalar atol value = %8.2e",abstol);
-		IDASStolerances(ida_mem, reltol, abstol);
+		flag = IDASStolerances(ida_mem, reltol, abstol);
 	}
 #endif
 
-	/* success */
-	return 0;
+	return flag;
 }
 
 /*
@@ -727,7 +801,9 @@ int ida_malloc(IntegratorSystem *integ, void *ida_mem, realtype t0,
  */
 int ida_set_optional_inputs(IntegratorSystem *integ, void *ida_mem, N_Vector y0) {
 	int flag;
-	char *linsolver;
+	const char *linsolver;
+	const char *selection_reason = "explicit";
+	size_t structural_nnz = SIZE_MAX;
 	char *pname = NULL;
 	int maxl;
 	const IntegratorIdaPrec *prec = NULL;
@@ -737,24 +813,24 @@ int ida_set_optional_inputs(IntegratorSystem *integ, void *ida_mem, N_Vector y0)
 #if SUNDIALS_VERSION_MAJOR >= 7
 	/* IDASetErrHandlerFn was removed in SUNDIALS 7; use default context-based handling. */
 #elif SUNDIALS_VERSION_MAJOR >= 5
-	IDASetErrHandlerFn(ida_mem, &integrator_ida_error, (void *) integ);
+	if((flag = IDASetErrHandlerFn(ida_mem, &integrator_ida_error, (void *) integ)) != IDA_SUCCESS) return flag;
 #endif
 #if SUNDIALS_VERSION_MAJOR >= 5
-	IDASetUserData(ida_mem, (void *)integ);
+	if((flag = IDASetUserData(ida_mem, (void *)integ)) != IDA_SUCCESS) return flag;
 #endif
-	IDASetMaxStep(ida_mem, integrator_get_maxstep(integ));
-	IDASetInitStep(ida_mem, integrator_get_stepzero(integ));
-	IDASetMaxNumSteps(ida_mem, integrator_get_maxsubsteps(integ));
+	if((flag = IDASetMaxStep(ida_mem, integrator_get_maxstep(integ))) != IDA_SUCCESS) return flag;
+	if((flag = IDASetInitStep(ida_mem, integrator_get_stepzero(integ))) != IDA_SUCCESS) return flag;
+	if((flag = IDASetMaxNumSteps(ida_mem, integrator_get_maxsubsteps(integ))) != IDA_SUCCESS) return flag;
 	if (integrator_get_minstep(integ) > 0 && !enginedata->warned_minstep_ignored) {
 		ERROR_REPORTER_HERE(ASC_PROG_NOTE,"IDA does not support minstep (ignored)\n");
 		enginedata->warned_minstep_ignored = 1;
 	}
 
 	MSG("MAXNCF = %d",SLV_PARAM_INT(&integ->params,IDA_PARAM_MAXNCF));
-	IDASetMaxConvFails(ida_mem, SLV_PARAM_INT(&integ->params,IDA_PARAM_MAXNCF));
+	if((flag = IDASetMaxConvFails(ida_mem, SLV_PARAM_INT(&integ->params,IDA_PARAM_MAXNCF))) != IDA_SUCCESS) return flag;
 
 	MSG("MAXORD = %d",SLV_PARAM_INT(&integ->params,IDA_PARAM_MAXORD));
-	IDASetMaxOrd(ida_mem, SLV_PARAM_INT(&integ->params,IDA_PARAM_MAXORD));
+	if((flag = IDASetMaxOrd(ida_mem, SLV_PARAM_INT(&integ->params,IDA_PARAM_MAXORD))) != IDA_SUCCESS) return flag;
 
 	/* there's no capability for setting *minimum* step size in IDA */
 
@@ -766,33 +842,66 @@ int ida_set_optional_inputs(IntegratorSystem *integ, void *ida_mem, N_Vector y0)
 		SUNLinSolFree(enginedata->linear_solver);
 		enginedata->linear_solver = NULL;
 	}
-	if (enginedata->dense_matrix != NULL) {
-		SUNMatDestroy(enginedata->dense_matrix);
-		enginedata->dense_matrix = NULL;
+	if (enginedata->matrix != NULL) {
+		SUNMatDestroy(enginedata->matrix);
+		enginedata->matrix = NULL;
 	}
 #endif
+
+	ida_sparse_free(enginedata);
 
 	/* attach linear solver module, using the default value of maxl */
 	linsolver = SLV_PARAM_CHAR(&(integ->params),IDA_PARAM_LINSOLVER);
 	MSG("ASSIGNING LINEAR SOLVER '%s'",linsolver);
+	if(strcmp(linsolver, "AUTO") == 0){
+		if(ida_auto_select(integ, SLV_PARAM_BOOL(&integ->params, IDA_PARAM_AUTODIFF), &linsolver, &selection_reason, &structural_nnz)) return 5;
+	}
 	if (strcmp(linsolver, "ASCEND") == 0) {
 		ERROR_REPORTER_HERE(ASC_PROG_WARNING
 			,"The experimental ASCEND direct linear solver is unavailable with SUNDIALS %d; using DENSE instead"
 			,SUNDIALS_VERSION_MAJOR
 		);
 		linsolver = "DENSE";
+		selection_reason = "compatibility-fallback";
 	}
 
-	if (strcmp(linsolver, "DENSE") == 0) {
+	if (strcmp(linsolver, "KLU") == 0) {
+#ifndef ASC_IDA_KLU
+		ERROR_REPORTER_HERE(ASC_USER_ERROR, "IDA KLU was requested but this build has no KLU support");
+		return 5;
+#else
+		if(!SLV_PARAM_BOOL(&(integ->params), IDA_PARAM_AUTODIFF)){
+			ERROR_REPORTER_HERE(ASC_USER_ERROR, "IDA KLU requires autodiff=true");
+			return 5;
+		}
+		if(ida_sparse_build(integ)) return 5;
+# if SUNDIALS_VERSION_MAJOR >= 6
+		enginedata->linear_solver = SUNLinSol_KLU(y0, enginedata->matrix, enginedata->sunctx);
+# else
+		enginedata->linear_solver = SUNLinSol_KLU(y0, enginedata->matrix);
+# endif
+		if(!enginedata->linear_solver) return 5;
+		enginedata->linear_solver->ops->setup = ida_klu_setup;
+		flag = IDASetLinearSolver(ida_mem, enginedata->linear_solver, enginedata->matrix);
+		if(flag != IDALS_SUCCESS) return 5;
+		flag = IDASetJacFn(ida_mem, ida_sparse_jac);
+		if(flag != IDALS_SUCCESS) return 6;
+		enginedata->flagfntype = "IDAKLU";
+		enginedata->flagfn = &IDAGetLastLinFlag;
+		enginedata->flagnamefn = &IDAGetLinReturnFlagName;
+#endif
+	} else if (strcmp(linsolver, "DENSE") == 0) {
 		MSG("DENSE DIRECT SOLVER, size = %d",integ->n_y);
 #if SUNDIALS_VERSION_MAJOR >= 6
-		enginedata->dense_matrix = SUNDenseMatrix(integ->n_y, integ->n_y, enginedata->sunctx);
-		enginedata->linear_solver = SUNLinSol_Dense(y0, enginedata->dense_matrix, enginedata->sunctx);
+		enginedata->matrix = SUNDenseMatrix(integ->n_y, integ->n_y, enginedata->sunctx);
+		if(!enginedata->matrix) return 5;
+		enginedata->linear_solver = SUNLinSol_Dense(y0, enginedata->matrix, enginedata->sunctx);
 #else
-		enginedata->dense_matrix = SUNDenseMatrix(integ->n_y, integ->n_y);
-		enginedata->linear_solver = SUNLinSol_Dense(y0, enginedata->dense_matrix);
+		enginedata->matrix = SUNDenseMatrix(integ->n_y, integ->n_y);
+		if(!enginedata->matrix) return 5;
+		enginedata->linear_solver = SUNLinSol_Dense(y0, enginedata->matrix);
 #endif
-		if (enginedata->dense_matrix == NULL) {
+		if (enginedata->matrix == NULL) {
 			ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to allocate SUNMatrix for IDA");
 			return 5;
 		}
@@ -800,7 +909,7 @@ int ida_set_optional_inputs(IntegratorSystem *integ, void *ida_mem, N_Vector y0)
 			ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to allocate dense SUNLinearSolver for IDA");
 			return 5;
 		}
-		flag = IDASetLinearSolver(ida_mem, enginedata->linear_solver, enginedata->dense_matrix);
+		flag = IDASetLinearSolver(ida_mem, enginedata->linear_solver, enginedata->matrix);
 		if (flag != IDALS_SUCCESS) {
 			ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to attach dense linear solver to IDA");
 			return 5;
@@ -925,6 +1034,29 @@ int ida_set_optional_inputs(IntegratorSystem *integ, void *ida_mem, N_Vector y0)
 	 ...nothing here at the moment...
 	 */
 
+	if(strcmp(SLV_PARAM_CHAR(&integ->params, IDA_PARAM_LINSOLVER), "AUTO") == 0){
+		if(structural_nnz != SIZE_MAX){
+			ERROR_REPORTER_HERE(ASC_PROG_NOTE,
+				"IDA AUTO selected %s: %d unknowns (minimum 64), structural density %.6g%% %s 10%% (%zu entries)\n",
+				strcmp(linsolver, "KLU") == 0 ? "sparse (KLU)" : "dense (DENSE)",
+				integ->n_y, 100.0 * (double)structural_nnz / integ->n_y / integ->n_y,
+				strcmp(linsolver, "KLU") == 0 ? "at most" : "exceeds", structural_nnz);
+		}else{
+			const char *why = strcmp(selection_reason, "no-klu") == 0 ? "KLU support is not available in this build"
+				: strcmp(selection_reason, "finite-difference") == 0 ? "autodiff is disabled; KLU requires autodiff"
+				: "system size is below the 64-unknown threshold";
+			ERROR_REPORTER_HERE(ASC_PROG_NOTE, "IDA AUTO selected dense (DENSE): %s (%d unknowns)\n", why, integ->n_y);
+		}
+	}
+	if(SLV_PARAM_BOOL(&integ->params, IDA_PARAM_STATS)){
+		long long nnz = structural_nnz == SIZE_MAX ? -1 : (long long)structural_nnz;
+#ifdef ASC_IDA_KLU
+		if(strcmp(linsolver, "KLU") == 0) nnz = (long long)SM_NNZ_S(enginedata->matrix);
+#endif
+		fprintf(stderr, "IDA solver requested=%s selected=%s n=%d nnz=%lld density=%.6g reason=%s\n",
+			SLV_PARAM_CHAR(&integ->params, IDA_PARAM_LINSOLVER), linsolver, integ->n_y, nnz,
+			nnz < 0 ? -1.0 : (double)nnz / integ->n_y / integ->n_y, selection_reason);
+	}
 	return 0;
 } /* ida_set_optional_inputs */
 
@@ -960,6 +1092,7 @@ int ida_setup_IC(IntegratorSystem *integ, void *ida_mem,
 #else
 		id = N_VNew_Serial(integ->n_y);
 #endif
+		if(!id) return 1;
 		for (i = 0; i < integ->n_y; ++i) {
 			if (integ->ydot[i] == NULL) {
 				NV_Ith_S(id, i) = 0.0;
@@ -975,8 +1108,9 @@ int ida_setup_IC(IntegratorSystem *integ, void *ida_mem,
 				NV_Ith_S(id, i) = 1.0;
 			}
 		}
-		IDASetId(ida_mem, id);
+		flag = IDASetId(ida_mem, id);
 		N_VDestroy_Serial(id);
+		if(flag != IDA_SUCCESS) return flag;
 	} else if (strcmp(SLV_PARAM_CHAR(&integ->params,IDA_PARAM_CALCIC), "NONE")
 			== 0) {
 		ERROR_REPORTER_HERE(ASC_PROG_WARNING,"Not solving initial conditions: check current residuals");
@@ -1022,38 +1156,50 @@ int ida_setup_IC(IntegratorSystem *integ, void *ida_mem,
 							,"Unable to retrieve error code from %s (err %d)"
 							,enginedata->flagfntype,flag
 					);
-					return 12;
+					flag = 12; goto ic_cleanup;
 				}
 				ERROR_REPORTER_HERE(ASC_PROG_ERR
 						,"%s returned flag '%s' (value = %d)"
 						,enginedata->flagfntype,(enginedata->flagnamefn)(flag1),flag1
 				);
-				return 12;
+				flag = 12; goto ic_cleanup;
 
 			default:
 				ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to solve initial condition (IDACalcIC)");
-				return 12;
+				flag = 12; goto ic_cleanup;
 			}
 # if SUNDIALS_VERSION_MAJOR >= 5
 			flag = IDAGetConsistentIC(ida_mem, y0, yp0);
 			if(flag != IDA_SUCCESS){
 				ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to retrieve consistent initial conditions");
-				return 14;
+				flag = 14; goto ic_cleanup;
 			}
 			integrator_set_y(integ, NV_DATA_S(y0));
 			integrator_set_ydot(integ, NV_DATA_S(yp0));
+			ida_report_stats(integ, ida_mem, "consistency");
+#  ifdef ASC_IDA_USE_IDAS
+			if(enginedata->sens && ida_sens_get_ic(integ, ida_mem)){
+				flag = 14; goto ic_cleanup;
+			}
+#  endif
 			flag = IDAReInit(ida_mem, t0, y0, yp0);
 			if(flag != IDA_SUCCESS){
 				ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to reinitialise IDA with consistent initial conditions");
-				return 15;
+				flag = 15; goto ic_cleanup;
 			}
+#  ifdef ASC_IDA_USE_IDAS
+			if(enginedata->sens && ida_sens_restart(integ, ida_mem)){
+				flag = 15; goto ic_cleanup;
+			}
+#  endif
 # endif
 	#ifdef ASC_SIGNAL_TRAPS
 		} else {
 			ERROR_REPORTER_HERE(ASC_PROG_ERR,"Floating point error while solving initial conditions");
-			return 13;
+			flag = 13; goto ic_cleanup;
 		}
 
+	ic_cleanup:
 		if (enginedata->safeeval) {
 			Asc_SignalHandlerPop(SIGFPE, SIG_DFL);
 		} else {
@@ -1061,7 +1207,10 @@ int ida_setup_IC(IntegratorSystem *integ, void *ida_mem,
 			Asc_SignalHandlerPopDefault(SIGFPE);
 			MSG("...pop");
 		}
+#else
+	ic_cleanup:
 #endif
+		if(flag != IDA_SUCCESS) return flag;
 	}/* icopt */
 
 	return 0;
@@ -1071,13 +1220,13 @@ int ida_setup_IC(IntegratorSystem *integ, void *ida_mem,
 int ida_root_init(IntegratorSystem *integ, void *ida_mem) {
 	IntegratorIdaData *enginedata = integ->enginedata;
 
-	if (enginedata->nroots) {
 #if SUNDIALS_VERSION_MAJOR >= 5
-		IDARootInit(ida_mem, enginedata->nroots, &integrator_ida_rootfn);
-#endif
-	}
-
+	/* A selector transition can remove the last active direct guard. */
+	return IDARootInit(ida_mem, enginedata->nroots,
+			enginedata->nroots ? &integrator_ida_rootfn : NULL);
+#else
 	return 0;
+#endif
 
 }
 
@@ -1096,7 +1245,8 @@ int ida_prepare_integrator(IntegratorSystem *integ, void *ida_mem,
 	y0 	= ida_bnd_new_zero_NV(integ, integ->n_y);
 	yp0 = ida_bnd_new_zero_NV(integ, integ->n_y);
 
-	int i;
+	int i, flag = 1;
+	if(!y0 || !yp0) goto cleanup;
 	MSG("Values of the derivatives present in the model");
 	for(i=0; i < integ->n_y; i++) {
 		if(integ->ydot[i]){
@@ -1115,21 +1265,32 @@ int ida_prepare_integrator(IntegratorSystem *integ, void *ida_mem,
 #endif
 
 	/* allocate internal memory  */
-	ida_malloc(integ, ida_mem, t0, y0, yp0);
+	flag = ida_malloc(integ, ida_mem, t0, y0, yp0);
+	if(flag) goto cleanup;
+	((IntegratorIdaData *)integ->enginedata)->allocated_n = integ->n_y;
 
 	/* set optional inputs... */
-	ida_set_optional_inputs(integ, ida_mem, y0);
+	flag = ida_set_optional_inputs(integ, ida_mem, y0);
+	if(flag) goto cleanup;
 
+#ifdef ASC_IDA_USE_IDAS
+	if(integrator_ida_enginedata(integ)->sens){
+		flag = ida_sens_start(integ, ida_mem, y0);
+		if(flag) goto cleanup;
+	}
+#endif
 	/* calculate initial conditions */
-	ida_setup_IC(integ, ida_mem, tout1, t0, y0, yp0);
+	flag = ida_setup_IC(integ, ida_mem, tout1, t0, y0, yp0);
+	if(flag) goto cleanup;
 
 	/* specify ROOT-FINDING problem (if necessary) */
-	ida_root_init(integ, ida_mem);
+	flag = ida_root_init(integ, ida_mem);
+	if(flag) goto cleanup;
 
-	/* Clean up */
-	N_VDestroy_Serial(y0);
-	N_VDestroy_Serial(yp0);
-	return 0;
+cleanup:
+	if(y0) N_VDestroy_Serial(y0);
+	if(yp0) N_VDestroy_Serial(yp0);
+	return flag;
 }
 
 /**
@@ -1145,35 +1306,215 @@ int ida_reinit_integrator(IntegratorSystem *integ, void *ida_mem,
 	realtype t0;
 	N_Vector y0, yp0;
 
+	if(((IntegratorIdaData *)integ->enginedata)->allocated_n != integ->n_y){
+		ERROR_REPORTER_HERE(ASC_USER_ERROR, "IDA cannot restart after a change in system dimension; recreate the integrator");
+		return 1;
+	}
+	int flag = 1;
 	y0 	= ida_bnd_new_zero_NV(integ, integ->n_y);
 	yp0 = ida_bnd_new_zero_NV(integ, integ->n_y);
 
+	if(!y0 || !yp0) goto cleanup;
 	t0 = integrator_get_t(integ);
 	ida_retrieve_IVs(integ, t0, y0, yp0);
 
-	int flag;
 
+	ida_report_stats(integ, ida_mem, "before-event-restart");
 	flag = IDAReInit(ida_mem, t0, y0, yp0);
 	if (flag!=IDA_SUCCESS) {
 		ERROR_REPORTER_HERE(ASC_PROG_ERR, "Reinitialisation failed.");
+		goto cleanup;
 	}
 
-	ida_set_optional_inputs(integ, ida_mem, y0);
+	flag = ida_set_optional_inputs(integ, ida_mem, y0);
+	if(flag != 0) goto cleanup;
 
 	/* calculate initial conditions */
-	ida_setup_IC(integ, ida_mem, tout1, t0, y0, yp0);
+	flag = ida_setup_IC(integ, ida_mem, tout1, t0, y0, yp0);
+	if(flag != 0) goto cleanup;
 
-	ida_root_init(integ, ida_mem);
+#ifdef ASC_IDA_USE_IDAS
+	if(integrator_ida_enginedata(integ)->sens && ida_sens_project_event(integ)){
+		flag = 1;
+		goto cleanup;
+	}
+#endif
+	flag = ida_root_init(integ, ida_mem);
 
-	/* Clean up */
-	N_VDestroy_Serial(y0);
-	N_VDestroy_Serial(yp0);
-	return 0;
+cleanup:
+	if(y0) N_VDestroy_Serial(y0);
+	if(yp0) N_VDestroy_Serial(yp0);
+	return flag;
 }
 
 	/*-------------------------------------------------------------
 	 MAIN IDA SOLVER ROUTINE, see IDA manual, sec 5.4, p. 27 ff.
 	 */
+
+/* Advance until a root or the first step covering the next report. Set up
+ * interrupt handling once for this stretch, outside reporter callbacks.
+ * The report time is only a return condition, never an IDA step target. */
+static int ida_advance(void *mem, realtype end, realtype report, realtype *t,
+		N_Vector y, N_Vector yp, int limit, int automatic_start){
+	int flag;
+	/* The horizon can be far beyond the fastest transient. In particular
+	 * the X49 algebraic variables need more than IDA's ten reductions
+	 * when the initial step is estimated over the whole run. Give IDA
+	 * room to reduce h without changing the error weights or a user h0. */
+	if(automatic_start && IDASetMaxErrTestFails(mem, 20) != IDA_SUCCESS) return IDA_ILL_INPUT;
+#ifdef ASC_SIGNAL_TRAPS
+	Asc_SignalHandlerPushDefault(SIGINT);
+	if(setjmp(g_int_env) != 0){
+		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Caught interrupt");
+		flag = -555;
+	}else
+#endif
+	{
+		for(long steps = 1; ; ++steps){
+			flag = IDASolve(mem, end, t, y, yp, IDA_ONE_STEP);
+			if(steps == 1 && automatic_start && IDASetMaxErrTestFails(mem, 10) != IDA_SUCCESS){
+				flag = IDA_ILL_INPUT;
+				break;
+			}
+			if(flag != IDA_SUCCESS || *t >= report) break;
+			if(limit > 0 && steps >= limit){
+				flag = IDA_TOO_MUCH_WORK;
+				break;
+			}
+		}
+	}
+#ifdef ASC_SIGNAL_TRAPS
+	Asc_SignalHandlerPopDefault(SIGINT);
+#endif
+	return flag;
+}
+
+static void ida_install_state(IntegratorSystem *integ, realtype t, N_Vector y, N_Vector yp){
+	integrator_set_t(integ, t);
+	integrator_set_y(integ, NV_DATA_S(y));
+	integrator_set_ydot(integ, NV_DATA_S(yp));
+}
+
+/* One step may cover many reports. Interpolate before IDA advances again
+ * or an event destroys the old history. Never round a future sample back
+ * across a root, even when the two times are very close. */
+static int ida_emit_interpolated_samples(IntegratorSystem *integ, void *mem,
+		unsigned long start, unsigned long finish, unsigned long *next,
+		realtype reached, N_Vector y, N_Vector yp){
+	while(*next <= finish){
+		realtype t = samplelist_get(integ->samples, *next);
+		if(t > reached) break;
+		if(IDAGetDky(mem, t, 0, y) != IDA_SUCCESS || IDAGetDky(mem, t, 1, yp) != IDA_SUCCESS){
+			ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to interpolate IDA state at t = %g", t);
+			return 1;
+		}
+		/* Capture outputs from the same installed state as the reporter, even
+		   when one accepted IDA step spans several requested samples. */
+		ida_install_state(integ, t, y, yp);
+#ifdef ASC_IDA_USE_IDAS
+		if(integrator_ida_enginedata(integ)->sens && ida_sens_sample(integ, mem, *next - start, t)){
+			return 1;
+		}
+#endif
+		integ->currentstep = *next - start;
+		ida_hybrid_trace(integ, "before_final_output", t);
+		integrator_output_write(integ);
+		integrator_output_write_obs(integ);
+		++*next;
+	}
+	return 0;
+}
+
+/* The model contains the returned root state on entry. Keep event
+ * microstates separate from the ordinal of the requested samples. */
+static int ida_handle_root(IntegratorSystem *integ, void *mem, realtype t, realtype end,
+		int **states, int *nstates){
+	IntegratorIdaData *data = integrator_ida_enginedata(integ);
+	int *roots = ASC_NEW_ARRAY_CLEAR(int, data->nroots);
+	IntegratorReinitHooks hooks = {0};
+	int reconfigure = 0, status = 1;
+	/* A root can coincide with the last report. IDACalcIC still needs a
+	 * distinct future time to initialise the settled state in that case. */
+	realtype hint = fmax(end, t + fmax(1e-4, 1000 * DBL_EPSILON * fabs(t)));
+	if(!roots){
+		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Unable to allocate root information");
+		return 1;
+	}
+	if(IDAGetRootInfo(mem, roots) != IDA_SUCCESS){
+		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Unable to fetch boundary-crossing info");
+		goto cleanup;
+	}
+#ifdef ASC_IDA_USE_IDAS
+	if(data->sens){
+		if(ida_sens_enter(integ, mem, t, roots)) goto cleanup;
+		hooks.before_action = ida_sens_reset;
+		hooks.check_guard = ida_sens_check_direct_guard;
+	}
+#endif
+#ifdef SOLVE_DEBUG
+	for(int i = 0; i < data->nbnds; ++i){
+		if(roots[i]){
+			char *name = bnd_make_name(integ->system, data->bndlist[i]);
+			ERROR_REPORTER_HERE(ASC_PROG_WARNING, "Boundary '%s' crossed%s",
+					name, roots[i] > 0 ? " (increasing)" : " (decreasing)");
+			ASC_FREE(name);
+		}
+	}
+#endif
+	/* Read the old direct-guard indices before analysis can replace them. */
+	for(int i = data->nbnds; i < data->nroots; ++i){
+		if(!roots[i]) continue;
+		if(!hooks.crossings){
+			hooks.crossings = ASC_NEW_ARRAY(IntegratorGuardCrossing, data->nguardroots);
+			if(!hooks.crossings) goto cleanup;
+		}
+		int j = i - data->nbnds;
+		IntegratorGuardCrossing *crossing = &hooks.crossings[hooks.n_crossings++];
+		crossing->action = data->guardroots[j];
+		crossing->direction = roots[i];
+		if(integrator_eval_direct_guard_root(crossing->action->guard, data->guardcontexts[j],
+				&crossing->residual)) goto cleanup;
+		reconfigure = 1;
+	}
+	if(data->nbnds){
+		int changed = ida_cross_boundary(integ, roots, *states);
+		if(changed < 0) goto cleanup;
+		reconfigure |= changed;
+	}
+	if(reconfigure){
+		if(ida_check_event_accumulation(integ, t)) goto cleanup;
+#ifdef ASC_IDA_USE_IDAS
+		/* Intermediate consistency solves use the primal system alone. */
+		if(data->sens && IDASensToggleOff(mem) != IDA_SUCCESS) goto cleanup;
+#endif
+		integrator_output_write(integ);
+		integrator_output_write_obs(integ);
+		ida_hybrid_trace(integ, "before_event_iterate", t);
+		if(ida_bnd_event_iterate(integ, mem, hint, &hooks)) goto cleanup;
+		integrator_set_t(integ, t);
+		integrator_output_write(integ);
+		integrator_output_write_obs(integ);
+		ida_hybrid_trace(integ, "after_event_iterate", t);
+
+		/* Reinitialisation rejects changes to the vector dimension. */
+		if(ida_reinit_integrator(integ, mem, hint)) goto cleanup;
+		if(t < end && IDASetStopTime(mem, end) != IDA_SUCCESS) goto cleanup;
+		integrator_output_write(integ);
+		integrator_output_write_obs(integ);
+		ida_bnd_update_crossings(integ);
+		if(ida_refresh_bnd_cond_states(integ, states, nstates)) goto cleanup;
+		if(t < end) ida_hybrid_trace(integ, "before_resumed_idasolve", t);
+	}
+#ifdef ASC_IDA_USE_IDAS
+	if(data->sens && ida_sens_leave(integ, mem, reconfigure)) goto cleanup;
+#endif
+	status = 0;
+cleanup:
+	ida_bnd_clear_crossings(integ);
+	ASC_FREE(hooks.crossings);
+	ASC_FREE(roots);
+	return status;
+}
 
 /**
  Main IDA solver routine. We can assume that the integrator_ida_analyse
@@ -1185,34 +1526,28 @@ int ida_reinit_integrator(IntegratorSystem *integ, void *ida_mem,
  @return 0 on success */
 static int integrator_ida_solve(IntegratorSystem *integ,
 		unsigned long start_index, unsigned long finish_index) {
-	void *ida_mem;
-	int t_index;
-	realtype t0, tout, tret, tol = 0.0001;
-	N_Vector ypret = NULL, yret = NULL;
-	IntegratorIdaData *enginedata;
-	int i, flag = 0;
-	int statuscode = 0;
+	void *ida_mem = NULL;
+	unsigned long next = start_index + 1;
+	realtype tret, previous_time = integrator_get_t(integ);
+	realtype end = samplelist_get(integ->samples, finish_index);
+	N_Vector yret = NULL, ypret = NULL, yout = NULL, ypout = NULL;
+	IntegratorIdaData *enginedata = integrator_ida_enginedata(integ);
+	int *bnd_cond_states = NULL, n_bnd_cond_states = 0;
+	int statuscode = 0, reporting = 0, starting = 1;
+	int limit = integrator_get_maxsubsteps(integ);
 
-	int *rootsfound;			/** < IDA rootfinder reports root index in here */
-	int *rootdir;				/** < Used to tell IDA to ignore doulve crossings */
-	int *crossed_to_state;		/** < Boundary truth states immediately after the crossing */
-	int *bnd_cond_states;		/** < Record of boundary states so that IDA can tell LRSlv
-										   how to evaluate a boundary crossing */
-	int n_bnd_cond_states;
-
-	int	need_to_reconfigure;	/** < Flag to indicate system rebuild after crossing */
-	int need_to_reinteg = 0;	/** < Flag for when crossings happen on or very close to timesteps */
-	int	skipping_output;		/** < Flag to skip output to reporter */
-
-#ifdef SOLVE_DEBUG
-	char *relname;
-#endif
-
-	MSG("STARTING IDA...");
-	/* Setup boundary list */
-	enginedata = integrator_ida_enginedata(integ);
-	bnd_cond_states = NULL;
-	n_bnd_cond_states = 0;
+	/* IDASetMaxNumSteps limits a single call. With ONE_STEP enforce the
+	 * same budget between reports here, including IDA's default of 500. */
+	if(limit == 0) limit = 500;
+	integ->currentstep = 0;
+	for(unsigned long i = next; i <= finish_index; ++i){
+		realtype t = samplelist_get(integ->samples, i);
+		if(!isfinite(previous_time) || !isfinite(t) || t <= previous_time){
+			ERROR_REPORTER_HERE(ASC_USER_ERROR,"IDA sample times must be finite and increasing");
+			return 1;
+		}
+		previous_time = t;
+	}
 	enginedata->safeeval = SLV_PARAM_BOOL(&(integ->params),IDA_PARAM_SAFEEVAL);
 	MSG("safeeval = %d",enginedata->safeeval);
 	if(ida_prepare_event_window(integ) != 0){
@@ -1220,12 +1555,9 @@ static int integrator_ida_solve(IntegratorSystem *integ,
 		goto ida_cleanup;
 	}
 
-
-
 #ifdef SOLVE_DEBUG
 	integrator_ida_debug(integ, stderr);
 #endif
-
 
 	/* Initialise boundary condition states if appropriate. Reconfigure if necessary */
 	if (enginedata->nbnds) {
@@ -1234,10 +1566,7 @@ static int integrator_ida_solve(IntegratorSystem *integ,
 			goto ida_cleanup;
 		}
 		statuscode = ida_setup_lrslv(integ);
-		if(statuscode != 0){
-			goto ida_cleanup;
-		}
-
+		if(statuscode) goto ida_cleanup;
 	}
 	if(ida_refresh_event_roots(integ) != 0){
 		statuscode = 1;
@@ -1249,7 +1578,8 @@ static int integrator_ida_solve(IntegratorSystem *integ,
 	}
 
 	/* store reference to list of relations (in enginedata) */
-		ida_load_rellist(integ);
+	statuscode = ida_load_rellist(integ);
+	if(statuscode) goto ida_cleanup;
 
 	/* create IDA object */
 #if SUNDIALS_VERSION_MAJOR >= 6
@@ -1258,232 +1588,73 @@ static int integrator_ida_solve(IntegratorSystem *integ,
 	ida_mem = IDACreate();
 #endif
 
-	/* Setup parameter inputs and initial conditions for IDA. */
-	tout = samplelist_get(integ->samples, start_index + 1);
-	ida_prepare_integrator(integ, ida_mem, tout);
+	/* The integration horizon sets the IC time scale and the initial step
+	 * estimate. Neither should depend on the first requested report. */
+	if(!ida_mem){ statuscode = 1; goto ida_cleanup; }
+	statuscode = ida_prepare_integrator(integ, ida_mem, end);
+	if(statuscode) goto ida_cleanup;
+	if(IDASetStopTime(ida_mem, end) != IDA_SUCCESS){
+		statuscode = 1;
+		goto ida_cleanup;
+	}
+#ifdef ASC_IDA_USE_IDAS
+	if(enginedata->sens && (ida_sens_sample(integ, ida_mem, 0, integrator_get_t(integ))
+			|| ida_sens_check_guards(integ, ida_mem, IDA_SENS_START))){
+		statuscode = 1;
+		goto ida_cleanup;
+	}
+#endif
 
+	yret = ida_bnd_new_zero_NV(integ, integ->n_y);
+	ypret = ida_bnd_new_zero_NV(integ, integ->n_y);
+	yout = ida_bnd_new_zero_NV(integ, integ->n_y);
+	ypout = ida_bnd_new_zero_NV(integ, integ->n_y);
+	if(!yret || !ypret || !yout || !ypout){ statuscode = 1; goto ida_cleanup; }
 
-
-	/* -- set up the IntegratorReporter */
 	integrator_output_init(integ);
-
-	/* -- store the initial values of all the stuff */
+	reporting = 1;
 	integrator_output_write(integ);
 	integrator_output_write_obs(integ);
 
-	/* specify where the returned values should be stored */
-	yret 	= ida_bnd_new_zero_NV(integ, integ->n_y);
-	ypret 	= ida_bnd_new_zero_NV(integ, integ->n_y);
-
-	/* advance solution in time, return values as yret and derivatives as ypret */
-	integ->currentstep = 1;
-	for (t_index = start_index + 1; t_index <= finish_index; ++t_index, ++integ->currentstep) {
-		tout = samplelist_get(integ->samples, t_index);
-		t0 = integrator_get_t(integ);
-
-		asc_assert(tout > t0);
-
-#ifdef SOLVE_DEBUG
-		MSG("Integrating from t0 = %f to t = %f", t0, tout);
-#endif
-
-
-		/**
-		 * do { solve routine } while(need_to_reintegrate)
-		 * If IDA detects a boundary sufficiently far from the desired output
-		 * time tout, then the system is reconfigured and IDASolve is recalled
-		 * up to the same tindex.
-		 *
-		 * @TODO "Sufficiently far" is currently tol = 0.0001, i.e complete arbitrary
-		 * Should reflect IDACalcIC's requirements?
-		 */
-
-		do {
-			if(need_to_reinteg) {
-				MSG("Resuming integration from %f to %f", integrator_get_t(integ), tout);
-				ida_hybrid_trace(integ, "before_resumed_idasolve", integrator_get_t(integ));
-				integrator_output_write(integ);
-			}
-
-			/* Control flags for boundary crossings */
-			need_to_reinteg = 0;
-			skipping_output = 0;
-
-#ifdef ASC_SIGNAL_TRAPS
-			Asc_SignalHandlerPushDefault(SIGINT);
-			if (setjmp(g_int_env) == 0) {
-#endif
-
-				flag = IDASolve(ida_mem, tout, &tret, yret, ypret, IDA_NORMAL);
-#ifdef ASC_SIGNAL_TRAPS
-			} else {
-				ERROR_REPORTER_HERE(ASC_PROG_ERR,"Caught interrupt");
-				flag = -555;
-			}
-			Asc_SignalHandlerPopDefault(SIGINT);
-#endif
-
-			if (enginedata->nroots) {
-
-
-				if (flag == IDA_ROOT_RETURN) {
-					MSG("IDA reports root found!");
-
-					/* Store the root index */
-					rootsfound = ASC_NEW_ARRAY_CLEAR(int,enginedata->nroots);
-					rootdir = ASC_NEW_ARRAY_CLEAR(int,enginedata->nroots);
-					crossed_to_state = ASC_NEW_ARRAY_CLEAR(int,enginedata->nbnds > 0 ? enginedata->nbnds : 1);
-
-						if (IDA_SUCCESS != IDAGetRootInfo(ida_mem, rootsfound)) {
-							ERROR_REPORTER_HERE(ASC_PROG_ERR,"Unable to fetch boundary-crossing info");
-							statuscode = 14;
-							goto root_cleanup;
-						}
-#ifdef SOLVE_DEBUG
-					for (i = 0; i < enginedata->nbnds; i++) {
-
-						if (rootsfound[i]) {
-							relname = bnd_make_name(integ->system, enginedata->bndlist[i]);
-							ERROR_REPORTER_HERE(ASC_PROG_WARNING,
-									"Boundary '%s' crossed%s",relname,
-									rootsfound[i]>0?" (increasing)":" (decreasing)");
-							ASC_FREE(relname);
-						}
-					}
-#endif
-					need_to_reconfigure = 0;
-					if(enginedata->nbnds){
-						need_to_reconfigure = ida_cross_boundary(integ, rootsfound,
-								bnd_cond_states);
-					}
-					for(i = enginedata->nbnds; i < enginedata->nroots; ++i){
-						if(rootsfound[i] != 0){
-							need_to_reconfigure = 1;
-						}
-					}
-
-					if (need_to_reconfigure) {
-						if(ida_check_event_accumulation(integ, tret) != 0){
-							statuscode = 1;
-							goto root_cleanup;
-						}
-						for(i = 0; i < enginedata->nbnds; ++i){
-							crossed_to_state[i] = bnd_cond_states[i];
-						}
-						MSG("Boundaries were crossed; "
-								"need to reinitialise solver...");
-						/* so, now we need to restart the integration. we will assume that
-						 everything changes: number of variables, etc, etc, etc. */
-
-						/* First write the left-limit state exactly at the event time. */
-						integrator_set_t(integ, (double)tret);
-						integrator_set_y(integ, NV_DATA_S(yret));
-						integrator_set_ydot(integ, NV_DATA_S(ypret));
-						integrator_output_write(integ);
-						integrator_output_write_obs(integ);
-						 ida_hybrid_trace(integ, "before_event_iterate", tret);
-
-							if (ida_bnd_event_iterate(integ, ida_mem, tout) != 0) {
-								statuscode = 1;
-								goto root_cleanup;
-							}
-						/* Then write the settled right-limit state at the same event time. */
-						integrator_set_t(integ, (double)tret);
-						integrator_output_write(integ);
-						integrator_output_write_obs(integ);
-						ida_hybrid_trace(integ, "after_event_iterate", integrator_get_t(integ));
-
-						/* Need to destroy and rebuild system */
-						//IDAFree(ida_mem);
-						//ida_mem = IDACreate();
-
-						/* Are we sufficiently far from tout to continue
-						 * integrating on this timestep? */
-						if (fabs(tret - tout) > tol) {
-							need_to_reinteg = 1;
-						} else {
-							/* Advance timestep, skip writing output once*/
-							tout = samplelist_get(integ->samples, t_index + 1);
-							skipping_output = 1;
-						}
-
-						ida_reinit_integrator(integ, ida_mem, tout);
-						/*
-						 * Emit the post-reinitialisation consistent state at the same
-						 * event time. Default CLI output collapses this back to
-						 * endpoints, while '--microstates all' can expose it.
-						 */
-						integrator_output_write(integ);
-						integrator_output_write_obs(integ);
-						/* n_y may have changed */
-						N_VDestroy_Serial(yret);
-						N_VDestroy_Serial(ypret);
-
-						yret = ida_bnd_new_zero_NV(integ, integ->n_y);
-						ypret = ida_bnd_new_zero_NV(integ, integ->n_y);
-
-#if SUNDIALS_VERSION_MAJOR >= 5
-						/* If the post-event state is still on a boundary, suppress
-						 * the just-seen crossing direction to avoid an immediate
-						 * double hit. Only do this when the post-event state is
-						 * still on the new side of the crossed boundary; if REINIT
-						 * has moved the system to the opposite side we must allow
-						 * the next same-direction crossing. */
-						if(ida_refresh_bnd_cond_states(integ, &bnd_cond_states, &n_bnd_cond_states) != 0){
-							statuscode = 1;
-							goto root_cleanup;
-						}
-						for(i = 0; i < enginedata->nbnds; i++) {
-							if(rootsfound[i] != 0
-								&& bnd_cond_states[i] == crossed_to_state[i]){
-								rootdir[i] = rootsfound[i];
-							}else{
-								rootdir[i] = 0;
-							}
-						}
-						for(i = enginedata->nbnds; i < enginedata->nroots; ++i){
-							rootdir[i] = 0;
-						}
-
-						IDASetRootDirection(ida_mem, rootdir);
-#endif
-
-					} /* need to reconfigure */
-root_cleanup:
-						ASC_FREE(rootsfound);
-						ASC_FREE(rootdir);
-						ASC_FREE(crossed_to_state);
-						if(statuscode != 0){
-							goto ida_cleanup;
-						}
-					} /* IDA_ROOT_RETURN */
-				} /* nbnds */
-
-		} while (need_to_reinteg); /* end of solve time step */
-
-		if (!skipping_output) {
-			ida_hybrid_trace(integ, "before_final_output", tret);
-			/* pass the values of everything back to the compiler */
-			integrator_set_t(integ, (double) tret);
-			integrator_set_y(integ, NV_DATA_S(yret));
-			integrator_set_ydot(integ, NV_DATA_S(ypret));
-
-			/* -- store the current values of all the stuff */
-			integrator_output_write(integ);
-			integrator_output_write_obs(integ);
+	while(next <= finish_index){
+		realtype report = samplelist_get(integ->samples, next);
+		int flag = ida_advance(ida_mem, end, report, &tret, yret, ypret, limit,
+				starting && integrator_get_stepzero(integ) == 0);
+		starting = flag == IDA_ROOT_RETURN;
+		if(flag == IDA_TOO_MUCH_WORK){
+			ERROR_REPORTER_HERE(ASC_USER_ERROR,
+					"IDA reached the substep limit (%d) before t = %g. Check tolerances and maximum substeps",
+					limit, report);
+			statuscode = 1;
+			goto ida_cleanup;
 		}
-
-		if (flag < 0) {
-			ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to solve t = %f (IDASolve), error %d", tout, flag);
-			break;
+		if(flag != IDA_SUCCESS && flag != IDA_TSTOP_RETURN && flag != IDA_ROOT_RETURN){
+			ERROR_REPORTER_HERE(ASC_PROG_ERR,"IDASolve failed before t = %g (error %d)", report, flag);
+			statuscode = flag < -500 ? -flag : 14;
+			goto ida_cleanup;
 		}
+		statuscode = ida_emit_interpolated_samples(integ, ida_mem, start_index, finish_index,
+				&next, tret, yout, ypout);
+		if(statuscode) goto ida_cleanup;
+		/* Interpolation and root callbacks can both leave a trial state
+		 * in ASCEND. Restore the accepted state before any event work. */
+		ida_install_state(integ, tret, yret, ypret);
+		if(flag == IDA_ROOT_RETURN){
+			statuscode = ida_handle_root(integ, ida_mem, tret, end, &bnd_cond_states, &n_bnd_cond_states);
+			if(statuscode) goto ida_cleanup;
+		}else if(flag == IDA_TSTOP_RETURN && next <= finish_index){
+			ERROR_REPORTER_HERE(ASC_PROG_ERR,"IDA stopped before reporting the final time %g", end);
+			statuscode = 1;
+			goto ida_cleanup;
+		}
+	}
 
-
-	}/* loop through next sample timestep */
-
+#ifdef ASC_IDA_USE_IDAS
+	if(enginedata->sens && ida_sens_check_guards(integ, ida_mem, IDA_SENS_END)) statuscode = 1;
+#endif
 ida_cleanup:
-		/* -- close the IntegratorReporter */
-		integrator_output_close(integ);
+	if(enginedata->allocated_n) ida_report_stats(integ, ida_mem, "finish");
+	if(reporting) integrator_output_close(integ);
 
 	/* get optional outputs */
 #ifdef STATS_DEBUG
@@ -1497,37 +1668,27 @@ ida_cleanup:
 
 
 	/* free solution memory */
-	if(yret != NULL){
-		N_VDestroy_Serial(yret);
-	}
-	if(ypret != NULL){
-		N_VDestroy_Serial(ypret);
-	}
+	if(yret) N_VDestroy_Serial(yret);
+	if(ypret) N_VDestroy_Serial(ypret);
+	if(yout) N_VDestroy_Serial(yout);
+	if(ypout) N_VDestroy_Serial(ypout);
 
 	/* free bnd states if appropriate */
-	if (enginedata->nbnds) {
-		ASC_FREE(bnd_cond_states);
-	}
+	if(bnd_cond_states) ASC_FREE(bnd_cond_states);
 
 	/* free solver memory */
 	IDAFree(&ida_mem);
-
-		if (statuscode != 0) {
-			return statuscode;
-		}
-
-		if (flag < -500) {
-			ERROR_REPORTER_HERE(ASC_PROG_ERR,"Interrupted while attempting t = %f", tout);
-			return -flag;
-		}
-
-	if (flag < 0) {
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Solving aborted while attempting t = %f", tout);
-		return 14;
+	if(enginedata->linear_solver){
+		SUNLinSolFree(enginedata->linear_solver);
+		enginedata->linear_solver = NULL;
 	}
-
-	/* all done, success */
-	return 0;
+	if(enginedata->matrix){
+		SUNMatDestroy(enginedata->matrix);
+		enginedata->matrix = NULL;
+	}
+	ida_sparse_free(enginedata);
+	enginedata->allocated_n = 0;
+	return statuscode;
 }
 
 /*----------------------------------------------

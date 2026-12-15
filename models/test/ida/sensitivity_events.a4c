@@ -1,0 +1,416 @@
+(* Analytically soluble forward-sensitivity events. All quantities are
+   dimensionless. See solvers/ida/SENSITIVITY.md for the probe solution. *)
+REQUIRE "ivpsystem.a4l";
+REQUIRE "atoms.a4l";
+
+MODEL ida_sensitivity_probe;
+	t, x, z, k, u, c, r IS_A solver_var;
+	modes IS_A set OF symbol_constant;
+	modes :== ['slow', 'fast'];
+	mode IS_A selector OF modes DEFAULT 'slow';
+	INDEPENDENT t;
+	alg: z = k*x;
+	slow: der(x) = z;
+	fast: der(x) = 2*z;
+	WHEN(mode)
+		CASE 'slow':
+			USE slow;
+			SWITCH TO 'fast' IF z >= c;
+		CASE 'fast':
+			USE fast;
+			REINIT(x, r*pre(x));
+	END WHEN;
+	INITIAL
+		start: x = u;
+METHODS
+	METHOD on_load;
+		FIX t, k, u, c, r;
+		FREE der(x);
+		t := 0;
+		u := 1;
+		k := 1;
+		c := 2;
+		r := 0.75;
+		x := 1;
+		z := 1;
+		mode := 'slow';
+	END on_load;
+END ida_sensitivity_probe;
+
+MODEL ida_sensitivity_switch;
+	t, x, a, c IS_A solver_var;
+	high IS_A boolean_var;
+	INDEPENDENT t;
+	slow: der(x) = a;
+	fast: der(x) = 2*a;
+	CONDITIONAL
+		trip: x >= c;
+	END CONDITIONAL;
+	high == SATISFIED(trip, 1e-12);
+	WHEN(high)
+		CASE FALSE: USE slow;
+		CASE TRUE: USE fast;
+	END WHEN;
+METHODS
+	METHOD on_load;
+		FIX t, a, c;
+		FREE der(x);
+		t := 0;
+		x := 0;
+		a := 2;
+		c := 1;
+		high := FALSE;
+	END on_load;
+END ida_sensitivity_switch;
+
+MODEL ida_sensitivity_reset;
+	t, x, a, c, r IS_A solver_var;
+	high IS_A boolean_var;
+	INDEPENDENT t;
+	drive: der(x) = a;
+	CONDITIONAL
+		trip: t >= c;
+	END CONDITIONAL;
+	high == SATISFIED(trip, 1e-12);
+	WHEN(high)
+		CASE TRUE: REINIT(x, r*pre(x)^2 + t);
+		CASE FALSE:
+	END WHEN;
+METHODS
+	METHOD on_load;
+		FIX t, a, c, r;
+		FREE der(x);
+		t := 0;
+		x := 0.25;
+		a := 2;
+		c := 0.5;
+		r := 0.75;
+		high := FALSE;
+	END on_load;
+END ida_sensitivity_reset;
+
+(* Identity reset at a guard involving an explicitly time-dependent
+   algebraic quantity. The incoming guard rate at t=0.5 is 2. *)
+MODEL ida_sensitivity_identity;
+	t, x, z, a, c IS_A solver_var;
+	high IS_A boolean_var;
+	INDEPENDENT t;
+	drive: der(x) = a;
+	alg: z = t*x;
+	CONDITIONAL
+		trip: z >= c;
+	END CONDITIONAL;
+	high == SATISFIED(trip, 1e-12);
+	WHEN(high)
+		CASE TRUE: REINIT(x, pre(x));
+		CASE FALSE:
+	END WHEN;
+METHODS
+	METHOD on_load;
+		FIX t, a, c;
+		FREE der(x);
+		t := 0;
+		x := 0;
+		z := 0;
+		a := 2;
+		c := 0.5;
+		high := FALSE;
+	END on_load;
+END ida_sensitivity_identity;
+
+MODEL ida_sensitivity_tie;
+	t, x, a, b IS_A solver_var;
+	first, second IS_A boolean_var;
+	INDEPENDENT t;
+	drive: der(x) = 1;
+	CONDITIONAL
+		trip_a: t >= a;
+		trip_b: t >= b;
+	END CONDITIONAL;
+	first == SATISFIED(trip_a, 1e-12);
+	second == SATISFIED(trip_b, 1e-12);
+METHODS
+	METHOD on_load;
+		FIX t, a, b;
+		FREE der(x);
+		t := 0;
+		x := 0;
+		a := 0.5;
+		b := 0.5;
+		first := FALSE;
+		second := FALSE;
+	END on_load;
+END ida_sensitivity_tie;
+
+MODEL ida_sensitivity_flat;
+	t, x, c IS_A solver_var;
+	high IS_A boolean_var;
+	INDEPENDENT t;
+	drive: der(x) = 1;
+	CONDITIONAL
+		trip: (t - c)^3 >= 0;
+	END CONDITIONAL;
+	high == SATISFIED(trip, 1e-12);
+METHODS
+	METHOD on_load;
+		FIX t, c;
+		FREE der(x);
+		t := 0;
+		x := 0;
+		c := 0.5;
+		high := FALSE;
+	END on_load;
+END ida_sensitivity_flat;
+
+(* A non-transverse direct guard can have a small nonzero numerical
+   rate when the reported root differs from c by only a few ulps. *)
+MODEL ida_sensitivity_flat_direct;
+	t, x, a, c IS_A solver_var;
+	modes IS_A set OF symbol_constant;
+	modes :== ['first', 'second'];
+	mode IS_A selector OF modes DEFAULT 'first';
+	INDEPENDENT t;
+	WHEN(mode)
+		CASE 'first':
+			slow: der(x) = a;
+			SWITCH TO 'second' IF (c - t)^3 < 0;
+		CASE 'second':
+			fast: der(x) = 2*a;
+	END WHEN;
+METHODS
+	METHOD on_load;
+		FIX t, a, c;
+		FREE der(x);
+		t := 0;
+		x := 0;
+		a := 2;
+		c := 0.5167;
+		mode := 'first';
+	END on_load;
+END ida_sensitivity_flat_direct;
+
+(* A strict descending direct comparison must fire at equality. *)
+MODEL ida_sensitivity_strict;
+	t, x, a, c IS_A solver_var;
+	modes IS_A set OF symbol_constant;
+	modes :== ['first', 'second'];
+	mode IS_A selector OF modes DEFAULT 'first';
+	INDEPENDENT t;
+	WHEN(mode)
+		CASE 'first':
+			slow: der(x) = a;
+			SWITCH TO 'second' IF c - t < 0;
+		CASE 'second':
+			fast: der(x) = 2*a;
+	END WHEN;
+METHODS
+	METHOD on_load;
+		FIX t, a, c;
+		FREE der(x);
+		t := 0;
+		x := 0;
+		a := 2;
+		c := 0.5;
+		mode := 'first';
+	END on_load;
+END ida_sensitivity_strict;
+
+(* Two same-time action batches. The first changes x and latches the
+   second equation set. The second reads z after its consistency solve.
+   held is real memory outside the continuous and guard relation lists. *)
+MODEL ida_sensitivity_cascade;
+	t, x, z, a, c, r, held, old, seen IS_A solver_var;
+	high, latched IS_A boolean_var;
+	INDEPENDENT t;
+	drive: der(x) = a;
+	before: z = 2*x;
+	after: z = 3*x + t;
+	CONDITIONAL
+		trip: t >= c;
+	END CONDITIONAL;
+	high == SATISFIED(trip, 1e-12);
+	WHEN(high)
+		CASE TRUE:
+			REINIT(held, pre(x)*r);
+			REINIT(old, pre(held)*r);
+			REINIT(x, held + pre(x));
+			REINIT(latched, TRUE);
+		CASE FALSE:
+	END WHEN;
+	WHEN(latched)
+		CASE TRUE:
+			USE after;
+			REINIT(seen, pre(z));
+			REINIT(x, pre(z) + pre(held) + old);
+		CASE FALSE:
+			USE before;
+	END WHEN;
+METHODS
+	METHOD on_load;
+		FIX t, a, c, r;
+		FREE der(x);
+		t := 0;
+		x := 0.25;
+		z := 0.5;
+		a := 2;
+		c := 0.5;
+		r := 0.75;
+		held := 2;
+		old := 0;
+		seen := 0;
+		high := FALSE;
+		latched := FALSE;
+	END on_load;
+END ida_sensitivity_cascade;
+
+(* Equal-sized modes with different algebraic coordinates and sparsity. *)
+MODEL ida_sensitivity_incidence;
+	t, x, a, c, left, right, sample IS_A solver_var;
+	modes IS_A set OF symbol_constant;
+	modes :== ['first', 'second'];
+	mode IS_A selector OF modes DEFAULT 'first';
+	INDEPENDENT t;
+	drive: der(x) = a;
+	WHEN(mode)
+		CASE 'first':
+			initial_readout: sample = 2*left;
+			initial_aux: left = x + a;
+			SWITCH TO 'second' IF t >= c;
+		CASE 'second':
+			final_aux: right = x^2;
+			final_readout: sample = right + t;
+	END WHEN;
+METHODS
+	METHOD on_load;
+		FIX t, a, c;
+		FREE der(x);
+		t := 0;
+		x := 0.25;
+		a := 2;
+		c := 0.5;
+		left := 2.25;
+		right := 0;
+		sample := 4.5;
+		mode := 'first';
+	END on_load;
+END ida_sensitivity_incidence;
+
+(* Same size, different differential coordinates. No transfer is defined. *)
+MODEL ida_sensitivity_pairs;
+	t, x, y, a, c IS_A solver_var;
+	modes IS_A set OF symbol_constant;
+	modes :== ['first', 'second'];
+	mode IS_A selector OF modes DEFAULT 'first';
+	INDEPENDENT t;
+	WHEN(mode)
+		CASE 'first':
+			first: der(x) = a;
+			SWITCH TO 'second' IF t >= c;
+		CASE 'second':
+			second: der(y) = a;
+	END WHEN;
+METHODS
+	METHOD on_load;
+		FIX t, a, c;
+		FREE der(x), der(y);
+		t := 0;
+		x := 0.25;
+		y := 0.2;
+		a := 2;
+		c := 0.5;
+		mode := 'first';
+	END on_load;
+END ida_sensitivity_pairs;
+
+(* For a held value in an ordinary equation, use a state with zero
+   derivative. abs at a=0 also exercises rejection of a reset kink. *)
+MODEL ida_sensitivity_hold;
+	t, x, rate, a, c IS_A solver_var;
+	trip IS_A boolean_var;
+	INDEPENDENT t;
+	drive: der(x) = rate;
+	held: der(rate) = 0;
+	CONDITIONAL
+		reached: t >= c;
+	END CONDITIONAL;
+	trip == SATISFIED(reached, 1e-12);
+	WHEN(trip)
+		CASE TRUE:
+			REINIT(rate, abs(a)*pre(x));
+		CASE FALSE:
+	END WHEN;
+METHODS
+	METHOD on_load;
+		FIX t, a, c;
+		FREE der(x), der(rate);
+		t := 0;
+		x := 0.25;
+		a := 2;
+		rate := 1;
+		c := 0.5;
+		trip := FALSE;
+	END on_load;
+END ida_sensitivity_hold;
+
+(* The second guard is enabled only by the first switch. At c=d an
+   independent perturbation moves it off the incoming event time. *)
+MODEL ida_sensitivity_delayed_tie;
+	t, x, c, d, factor IS_A solver_var;
+	modes IS_A set OF symbol_constant;
+	modes :== ['first', 'second', 'third'];
+	mode IS_A selector OF modes DEFAULT 'first';
+	INDEPENDENT t;
+	WHEN(mode)
+		CASE 'first':
+			initial_drive: der(x) = 1;
+			SWITCH TO 'second' IF t >= c;
+		CASE 'second':
+			middle_drive: der(x) = 2;
+			SWITCH TO 'third' IF factor*(t-d) >= 0;
+		CASE 'third':
+			final_drive: der(x) = 3;
+	END WHEN;
+METHODS
+	METHOD on_load;
+		FIX t, c, d, factor;
+		FREE der(x);
+		t := 0;
+		x := 0;
+		c := 0.5;
+		d := 0.5;
+		factor := 1;
+		mode := 'first';
+	END on_load;
+END ida_sensitivity_delayed_tie;
+
+(* The assignment puts the subsequent comparison on its surface in the
+   same action batch. Changing d selects different outgoing dynamics. *)
+MODEL ida_sensitivity_reset_tie;
+	t, x, c, d, threshold IS_A solver_var;
+	modes IS_A set OF symbol_constant;
+	modes :== ['first', 'second', 'third'];
+	mode IS_A selector OF modes DEFAULT 'first';
+	INDEPENDENT t;
+	WHEN(mode)
+		CASE 'first':
+			initial_drive: der(x) = 1;
+			SWITCH TO 'second' IF t >= c;
+		CASE 'second':
+			middle_drive: der(x) = -1;
+			REINIT(x, d);
+			SWITCH TO 'third' IF x >= threshold;
+		CASE 'third':
+			final_drive: der(x) = 3;
+	END WHEN;
+METHODS
+	METHOD on_load;
+		FIX t, c, d, threshold;
+		FREE der(x);
+		t := 0;
+		x := 0;
+		c := 0.5;
+		d := 1;
+		threshold := 1;
+		mode := 'first';
+	END on_load;
+END ida_sensitivity_reset_tie;

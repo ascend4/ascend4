@@ -1,9 +1,9 @@
 Import('env')
 
-with_conopt = 'CONOPT' in env['WITH_SOLVERS']
+with_conopt = bool(env.get('WITH_CONOPT'))
 with_ipopt = bool(env.get('WITH_IPOPT')) and env.ensure_ipopt()
 
-if 'CMSLV' in env['WITH_SOLVERS']:
+if env.get('WITH_CMSLV'):
 	solver_env = env.Clone()
 	srcs = ["cmslv.c"]
 
@@ -18,6 +18,11 @@ if 'CMSLV' in env['WITH_SOLVERS']:
 			, LIBS=env['CONOPT_LIB']
 			, LIBPATH=env['CONOPT_LIBPATH']
 		)
+	elif with_conopt:
+		if env.get('CONOPT_CPPPATH'):
+			solver_env.AppendUnique(CPPPATH=env['CONOPT_CPPPATH'])
+		if env.get('CONOPT_BUNDLED4'):
+			solver_env.AppendUnique(CPPPATH=['#solvers/conopt'])
 
 	if with_ipopt:
 		srcs.append("cmslv_ipopt.c")

@@ -18,18 +18,14 @@ int main(void){
 """
 
 ida_test_text = """
-#if SUNDIALS_VERSION_MAJOR >= 6
-# include <sundials/sundials_config.h>
-# include <sundials/sundials_context.h>
-# include <nvector/nvector_serial.h>
-# include <ida/ida.h>
-#else
-# include <sundials/sundials_config.h>
-# include <nvector/nvector_serial.h>
-# include <ida/ida.h>
-# include <ida/ida_ls.h>
-# include <sunmatrix/sunmatrix_dense.h>
-# include <sunlinsol/sunlinsol_dense.h>
+#include <solvers/ida/ida.h>
+/* Avoid mixing a configured IDA-only prefix with system IDAS headers. */
+#if defined(SUNDIALS_IDA) || defined(SUNDIALS_IDAS)
+# if defined(ASC_IDA_USE_IDAS) && !SUNDIALS_IDAS
+#  error "SUNDIALS was built without IDAS"
+# elif !defined(ASC_IDA_USE_IDAS) && !SUNDIALS_IDA
+#  error "SUNDIALS was built without IDA"
+# endif
 #endif
 int main(void){
 	void *ida_mem;
@@ -44,7 +40,21 @@ int main(void){
 #else
 	ida_mem = IDACreate();
 #endif
-	return ida_mem == NULL;
+	if(!ida_mem) return 1;
+	if(IDASetStopTime(ida_mem, 1) || IDASetMaxErrTestFails(ida_mem, 20)
+			|| IDAGetDky(ida_mem, 0, 0, NULL)) return 1;
+#ifdef ASC_IDA_USE_IDAS
+	/* TryLink only. Require the forward sensitivity API in this library. */
+	return IDASensInit(ida_mem, 1, IDA_STAGGERED, NULL, NULL, NULL)
+		+ IDASetSensErrCon(ida_mem, 1) + IDAGetSensDky(ida_mem, 0, 0, NULL)
+		+ IDASetSensParams(ida_mem, NULL, NULL, NULL) + IDASensEEtolerances(ida_mem)
+		+ IDAGetSensConsistentIC(ida_mem, NULL, NULL)
+		+ IDASensToggleOff(ida_mem)
+		+ IDASensReInit(ida_mem, IDA_STAGGERED, NULL, NULL);
+#else
+	IDAFree(&ida_mem);
+	return 0;
+#endif
 }
 """
 
@@ -55,8 +65,8 @@ def _as_list(value):
 		return list(value)
 	return [value]
 
-def _default_sundials_libs(major):
-	libs = ['sundials_ida', 'sundials_nvecserial']
+def _default_sundials_libs(major, backend):
+	libs = ['sundials_' + backend.lower(), 'sundials_nvecserial']
 	if major >= 5:
 		core_lib = 'sundials_generic'
 		if major >= 7:
@@ -160,20 +170,109 @@ def CheckSUNDIALSVersion(context):
 		context.Result('%s (bad version)' % output.strip())
 		return False
 
-	context.env.AppendUnique(SUNDIALS_LIBS=_default_sundials_libs(major))
 	context.Result('%d.%d.%d, good' % (major, minor, patch))
 	return True
 
-def CheckIDA(context):
-	context.Message('Checking for IDA... ')
-	context.env.AppendUnique(CPPPATH=context.env.get('SUNDIALS_CPPPATH_EXTRA') or [])
-	context.env.AppendUnique(CPPPATH=context.env.get('SUNDIALS_MPI_CPPPATH') or [])
-	context.env.AppendUnique(LIBPATH=context.env.get('SUNDIALS_MPI_LIBPATH') or [])
-	context.env.AppendUnique(LIBS=context.env.get('SUNDIALS_LIBS') or [])
-	context.env.AppendUnique(LIBS=context.env.get('SUNDIALS_MPI_LIBS') or [])
-	is_ok = context.TryLink(ida_test_text, '.c')
-	context.Result(is_ok)
-	return is_ok
+def _ida_candidates(env):
+	# Both providers export IDACreate etc. Never add the other provider
+	# to an explicit link line, even when its probe would have succeeded.
+	request = env['IDA_BACKEND']
+	libs = list(env.get('LIBS', [])) + _as_list(env.get('SUNDIALS_LIBS'))
+	if env.get('WITH_IDA_KLU'):
+		klu = env.get('SUNDIALS_KLU_LIBS') or []
+		libs += klu.replace(',', ' ').split() if isinstance(klu, str) else list(klu)
+	pins = set()
+	for lib in libs:
+		name = os.path.basename(str(lib).strip())
+		match = re.fullmatch(r'(?:-l|lib)?sundials_(idas?)(?:\.(?:so(?:\.\d+)*|a|lib|dylib))?', name)
+		if match:
+			pins.add(match.group(1).upper())
+	if len(pins) > 1 or (pins and request != 'AUTO' and request not in pins):
+		print('Conflicting SUNDIALS IDA/IDAS libraries for IDA_BACKEND=' + request)
+		Exit(1)
+	if pins:
+		return list(pins)
+	return ['IDAS', 'IDA'] if request == 'AUTO' else [request]
+
+def CheckIDA(context, backend):
+	context.Message('Checking for SUNDIALS/%s... ' % backend)
+	env = context.env
+	oldlibs = list(env.get('LIBS', []))
+	olddefs = list(env.get('CPPDEFINES', []))
+	env.AppendUnique(LIBS=_default_sundials_libs(env['SUNDIALS_VERSION_MAJOR'], backend))
+	env.AppendUnique(LIBS=env.get('SUNDIALS_MPI_LIBS') or [])
+	if backend == 'IDAS':
+		env.AppendUnique(CPPDEFINES=['ASC_IDA_USE_IDAS'])
+	ok = context.TryLink(ida_test_text, '.c')
+	if not ok:
+		env.Replace(LIBS=oldlibs, CPPDEFINES=olddefs)
+	context.Result(ok)
+	return ok
+
+klu_test_text = """
+#include <sundials/sundials_config.h>
+#include <sunlinsol/sunlinsol_klu.h>
+int main(void){
+#if SUNDIALS_VERSION_MAJOR >= 6
+    SUNContext ctx;
+# if SUNDIALS_VERSION_MAJOR >= 7
+    if(SUNContext_Create(SUN_COMM_NULL, &ctx)) return 1;
+# else
+    if(SUNContext_Create(NULL, &ctx)) return 1;
+# endif
+    N_Vector y = N_VNew_Serial(1, ctx);
+    SUNMatrix A = SUNSparseMatrix(1, 1, 1, CSC_MAT, ctx);
+    SUNLinearSolver S = SUNLinSol_KLU(y, A, ctx);
+#else
+    N_Vector y = N_VNew_Serial(1);
+    SUNMatrix A = SUNSparseMatrix(1, 1, 1, CSC_MAT);
+    SUNLinearSolver S = SUNLinSol_KLU(y, A);
+#endif
+    if(!S) return 1;
+    /* The ASCEND recovery path calls KLU directly for fresh numerical pivots. */
+    SM_INDEXPTRS_S(A)[0] = 0; SM_INDEXPTRS_S(A)[1] = 1;
+    SM_INDEXVALS_S(A)[0] = 0; SM_DATA_S(A)[0] = 1;
+    if(SUNLinSolSetup(S, A)) return 1;
+    sun_klu_numeric *numeric = sun_klu_factor(SM_INDEXPTRS_S(A), SM_INDEXVALS_S(A),
+        SM_DATA_S(A), SUNLinSol_KLUGetSymbolic(S), SUNLinSol_KLUGetCommon(S));
+    if(!numeric) return 1;
+    sun_klu_free_numeric(&numeric, SUNLinSol_KLUGetCommon(S));
+    SUNLinSolFree(S); SUNMatDestroy(A); N_VDestroy(y);
+#if SUNDIALS_VERSION_MAJOR >= 6
+    SUNContext_Free(&ctx);
+#endif
+    return 0;
+}
+"""
+
+def CheckIDAKLU(context):
+    context.Message('Checking for optional IDA KLU... ')
+    oldpaths = list(context.env.get('CPPPATH', []))
+    oldlibpaths = list(context.env.get('LIBPATH', []))
+    oldlibs = list(context.env.get('LIBS', []))
+    extra = context.env.get('SUNDIALS_KLU_CPPPATH') or []
+    if isinstance(extra, str):
+        extra = extra.split(os.pathsep)
+    # SuiteSparse installs klu.h either directly in include or in suitesparse/.
+    paths = _as_list(context.env.get('SUNDIALS_CPPPATH')) + ['/usr/include', '/usr/local/include']
+    extra += [os.path.join(p, 'suitesparse') for p in paths
+              if os.path.isdir(os.path.join(p, 'suitesparse'))]
+    libs = context.env.get('SUNDIALS_KLU_LIBS') or []
+    if isinstance(libs, str):
+        libs = libs.replace(',', ' ').split()
+    context.env.AppendUnique(CPPPATH=extra)
+    libpaths = context.env.get('SUNDIALS_KLU_LIBPATH') or []
+    if isinstance(libpaths, str):
+        libpaths = libpaths.split(os.pathsep)
+    context.env.AppendUnique(LIBPATH=libpaths)
+    context.env.AppendUnique(LIBS=['sundials_sunlinsolklu', 'sundials_sunmatrixsparse', 'klu'] + libs)
+    ok = context.TryLink(klu_test_text, '.c')
+    if ok:
+        context.env.AppendUnique(CPPDEFINES=['ASC_IDA_KLU'])
+    else:
+        context.env.Replace(CPPPATH=oldpaths, LIBPATH=oldlibpaths, LIBS=oldlibs)
+    context.Result(ok)
+    return ok
 
 if env.get('WITH_IDA'):
 	solver_env = env.Clone()
@@ -186,8 +285,6 @@ if env.get('WITH_IDA'):
 		solver_env.AppendUnique(CPPPATH=_as_list(env.get('SUNDIALS_CPPPATH')))
 	if env.get('SUNDIALS_LIBPATH'):
 		solver_env.AppendUnique(LIBPATH=_as_list(env.get('SUNDIALS_LIBPATH')))
-	if env.get('SUNDIALS_LIBS'):
-		solver_env.AppendUnique(LIBS=_as_list(env.get('SUNDIALS_LIBS')))
 	if env.get('SUNDIALS_MPI_CPPPATH'):
 		solver_env.AppendUnique(CPPPATH=_as_list(env.get('SUNDIALS_MPI_CPPPATH')))
 	if env.get('SUNDIALS_MPI_LIBPATH'):
@@ -198,28 +295,51 @@ if env.get('WITH_IDA'):
 	conf = solver_env.Configure(custom_tests={
 		'CheckSUNDIALSVersion': CheckSUNDIALSVersion,
 		'CheckIDA': CheckIDA,
+		'CheckIDAKLU': CheckIDAKLU,
 	})
+	candidates = _ida_candidates(solver_env)
 	if not conf.CheckSUNDIALSVersion():
-		conf.env['WITH_IDA'] = False
 		ida_reason = 'SUNDIALS not found, or bad version'
-	elif not conf.CheckIDA():
+	else:
+		conf.env.AppendUnique(CPPPATH=conf.env['SUNDIALS_CPPPATH_EXTRA'] + conf.env['SUNDIALS_MPI_CPPPATH'])
+		conf.env.AppendUnique(LIBPATH=conf.env['SUNDIALS_MPI_LIBPATH'])
+		conf.env.AppendUnique(LIBS=conf.env.get('SUNDIALS_LIBS') or [])
+		for backend in candidates:
+			if conf.CheckIDA(backend):
+				print('IDA integrator uses SUNDIALS/' + backend)
+				break
+		else:
+			ida_reason = 'Unable to compile/link against SUNDIALS/' + ' or '.join(candidates)
+	if ida_reason:
+		if env['IDA_BACKEND'] != 'AUTO':
+			print('IDA_BACKEND=%s requested. %s' % (env['IDA_BACKEND'], ida_reason))
+			Exit(1)
 		conf.env['WITH_IDA'] = False
-		ida_reason = 'Unable to compile/link against SUNDIALS/IDA'
+	if conf.env['WITH_IDA'] and env.get('WITH_IDA_KLU', True):
+		conf.CheckIDAKLU()
 	solver_env = conf.Finish()
 
 	env.set_optional('ida', active=solver_env['WITH_IDA'], reason=ida_reason)
 
 	if solver_env['WITH_IDA']:
-		solver_env.AppendUnique(CPPPATH=solver_env.get('SUNDIALS_CPPPATH_EXTRA') or [])
-		solver_env.AppendUnique(LIBS=solver_env.get('SUNDIALS_LIBS') or [])
 		solver_env.AppendUnique(LIBPATH=['#'])
 		solver_env.AppendUnique(LIBS=['ascend'])
 
-		srcs = ['ida.c', 'idacalc.c', 'idalinear.c', 'idaio.c', 'idaprec.c', 'idaanalyse.c', 'idaboundary.c']
-		lib = solver_env.SharedLibrary('ida', srcs,
+		srcs = ['ida.c', 'idacalc.c', 'idalinear.c', 'idaio.c', 'idaprec.c', 'idaanalyse.c', 'idaboundary.c', 'idasparse.c']
+		if backend == 'IDAS':
+			srcs.extend(['idasens.c', 'idasensevent.c'])
+		objects = solver_env.SharedObject(srcs)
+		lib = solver_env.SharedLibrary('ida', objects,
 			SHLIBSUFFIX=env['EXTLIB_SUFFIX'],
 			SHLIBPREFIX=env['EXTLIB_PREFIX']
 		)
+
+		# The CUnit suite calls hidden IDA callbacks. Reuse the plugin's
+		# objects and resolved backend, including any optional KLU support.
+		if env.get('WITH_CUNIT'):
+			env['IDA_TEST_OBJECTS'] = objects
+			env['IDA_TEST_FLAGS'] = {key: solver_env.get(key, [])
+				for key in ('CPPDEFINES', 'CPPPATH', 'LIBS', 'LIBPATH')}
 
 		env.Depends(lib, env['libascend'])
 		env['extfns'] += lib
