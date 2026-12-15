@@ -2827,9 +2827,9 @@ int analyze_make_solvers_lists(struct problem_t *p_data){
       }
       if(p_data->lognnz==lognnzold) {
         ERROR_REPORTER_START_NOLINE(ASC_PROG_WARNING);
-		FPRINTF(ASCERR,"No free boolean variables in included logrelation:");
-        WriteInstanceName(ASCWAR,rip->i,p_data->root);
-		error_reporter_end_flush();
+        FPRINTF(ASCERR,"No free boolean variables in included logrelation: ");
+        WriteInstanceName(ASCERR,lrip->i,p_data->root);
+        error_reporter_end_flush();
       }
     }
   }
@@ -3634,11 +3634,15 @@ int analyze_configure_system(slv_system_t sys,struct problem_t *p_data){
 
 #undef SL
 
-  /* set rel, var, logrel incidences... */
-  slv_set_incidence(sys,p_data->relincidence,p_data->relincsize);
-  p_data->relincidence = NULL;
-  slv_set_var_incidence(sys,p_data->varincidence,p_data->varincsize);
-  p_data->varincidence = NULL;
+  /* Logical-only systems have no numeric incidence arrays to transfer. */
+  if(p_data->relincsize > 0){
+    slv_set_incidence(sys,p_data->relincidence,p_data->relincsize);
+    p_data->relincidence = NULL;
+  }
+  if(p_data->varincsize > 0){
+    slv_set_var_incidence(sys,p_data->varincidence,p_data->varincsize);
+    p_data->varincidence = NULL;
+  }
   slv_set_logincidence(sys,p_data->logrelinciden,p_data->lrelincsize);
   p_data->logrelinciden = NULL;
   slv_set_symbol_list(sys,g_symbol_values_list);

@@ -100,21 +100,25 @@ struct A4SqpNormal {
 static int a4sqp_core_save_normal(struct A4SqpNormal *row, const real64 *normal,
 		int32 n, int32 nz, real64 inv_norm){
 	int sparse = (size_t)nz * (sizeof(real64) + sizeof(int32)) < (size_t)n * sizeof(real64);
-	row->count = sparse ? nz : n;
-	row->value = A4SQP_NEW_ARRAY(real64,row->count);
-	row->index = sparse ? A4SQP_NEW_ARRAY(int32,nz) : NULL;
-	if(!row->value || (sparse && !row->index)){
-		A4SQP_FREE(row->value);
-		A4SQP_FREE(row->index);
-		return 1;
-	}
+	const int32 count = sparse ? nz : n;
+	row->value = A4SQP_NEW_ARRAY(real64,count);
+	row->index = sparse ? A4SQP_NEW_ARRAY(int32,count) : NULL;
+	if(!row->value || (sparse && !row->index))goto fail;
 	int32 k = 0;
 	for(int32 j = 0; j < n; ++j){
 		if(sparse && normal[j] == 0.0)continue;
+		if(k >= count)goto fail;
 		if(sparse)row->index[k] = j;
 		row->value[k++] = normal[j] * inv_norm;
 	}
+	/* Project only a complete row, with every stored coordinate initialized. */
+	if(k != count)goto fail;
+	row->count = k;
 	return 0;
+fail:
+	A4SQP_FREE(row->value);
+	A4SQP_FREE(row->index);
+	return 1;
 }
 
 static void a4sqp_core_project_normal(const struct A4SqpNormal *row, real64 *x){
@@ -1812,6 +1816,7 @@ retry_line_search:
 			continue;
 		}
 		a4sqp_view_get_core(view,&current);
+		if(current.n_var != n)break;
 		current.has_objective = core.has_objective;
 		struct A4SqpTrialMetrics metrics = a4sqp_core_measure_trial(&current,options,alpha,result);
 		if(alpha == 1.0 && roundoff > 0.0 && fabs(metrics.decrease) <= roundoff){
@@ -1832,6 +1837,7 @@ retry_line_search:
 		){
 			corrected = 1;
 			a4sqp_view_get_core(view,&current);
+			if(current.n_var != n)break;
 			current.has_objective = core.has_objective;
 			metrics = a4sqp_core_measure_trial(&current,options,alpha,result);
 			accepted = a4sqp_core_accept_trial(options,&metrics,view->n_rel > 0,
@@ -1869,6 +1875,8 @@ retry_line_search:
 				goto cleanup;
 			}
 			a4sqp_view_get_core(view,&core);
+			/* The fallback reuses the original n-element step buffer. */
+			if(core.n_var != n)goto cleanup;
 			core.has_objective = has_objective;
 			roundoff = 0.0;
 			if(!a4sqp_core_make_unconstrained_gradient_step(
@@ -2287,9 +2295,10 @@ static int a4sqp_core_try_second_order_correction(
 	if(phi_current <= 0.0 || max_current <= options->feas_tol || !isfinite(phi_current)){
 		return 1;
 	}
-	base_x = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
-	scaled_step = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
-	physical_step = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
+	const int32 n = core.n_var;
+	base_x = A4SQP_NEW_ARRAY(real64,n);
+	scaled_step = A4SQP_NEW_ARRAY(real64,n);
+	physical_step = A4SQP_NEW_ARRAY(real64,n);
 	if(base_x == NULL || scaled_step == NULL || physical_step == NULL){
 		goto cleanup;
 	}
@@ -2305,7 +2314,7 @@ static int a4sqp_core_try_second_order_correction(
 		int32 col;
 		int bt;
 		a4sqp_view_get_core(view,&core);
-		if(core.n_var <= 0 || core.n_rel <= 0 || core.jac_row_start == NULL || core.jac_col_index == NULL || core.scaled_jac_value == NULL){
+		if(core.n_var != n || core.n_rel <= 0 || core.jac_row_start == NULL || core.jac_col_index == NULL || core.scaled_jac_value == NULL){
 			break;
 		}
 		if(linearization_scaled_jac_value != NULL){
@@ -2356,6 +2365,7 @@ static int a4sqp_core_try_second_order_correction(
 				continue;
 			}
 			a4sqp_view_get_core(view,&trial_core);
+			if(trial_core.n_var != n)continue;
 			phi_after = a4sqp_core_violation_squares_unscaled(&trial_core,&max_after);
 			if(
 				isfinite(phi_after)
@@ -2379,7 +2389,7 @@ static int a4sqp_core_try_second_order_correction(
 			/* Discard the failed sweep. The caller uses both x and the
 			 * evaluated view when it checks the corrected step's merit. */
 			memcpy(x,base_x,(size_t)core.n_var * sizeof(*x));
-			if(ops->evaluate(ctx,x,view)) accepted = 0;
+			if(ops->evaluate(ctx,x,view) || view->n_var != n) accepted = 0;
 			break;
 		}
 		if(max_current <= options->feas_tol){
@@ -2446,12 +2456,13 @@ int a4sqp_core_nonlinear_restoration_step(
 	if(phi_start <= 0.0 || !isfinite(phi_start)){
 		return 1;
 	}
-	start_x = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
-	base_x = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
-	start_scaled_x = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
-	start_scaled_grad = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
-	scaled_step = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
-	physical_step = A4SQP_NEW_ARRAY_OR_NULL(real64,core.n_var);
+	const int32 n = core.n_var;
+	start_x = A4SQP_NEW_ARRAY(real64,n);
+	base_x = A4SQP_NEW_ARRAY(real64,n);
+	start_scaled_x = A4SQP_NEW_ARRAY(real64,n);
+	start_scaled_grad = A4SQP_NEW_ARRAY(real64,n);
+	scaled_step = A4SQP_NEW_ARRAY(real64,n);
+	physical_step = A4SQP_NEW_ARRAY(real64,n);
 	if(start_x == NULL || base_x == NULL || start_scaled_x == NULL || start_scaled_grad == NULL || scaled_step == NULL || physical_step == NULL){
 		goto cleanup;
 	}
@@ -2475,7 +2486,7 @@ int a4sqp_core_nonlinear_restoration_step(
 			break;
 		}
 		a4sqp_view_get_core(view,&core);
-		if(core.n_var <= 0 || core.n_rel <= 0 || core.jac_row_start == NULL || core.jac_col_index == NULL || core.scaled_jac_value == NULL){
+		if(core.n_var != n || core.n_rel <= 0 || core.jac_row_start == NULL || core.jac_col_index == NULL || core.scaled_jac_value == NULL){
 			break;
 		}
 		radius = (trust_radius > 0.0 && isfinite(trust_radius)) ? trust_radius : 1.0;
@@ -2524,6 +2535,7 @@ int a4sqp_core_nonlinear_restoration_step(
 				continue;
 			}
 			a4sqp_view_get_core(view,&trial_core);
+			if(trial_core.n_var != n)continue;
 			phi_after = a4sqp_core_violation_squares_unscaled(&trial_core,&max_after);
 			if(
 				isfinite(phi_after)
@@ -2548,7 +2560,7 @@ int a4sqp_core_nonlinear_restoration_step(
 			for(j = 0; j < core.n_var; ++j){
 				x[j] = base_x[j];
 			}
-			if(line_ops->evaluate(ctx,x,view)){
+			if(line_ops->evaluate(ctx,x,view) || view->n_var != n){
 				accepted = 0;
 			}
 			break;
@@ -2557,13 +2569,13 @@ int a4sqp_core_nonlinear_restoration_step(
 
 cleanup:
 	if(!accepted && total_trials > 0){
-		for(i = 0; i < core.n_var; ++i){
+		for(i = 0; i < n; ++i){
 			x[i] = start_x[i];
 		}
-		restore_failed = line_ops->evaluate(ctx,x,view);
+		restore_failed = line_ops->evaluate(ctx,x,view) || view->n_var != n;
 	}else if(accepted){
 		a4sqp_view_get_core(view,&core);
-		for(i = 0; i < core.n_var; ++i){
+		for(i = 0; i < n; ++i){
 			real64 step = x[i] - start_x[i];
 			real64 scaled_step_value = core.var_scale != NULL && core.var_scale[i] != 0.0 ? step / core.var_scale[i] : step;
 			net_step_norm2 += step * step;
