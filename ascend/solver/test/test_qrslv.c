@@ -155,6 +155,10 @@ static void test_fixedbug513_no_simplify(void){
 	test_qrslv("bug513",0);
 }
 
+static void test_inverse_hyperbolic(void){
+	test_qrslv("inverse_hyperbolic",1);
+}
+
 /* http://ascend4.org/b567, sim_destroy crash (seen at r4354 in trunk). */
 static void test_fixedbug567(void){
 	/* this test doesn't use the method abouve, because we don't need to solve */
@@ -403,6 +407,7 @@ static void test_list_refresh(void){
 #define TESTS1(T,X) \
 	T(fixedbug513_no_simplify) \
 	X T(fixedbug513_simplify) \
+	X T(inverse_hyperbolic) \
 	X T(fixedbug567) \
 	X T(fixedbug564) \
 	X T(fixedbug564_repeat) \
