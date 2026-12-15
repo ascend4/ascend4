@@ -15,11 +15,12 @@ MODEL degenlpb;
 			and other phenomena arising in a class of linear programming
 			models", Communications of the ACM 20, pp. 107-112, 1977.
 			SIF input by Ph. Toint, August 1990.
+			https://github.com/ralna/SIF/blob/master/DEGENLPB.SIF
 		}
 		'problem_origin' SELF {
-			This degenerate linear program currently reaches feasibility in
-			A4SQP but stalls on KKT stationarity. It is a focused regression
-			for active-bound multiplier recovery in linear programs.
+			This degenerate linear program exercises multiplier recovery at
+			active bounds. The self-test checks the objective and all fifteen
+			equality residuals.
 		}
 	END NOTES;
 

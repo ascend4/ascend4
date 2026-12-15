@@ -7,7 +7,6 @@ import argparse
 import csv
 import os
 import pathlib
-import re
 import sys
 from collections import Counter, OrderedDict, defaultdict
 
@@ -41,9 +40,7 @@ OUTCOME_CODES: dict[str, tuple[str, str, str]] = {
     "other_solver_status": ("21", "🔴", "other NLopt/SLSQP status"),
 }
 UNKNOWN_OUTCOME = ("?", "🔴", "unclassified outcome")
-MASTSIF_GITHUB_MIRROR_URL = "https://github.com/optimizers/mastsif-mirror/blob/master"
-MASTSIF_BITBUCKET_URL = "https://bitbucket.org/optrove/sif/src/HEAD"
-MASTSIF_DIR = pathlib.Path(os.environ.get("MASTSIF", "/home/john/MASTSIF"))
+SIF_SOURCE_URL = "https://github.com/ralna/SIF/blob/master"
 
 OBJECTIVE_CLASS_LABELS = {
     "C": "constant objective",
@@ -138,13 +135,6 @@ def markdown_link(label: str, target: str) -> str:
     return f"[{markdown_cell(label)}]({target})"
 
 
-def source_view_url(url: str) -> str:
-    """Prefer browser-friendly source URLs over direct raw download URLs."""
-    if "bitbucket.org/optrove/sif/raw/HEAD/" in url:
-        return url.replace("/raw/HEAD/", "/src/HEAD/")
-    return url
-
-
 def markdown_table(headers: list[str], rows: list[list[object]]) -> str:
     lines = [
         "| " + " | ".join(markdown_cell(header) for header in headers) + " |",
@@ -174,6 +164,7 @@ def profile_summary(rows: list[dict[str, str]], profile_order: list[str]) -> lis
                 first_nonempty(items, "hessian"),
                 first_nonempty(items, "kkt_convergence"),
                 first_nonempty(items, "acceptable_iter"),
+                first_nonempty(items, "lsq_linear_solver"),
                 profile_polish_mode_label(items),
                 total,
                 pass_count,
@@ -280,46 +271,15 @@ def local_a4c_map() -> dict[str, pathlib.Path]:
     return models
 
 
-def mastsif_source_links() -> dict[str, str]:
-    """Read the local MASTSIF index and map problem names to source URLs.
-
-    The local MASTSIF checkout is the file source used by SIFDecode/CUTEst.
-    Some locally available problems are newer than the GitHub mastsif-mirror
-    snapshot, so blindly linking to that mirror creates dead links.  The
-    MASTSIF index records the upstream `optrove/sif` URL for each SIF file;
-    use that when available and fall back to the GitHub mirror only when the
-    local index is absent.
-    """
-    index = MASTSIF_DIR / "mastsif.html"
-    links: dict[str, str] = {}
-    if not index.exists():
-        return links
-    pattern = re.compile(
-        r"<b>\s*([^<\s]+)\s*</b>.*?href=\"([^\"]+\.SIF)\"",
-        re.IGNORECASE | re.DOTALL,
-    )
-    text = index.read_text(encoding="utf-8", errors="replace")
-    for problem, url in pattern.findall(text):
-        links[problem.upper()] = source_view_url(url)
-    return links
-
-
-def problem_sif_url(problem: str, sif_links: dict[str, str]) -> str:
-    problem_key = problem.upper()
-    if problem_key in sif_links:
-        return sif_links[problem_key]
-    if (MASTSIF_DIR / f"{problem}.SIF").exists():
-        return f"{MASTSIF_BITBUCKET_URL}/{problem}.SIF"
-    return f"{MASTSIF_GITHUB_MIRROR_URL}/{problem}.SIF"
-
-
-def problem_label(problem: str, a4c_models: dict[str, pathlib.Path], sif_links: dict[str, str]) -> str:
-    sif_link = markdown_link(problem, problem_sif_url(problem, sif_links))
+def problem_label(
+    problem: str, a4c_models: dict[str, pathlib.Path], report_dir: pathlib.Path
+) -> str:
+    sif_link = markdown_link(problem, f"{SIF_SOURCE_URL}/{problem.upper()}.SIF")
     a4c_path = a4c_models.get(problem.upper())
     if a4c_path is None:
         return sif_link
-    rel_path = a4c_path.relative_to(repo_root())
-    return f"{sif_link} {markdown_link('(a4c)', str(rel_path))}"
+    model_path = pathlib.Path(os.path.relpath(a4c_path, report_dir)).as_posix()
+    return f"{sif_link} {markdown_link('(a4c)', model_path)}"
 
 
 def problem_category(classification: str) -> str:
@@ -378,6 +338,7 @@ def problem_matrix(
     profile_order: list[str],
     problem_order: list[str],
     problem_metadata: dict[str, dict[str, str]],
+    report_dir: pathlib.Path,
 ) -> list[list[object]]:
     by_problem_profile: dict[tuple[str, str], dict[str, str]] = {}
     problem_meta: OrderedDict[str, dict[str, str]] = OrderedDict()
@@ -391,14 +352,13 @@ def problem_matrix(
                 meta[key] = row[key]
 
     a4c_models = local_a4c_map()
-    sif_links = mastsif_source_links()
 
     matrix: list[list[object]] = []
     for problem in problem_order:
         meta = problem_lookup_metadata(problem, problem_metadata, problem_meta)
         category = problem_category(meta.get("classification", ""))
         values: list[object] = [
-            problem_label(problem, a4c_models, sif_links),
+            problem_label(problem, a4c_models, report_dir),
             category,
             meta.get("classification", ""),
             meta.get("n", ""),
@@ -440,9 +400,11 @@ def category_summary(
         meta = problem_lookup_metadata(problem, problem_metadata, problem_meta)
         categories.setdefault(problem_category(meta.get("classification", "")), []).append(problem)
 
+    groups = [("Total", "All categories", problem_order)]
+    groups.extend((category, category_description(category), problems) for category, problems in categories.items())
     summary: list[list[object]] = []
-    for category, problems in categories.items():
-        values: list[object] = [category, category_description(category), len(problems)]
+    for category, description, problems in groups:
+        values: list[object] = [category, description, len(problems)]
         for profile in profile_order:
             profile_rows = [
                 by_problem_profile[(problem, profile)]
@@ -504,6 +466,7 @@ def build_report(args: argparse.Namespace, rows: list[dict[str, str]]) -> str:
         "Hessian",
         "KKT",
         "Acceptable iter",
+        "LSQ linear",
         "RG polish",
         "Total",
         "Pass",
@@ -516,6 +479,7 @@ def build_report(args: argparse.Namespace, rows: list[dict[str, str]]) -> str:
     ]
     matrix_profile_headers = [profile_label(rows, profile) for profile in profile_order]
     matrix_headers = ["Problem", "Cat", "Class", "n", "m", *matrix_profile_headers]
+    matrix = problem_matrix(rows, profile_order, problem_order, problem_metadata, pathlib.Path(args.out).parent)
 
     parts = [
         "# CUTEst Solver Progress",
@@ -551,7 +515,7 @@ def build_report(args: argparse.Namespace, rows: list[dict[str, str]]) -> str:
 		"",
         "Matrix profile headers are shortened to solver/Hessian labels; full profile settings are listed in the summary table.",
         "",
-        markdown_table(matrix_headers, problem_matrix(rows, profile_order, problem_order, problem_metadata)),
+        markdown_table(matrix_headers, matrix),
         "",
         "## Outcome Key",
         "",

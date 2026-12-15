@@ -1,0 +1,129 @@
+REQUIRE "system.a4l";
+REQUIRE "atoms.a4l";
+
+UNITS
+	MVAr = {MW};
+END UNITS;
+
+(* Polar AC optimal power flow in the SIF variables. A case supplies bus,
+   generator and branch tables. The case also sets the voltage and power bases. *)
+MODEL acop_polar;
+	buses, generators, lines IS_A set OF integer_constant;
+	bus_fields, gen_fields, branch_fields, ends IS_A set OF symbol_constant;
+	bus_fields :== ['gii','minus_bii','p_rhs','q_rhs','vmin','vmax','v0','angle0'];
+	gen_fields :== ['linear','hessian','pmin','pmax','qmin','qmax','p0','q0'];
+	branch_fields :== ['g','b_p','minus_b_q','from4','cosine','sine','to4','limit2'];
+	ends :== ['from','to'];
+	bus[buses][bus_fields], gen[generators][gen_fields],
+		branch[lines][branch_fields] IS_A factor_constant;
+	endpoint[lines][ends], gen_bus[generators] IS_A integer_constant;
+
+	vbase, pbase, qbase IS_A real_constant;
+	reference_cost IS_A factor_constant;
+	M[buses] IS_A solver_var;
+	A[buses] IS_A angle;
+	P[generators], Q[generators] IS_A solver_var;
+
+	(* QUADRATIC in SIF supplies the diagonal of the Hessian. *)
+	obj: MINIMIZE SUM[gen[k]['linear']*(P[k]/pbase)
+		+ 0.5*gen[k]['hessian']*(P[k]/pbase)^2 | k IN generators];
+
+	FOR i IN buses CREATE
+		incident[i], local_gen[i] IS_A set OF integer_constant;
+		incident[i] :== [e IN lines | (endpoint[e]['from'] == i) OR (endpoint[e]['to'] == i)];
+		local_gen[i] :== [k IN generators | gen_bus[k] == i];
+		FOR e IN incident[i] CREATE
+			other[i][e] IS_A integer_constant;
+			other[i][e] :== endpoint[e]['from'] + endpoint[e]['to'] - i;
+			Vj[i][e] ALIASES M[other[i][e]];
+			Aj[i][e] ALIASES A[other[i][e]];
+		END FOR;
+
+		(* The SIF rounds B independently in the two balance rows. *)
+		RP[i]: bus[i]['gii']*(M[i]/vbase)^2
+			+ SUM[(M[i]/vbase)*(Vj[i][e]/vbase)
+				*(branch[e]['g']*cos(A[i]-Aj[i][e])
+				+ branch[e]['b_p']*sin(A[i]-Aj[i][e])) | e IN incident[i]]
+			- SUM[P[k]/pbase | k IN local_gen[i]] = bus[i]['p_rhs'];
+		IP[i]: bus[i]['minus_bii']*(M[i]/vbase)^2
+			+ SUM[(M[i]/vbase)*(Vj[i][e]/vbase)
+				*(branch[e]['g']*sin(A[i]-Aj[i][e])
+				+ branch[e]['minus_b_q']*cos(A[i]-Aj[i][e])) | e IN incident[i]]
+			- SUM[Q[k]/qbase | k IN local_gen[i]] = bus[i]['q_rhs'];
+	END FOR;
+
+	quartic[ends], opposite[ends] IS_A symbol_constant;
+	quartic['from'] :== 'from4';
+	quartic['to'] :== 'to4';
+	opposite['from'] :== 'to';
+	opposite['to'] :== 'from';
+	FOR e IN lines CREATE
+		(* Squared apparent power at each terminal. Reversing the terminal
+		   swaps the two voltage coefficients and the angle difference. *)
+		FOR d IN ends CREATE
+			near_bus[e][d] ALIASES endpoint[e][d];
+			far_bus[e][d] ALIASES endpoint[e][opposite[d]];
+			Vi[e][d] ALIASES M[near_bus[e][d]];
+			Vk[e][d] ALIASES M[far_bus[e][d]];
+			Ai[e][d] ALIASES A[near_bus[e][d]];
+			Ak[e][d] ALIASES A[far_bus[e][d]];
+			thermal[e][d]: branch[e][quartic[d]]*(Vi[e][d]/vbase)^4
+				+ (Vi[e][d]/vbase)^3*(Vk[e][d]/vbase)
+				  *(branch[e]['cosine']*cos(Ai[e][d]-Ak[e][d])
+				  + branch[e]['sine']*sin(Ai[e][d]-Ak[e][d]))
+				+ branch[e][quartic[opposite[d]]]*((Vi[e][d]/vbase)*(Vk[e][d]/vbase))^2
+				<= branch[e]['limit2'];
+		END FOR;
+	END FOR;
+METHODS
+METHOD bound_self;
+	FOR i IN buses DO
+		M[i].lower_bound := bus[i]['vmin']*vbase;
+		M[i].upper_bound := bus[i]['vmax']*vbase;
+	END FOR;
+	FOR k IN generators DO
+		P[k].lower_bound := gen[k]['pmin']*pbase;
+		P[k].upper_bound := gen[k]['pmax']*pbase;
+		Q[k].lower_bound := gen[k]['qmin']*qbase;
+		Q[k].upper_bound := gen[k]['qmax']*qbase;
+	END FOR;
+END bound_self;
+METHOD scale_self;
+	FOR i IN buses DO
+		M[i].nominal := vbase;
+		A[i].nominal := 1{rad};
+	END FOR;
+	FOR k IN generators DO
+		P[k].nominal := pbase;
+		Q[k].nominal := qbase;
+	END FOR;
+END scale_self;
+METHOD default_self;
+	FOR i IN buses DO
+		M[i] := bus[i]['v0']*vbase;
+		A[i] := bus[i]['angle0']*1{rad};
+	END FOR;
+	FOR k IN generators DO
+		P[k] := gen[k]['p0']*pbase;
+		Q[k] := gen[k]['q0']*qbase;
+	END FOR;
+END default_self;
+METHOD on_load_test;
+	RUN bound_self;
+	RUN scale_self;
+	RUN default_self;
+END on_load_test;
+METHOD self_test;
+	FOR i IN buses DO
+		ASSERT SATISFIED(RP[i],1e-5);
+		ASSERT SATISFIED(IP[i],1e-5);
+	END FOR;
+	FOR e IN lines DO
+		FOR d IN ends DO
+			ASSERT SATISFIED(thermal[e][d],1e-5);
+		END FOR;
+	END FOR;
+	ASSERT abs(SUM[gen[k]['linear']*(P[k]/pbase)
+		+ 0.5*gen[k]['hessian']*(P[k]/pbase)^2 | k IN generators] - reference_cost) < 0.001;
+END self_test;
+END acop_polar;

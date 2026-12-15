@@ -1,0 +1,57 @@
+REQUIRE "system.a4l";
+REQUIRE "atoms.a4l";
+(* Flow formulation shared by the Dallas water distribution cases.
+   Positive flow runs from the first endpoint to the second. Pipe flows
+   can reverse, and the case supplies the operating bounds on each pump. *)
+MODEL dallas_water_network;
+	nodes, arcs, pumps, pipes, supplies IS_A set OF integer_constant;
+	ends, flow_fields, pipe_fields, pump_fields IS_A set OF symbol_constant;
+	ends :== ['from','to'];
+	flow_fields :== ['lower','upper','start'];
+	pipe_fields :== ['length','diameter','roughness'];
+	pump_fields :== ['c1','c2'];
+	endpoint[arcs][ends] IS_A integer_constant;
+	data[arcs][flow_fields], demand[nodes], pipe[pipes][pipe_fields],
+		pump[pumps][pump_fields], supply_cost[supplies] IS_A factor_constant;
+	flow[arcs] IS_A factor;
+
+	(* Net inflow equals demand. Create every balance, including the dependent total. *)
+	incoming[nodes], outgoing[nodes] IS_A set OF integer_constant;
+	FOR n IN nodes CREATE
+		incoming[n] :== [a IN arcs | endpoint[a]['to'] == n];
+		outgoing[n] :== [a IN arcs | endpoint[a]['from'] == n];
+		balance[n]: SUM[flow[a] | a IN incoming[n]]
+			- SUM[flow[a] | a IN outgoing[n]] = demand[n];
+	END FOR;
+
+	(* SIFdecode's Fortran promotes the single-precision literals
+	   2.85, 1.85, 4.87 and 0.85 in the pipe energy to double. *)
+	resistance[pipes] IS_A factor_constant;
+	FOR a IN pipes CREATE
+		resistance[a] :== (850559.0 / 2.8499999046325684) * pipe[a]['length']
+			/ pipe[a]['roughness']^1.850000023841858
+			/ pipe[a]['diameter']^4.869999885559082;
+	END FOR;
+
+	(* The 1e-24 under the fractional power keeps ASCEND's logarithmic
+	   power derivative finite at zero flow. The energy and its slope are
+	   both zero there. The flow scale of the smoothing is 1e-12. *)
+	(* Integrated elliptic pump head. The Dallas SIF pump upper bounds lie
+	   strictly below sqrt(c1), inside the domain of this expression. *)
+	obj: MINIMIZE SUM[resistance[a] * sqr(flow[a])
+		* (sqr(flow[a]) + 1e-24)^0.42500001192092896 | a IN pipes]
+		- 0.5 * SUM[flow[a] * sqrt(pump[a]['c2'] * (pump[a]['c1'] - sqr(flow[a])))
+			+ pump[a]['c1'] * sqrt(pump[a]['c2'])
+				* arcsin(flow[a]/sqrt(pump[a]['c1'])) / 1{rad} | a IN pumps]
+		+ SUM[supply_cost[a] * flow[a] | a IN supplies];
+
+METHODS
+METHOD on_load_test;
+	FOR a IN arcs DO
+		flow[a].lower_bound := data[a]['lower'];
+		flow[a].upper_bound := data[a]['upper'];
+		flow[a] := data[a]['start'];
+	END FOR;
+END on_load_test;
+
+END dallas_water_network;

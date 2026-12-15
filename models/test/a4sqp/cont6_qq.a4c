@@ -95,8 +95,7 @@ MODEL cont6_qq;
 		'description' SELF {
 			Reduced ASCEND translation of the CUTEr/SIF benchmark
 			CONT6-QQ. The original SIF uses n = 100 by default; this
-			benchmark uses n = 8 so that it remains practical as an A4SQP
-			regression.
+			model uses n = 8, with 49 interior control variables.
 
 			Faithful reduced-grid equivalent:
 			    minimize h^2 * sum f[i,j] * (f[i,j] - 0.8*u[i,j])
@@ -116,6 +115,7 @@ MODEL cont6_qq;
 			Optimality Conditions for Semilinear Elliptic and Parabolic
 			Control Problems", 2000.
 			SIF input by Nick Gould, September 2000.
+			https://github.com/ralna/SIF/blob/master/CONT6-QQ.SIF
 		}
 		'problem_origin' SELF {
 			This is a PDE-constrained optimal control benchmark. The

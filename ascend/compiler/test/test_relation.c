@@ -16,6 +16,7 @@
 #include <ascend/compiler/instquery.h>
 #include <ascend/compiler/parentchild.h>
 #include <ascend/compiler/mathinst.h>
+#include <ascend/compiler/atomvalue.h>
 #include <ascend/compiler/relation.h>
 #include <ascend/compiler/relation_util.h>
 #include <ascend/compiler/relation_io.h>
@@ -194,6 +195,39 @@ static void test_relation4(void){
 	Asc_CompilerDestroy();
 }
 
+static void test_hessian_vector(void){
+	struct Instance *sim = load_model("relation4");
+	struct Instance *eq = ChildByChar(GetSimulationRoot(sim),AddSymbol("eq1"));
+	CU_ASSERT_PTR_NOT_NULL_FATAL(eq);
+	const struct relation *r = GetInstanceRelationOnly(eq);
+	CU_ASSERT_FATAL(r && NumberVariables(r) == 4);
+	/* S - x1*x2*x3 has zero diagonal and mixed partials -x3, -x2, -x1. */
+	const double point[] = {0.,2.,3.,5.};
+	const double direction[] = {7.,2.,-1.,0.5};
+	const double expected[] = {0.,3.5,-11.,-4.};
+	const double zero[4] = {0};
+	for(int i = 0; i < 4; ++i)SetRealAtomValue(RelationVariable(r,i+1),point[i],0);
+	for(int safe = 0; safe < 2; ++safe){
+		double residual, product[4];
+		enum safe_err err = safe_ok;
+		enum safe_err *status = safe ? &err : NULL;
+		Element *tape = safe ? RelationEvaluateResidualGradientRevSafe(r,&residual,NULL,1,status)
+			: RelationEvaluateResidualGradientRev(r,&residual,NULL,1);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(tape);
+		CU_ASSERT_EQUAL(RelationEvaluateHessianVector(r,tape,direction,product,status),0);
+		for(int i = 0; i < 4; ++i)CU_ASSERT_DOUBLE_EQUAL(product[i],expected[i],1e-12);
+		/* A second seed must clear the previous directional derivatives. */
+		CU_ASSERT_EQUAL(RelationEvaluateHessianVector(r,tape,zero,product,status),0);
+		for(int i = 0; i < 4; ++i)CU_ASSERT_EQUAL(product[i],0.);
+		CU_ASSERT_EQUAL(err,safe_ok);
+		CU_ASSERT_NOT_EQUAL(RelationEvaluateHessianVector(r,tape,NULL,product,status),0);
+		CU_ASSERT_NOT_EQUAL(RelationEvaluateHessianVector(r,NULL,direction,product,status),0);
+		RelationFreeADTape(tape);
+	}
+	sim_destroy(sim);
+	Asc_CompilerDestroy();
+}
+
 static void test_relation5(void){
 	struct Instance *sim = load_model("relation5");
 	struct Instance *root = GetSimulationRoot(sim);
@@ -308,6 +342,7 @@ static void test_relation_sum_var(void){
 	    T(relation2) \
 	    T(relation3) \
 	    T(relation4) \
+	    T(hessian_vector) \
 	    T(relation5) \
 	    T(relation_sum_var)
 

@@ -1,0 +1,190 @@
+# A4SQP banded Hessian benchmark
+
+This Linux benchmark isolates the cost of solving a problem with a narrow
+positive definite Hessian through the C callback API. Each variable has
+bounds of ±10. With `d[i] = x[i] - 1`, the objective is
+
+    sum(i=0..n-1, d[i]^2/2 + d[i]^4/4)
+      + sum(i=1..n-1, (x[i] - x[i-1])^2/2).
+
+The unique minimizer is the all-ones vector. The callback splits the
+off-diagonal coefficients between the two triangles to exercise duplicate
+handling. The default start repeats 0, 0.1, 0.2. The optional `stationary`
+argument starts at the solution to isolate setup and convergence checks.
+
+## Running it
+
+From the repository root with HiGHS available, build the core and driver.
+Adjust the library paths if HiGHS is installed elsewhere.
+
+```sh
+export LD_LIBRARY_PATH="$PWD/solvers/a4sqp:$HOME/.local/lib:${LD_LIBRARY_PATH:-}"
+export OPENBLAS_NUM_THREADS=1
+scons -j4 HIGHS_PREFIX="$HOME/.local" solvers/a4sqp/liba4sqp.so
+gcc -O2 -Wall -Wextra solvers/a4sqp/benchmarks/chain.c \
+    -Lsolvers/a4sqp -la4sqp -lm -o /tmp/a4sqp-chain
+(
+    ulimit -v 512000
+    /tmp/a4sqp-chain 4096 stationary
+    for n in 1024 2048 16384 50000; do
+        /tmp/a4sqp-chain "$n"
+    done
+)
+```
+
+The driver uses `EXACT_OBJ` and `kkt_convergence=1`, leaving recovery
+enabled. Each process reports CPU time inside `A4SqpSolve` and its own peak
+resident memory. For comparisons, run the same binary with the other core
+library directory first on `LD_LIBRARY_PATH`. Use only the first three
+sizes in the table with the old library to avoid large dense allocations.
+
+## Local measurements
+
+Single runs with GCC -O2, Linux x86-64. Times depend on machine load.
+The 4,096-variable stationary runs took zero iterations. All other runs
+took four iterations and reached a KKT residual of 6.22e-8. Both versions
+returned identical hexadecimal objectives for every common case.
+
+| Variables and start | CPU seconds at 586aad50 | Banded CPU seconds | Peak KiB at 586aad50 | Banded peak KiB |
+|---|---:|---:|---:|---:|
+| 4,096 stationary | 0.093 | 0.00039 | 268,416 | 6,272 |
+| 1,024 | 2.49 | 0.00085 | 38,512 | 6,144 |
+| 2,048 | 23.53 | 0.00165 | 100,476 | 6,528 |
+| 16,384 | — | 0.016 | — | 11,584 |
+| 50,000 | — | 0.055 | — | 24,264 |
+
+## Scope
+
+The solver estimates bandwidth from the scaled entries at every evaluation.
+It uses the compact representation when the lower bandwidth including the
+diagonal is at most one quarter of the dimension and unshifted Cholesky
+passes the usual pivot test. For width `w`, factorization uses O(nw) space
+and O(nw²) arithmetic. This chain has width two and its Newton steps fit
+the bounds, so it also exercises the direct QP shortcut.
+
+Each deferred backup BFGS update costs two n-vectors. If a backup is needed
+or the next pair would exceed half a dense matrix, A4SQP replays the pairs
+in order into a dense model. Wide or indefinite Hessians, some curvature
+corrections and ordinary BFGS still use dense storage. Constraint projection
+can also fill in. Variable ordering matters. A sparse matrix with distant
+couplings can have a large bandwidth.
+
+The CUnit cases `solver_a4sqp.a4sqp_banded_exact` and
+`solver_a4sqp.a4sqp_projection_basis` check numerical behavior separately
+from timing. The first case also forces an indefinite step and checks the
+replayed secant slope before exact Newton resumes.
+
+## Native ASCEND comparison
+
+[The native chain](native_chain.a4c) uses the same objective with a uniform
+start of 0.1. Run it from the repository root after building both ASCEND and
+the solver. Change `n` in the model to try another dimension.
+
+```sh
+./a4 run solvers/a4sqp/benchmarks/native_chain.a4c
+./a4 cutest compiler_relation.hessian_vector solver_a4sqp.a4sqp_native_sparse_hessian solver_a4sqp.a4sqp_sparse_hessian_assembly
+```
+
+The [native structure pass](../asc_a4sqp_hessian.c) reads the compiled
+postfix expressions once per solve. Addition preserves pairs already
+identified inside its operands. Multiplication adds cross pairs, division
+also couples denominator variables, and functions and powers conservatively
+couple their inputs. All diagonals remain present, including for linear
+terms. The solver never uses numerical zeros to eliminate structural entries.
+Unsupported patterns and nearly full triangles use dense packing. The
+pattern cannot make second derivatives available for unsupported relations.
+
+The adapter builds one reverse AD tape per contributing relation at each
+Hessian evaluation. It reuses the tape for successive directions and
+releases it before returning. With one direction per row, storage on
+this chain grows linearly but differentiation work remains quadratic.
+
+### Local checks against 091fca40
+
+Elapsed seconds from presolve to solver return, with the least-squares
+presolve disabled. These are single local runs of the native model using
+ascpy. To separate allocation tracing overhead from differentiation cost,
+the reverse AD translation unit used the ordinary allocator in all three
+builds. The rest of this ASCEND build had memory debugging enabled. The
+middle column of timings includes caching the variable column map per
+relation evaluation. All three builds took four steps with matching
+nonzero Hessian entries and final values.
+
+| Variables | Full entries | Sparse entries | Baseline (s) | Sparse and mapped (s) | With tape reuse (s) |
+|---|---:|---:|---:|---:|---:|
+| 512 | 131,328 | 1,023 | 1.51 | 1.00 | 0.27 |
+| 1,024 | 524,800 | 2,047 | 7.95 | 4.07 | 1.08 |
+
+A separate regression comparison ran both exact modes on 32 native
+models with `try_lsq=OFF`. All 64 runs matched on solver convergence
+status, final model audit and the sequence of hashes of nonzero Hessian
+coordinates and values across 5,766 evaluations. Both versions reported
+convergence on 50 runs. The table shows how many entries the callback
+declared per evaluation, including potential zeros.
+
+| Model | Full lower triangle | Exact objective | Exact Lagrangian |
+|---|---:|---:|---:|
+| CONT6_QQ | 8,001 | 175 | 175 |
+| AIRPORT | 3,570 | 1,806 | 1,806 |
+| DALLASS | 1,081 | 46 | 46 |
+| DISC2 | 406 | 28 | 48 |
+| DEMBO7 | 153 | 17 | 36 |
+
+The checked-in ACOPP14 and ACOPP30 models failed to instantiate on this
+build and are excluded. Separate tests with expanded topology used the
+same 15-iteration limit per attempt for both builds. The objective and
+Lagrangian patterns respectively used 38 and 132 entries out of 741 on
+ACOPP14, and 72 and 266 out of 2,628 on ACOPP30. These checks compare
+derivatives and endpoints independently of whether an optimum was reached.
+
+### Hessian colouring experiment against 354da451
+
+The native adapter greedily colours the symmetric sparsity graph once per
+solve. Columns that share a structural row must have different colours.
+For each colour, seed its variables with one and the rest with zero.
+Each component of the resulting Hessian-vector product then contains at
+most one contribution. On the chain, columns 1, 4, 7, … can share a seed,
+as can 2, 5, 8, … and 3, 6, 9, …. Three sweeps recover the entire matrix.
+The compiler supplies the product on a retained tape. The solver handles
+colouring, fixed variables and assembly.
+
+The prototype uses the combined pattern for the selected Hessian mode.
+It skips small or dense graphs and bounds the work of visiting neighbours
+of neighbours. Each relation needs at least eight incidences and at least
+twice as many incidences as colours. Small relations can therefore still
+use individual rows within a coloured Lagrangian. Products are buffered
+until recovery succeeds so a failed sweep can retry with individual rows.
+Correct recovery relies on the symbolic pattern including every possible
+nonzero. A missing pair could alias another entry of the same colour.
+
+Local medians of three runs per build, in milliseconds from presolve
+through solver return. The last two columns time just the Hessian value
+callbacks summed over a solve. Both builds used the allocator settings
+described above, `EXACT_OBJ` and `try_lsq=OFF`. Timings include the cost
+of setting up the graph in the solve columns. Each chain solve evaluated
+four Hessians and DALLASS evaluated 18.
+
+| Model | Sweeps per Hessian | Solve, rows | Solve, colours | Hessian, rows | Hessian, colours |
+|---|---:|---:|---:|---:|---:|
+| Chain 128 | 128 → 3 | 16.9 | 2.55 | 14.8 | 0.71 |
+| Chain 512 | 512 → 3 | 257 | 9.26 | 251 | 3.14 |
+| Chain 1,024 | 1,024 → 3 | 1,067 | 17.5 | 1,055 | 6.12 |
+| Chain 2,048 | 2,048 → 3 | 4,502 | 36.4 | 4,474 | 13.1 |
+| DALLASS | 46 → 1 | 59.4 | 44.0 | 11.2 | 0.91 |
+
+The chain favours this method because one long, sparse objective dominates
+the solve. Across the same 64 native runs as above, 12 used colouring.
+The total dropped from 122,546 row sweeps to 77,198 row sweeps and 1,876
+products. Sweep costs vary with expression length. CONT6_QQ in exact
+objective mode alone accounted for 37,440 of the 43,472 sweeps saved.
+In a separate CONT6_QQ run limited to ten iterations per attempt,
+Hessian time fell from 4.74 ms to 0.49 ms, while total time stayed near
+1.25 seconds. Other work dominated.
+
+All 5,766 Hessian callback hashes, final audits and convergence flags
+matched. Additional 64-variable checks took one sweep for a diagonal
+objective and seven for an 8 by 8 grid. A star, a dense objective and
+the two expanded ACOPP models retained individual rows. Twelve generated
+32-variable models with shuffled incidence order, fixed coefficients
+and mixed nonlinear terms matched in both exact modes over five iterations
+per attempt. These short runs checked derivative recovery and endpoints.

@@ -9,7 +9,7 @@ EXTRAINCLUDES += -I$(ASCEND_ROOT)
 
 include $(CUTEST)/src/makedefs/definitions
 
-$(PACKAGE) = $(OBJ)/$(package)_main.o $(OBJ)/a4sqp_cutest_lsq.o
+$(PACKAGE) = $(OBJ)/$(package)_main.o $(OBJ)/a4sqp_cutest_lsq.o $(OBJ)/a4sqp_cutest_discover.o
 
 include $(CUTEST)/src/makedefs/instructions
 

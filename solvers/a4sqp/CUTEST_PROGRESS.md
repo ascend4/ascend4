@@ -65,95 +65,95 @@ Matrix profile headers are shortened to solver/Hessian labels; full profile sett
 
 | Problem | Cat | Class | n | m | IPOPT L-BFGS | IPOPT Exact | A4SQP BFGS | A4SQP Obj | A4SQP Lagr |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [BA-L1LS](https://bitbucket.org/optrove/sif/src/HEAD/BA-L1LS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟢1 | 🟢1 | 🟠4L | 🟠4L | 🟠4L |
-| [BA-L1SPLS](https://bitbucket.org/optrove/sif/src/HEAD/BA-L1SPLS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [BARD](https://bitbucket.org/optrove/sif/src/HEAD/BARD.SIF) | SU | SUR2-AN-3-0 | 3 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [BEALE](https://bitbucket.org/optrove/sif/src/HEAD/BEALE.SIF) | SU | SUR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [BENNETT5LS](https://bitbucket.org/optrove/sif/src/HEAD/BENNETT5LS.SIF) | SU | SUR2-MN-3-0 | 3 | 0 | 🟠3 | 🟠3 | 🟢1 | 🟢1 | 🟢1 |
-| [BIGGS6](https://bitbucket.org/optrove/sif/src/HEAD/BIGGS6.SIF) | SU | SUR2-AN-6-0 | 6 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [BOX3](https://bitbucket.org/optrove/sif/src/HEAD/BOX3.SIF) | SU | SUR2-AN-3-0 | 3 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [BOXBODLS](https://bitbucket.org/optrove/sif/src/HEAD/BOXBODLS.SIF) | SU | SUR2-MN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [BROWNBS](https://bitbucket.org/optrove/sif/src/HEAD/BROWNBS.SIF) [(a4c)](models/test/a4sqp/brownbs.a4c) | SU | SUR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [BROWNDEN](https://bitbucket.org/optrove/sif/src/HEAD/BROWNDEN.SIF) [(a4c)](models/test/a4sqp/brownden.a4c) | SU | SUR2-AN-4-0 | 4 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢2 |
-| [CERI651ALS](https://bitbucket.org/optrove/sif/src/HEAD/CERI651ALS.SIF) [(a4c)](models/test/a4sqp/ceri651als.a4c) | SU | SUR2-MN-7-0 | 7 | 0 | 🔴15 | 🟠3 | 🔴7 | 🔴7 | 🔴7 |
-| [CERI651BLS](https://bitbucket.org/optrove/sif/src/HEAD/CERI651BLS.SIF) | SU | SUR2-MN-7-0 | 7 | 0 | 🟢1 | 🟠3 | 🔴7 | 🔴7 | 🔴7 |
-| [CERI651CLS](https://bitbucket.org/optrove/sif/src/HEAD/CERI651CLS.SIF) | SU | SUR2-MN-7-0 | 7 | 0 | 🔴15 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [CERI651DLS](https://bitbucket.org/optrove/sif/src/HEAD/CERI651DLS.SIF) | SU | SUR2-MN-7-0 | 7 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [CERI651ELS](https://bitbucket.org/optrove/sif/src/HEAD/CERI651ELS.SIF) | SU | SUR2-MN-7-0 | 7 | 0 | 🟢1 | 🟢1 | 🔴7 | 🔴7 | 🔴7 |
-| [AKIVA](https://bitbucket.org/optrove/sif/src/HEAD/AKIVA.SIF) [(a4c)](models/test/a4sqp/akiva.a4c) | OU | OUR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢2 |
-| [ALLINITU](https://bitbucket.org/optrove/sif/src/HEAD/ALLINITU.SIF) | OU | OUR2-AY-4-0 | 4 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 |
-| [BRKMCC](https://bitbucket.org/optrove/sif/src/HEAD/BRKMCC.SIF) | OU | OUR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 |
-| [AIRCRFTB](https://bitbucket.org/optrove/sif/src/HEAD/AIRCRFTB.SIF) | SX | SXR2-RN-8-0 | 8 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [BIGGS3](https://bitbucket.org/optrove/sif/src/HEAD/BIGGS3.SIF) | SX | SXR2-AN-6-0 | 6 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [BIGGS5](https://bitbucket.org/optrove/sif/src/HEAD/BIGGS5.SIF) | SX | SXR2-AN-6-0 | 6 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [BOX2](https://bitbucket.org/optrove/sif/src/HEAD/BOX2.SIF) | SX | SXR2-AN-3-0 | 3 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [DECONVU](https://bitbucket.org/optrove/sif/src/HEAD/DECONVU.SIF) | SX | SXR2-MN-61-0 | 63 | 0 | 🟠3 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [MINSURF](https://bitbucket.org/optrove/sif/src/HEAD/MINSURF.SIF) | OX | OXR2-MY-64-0 | 64 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [3PK](https://bitbucket.org/optrove/sif/src/HEAD/3PK.SIF) | SB | SBR2-MN-30-0 | 30 | 0 | 🟠3 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [DECONVB](https://bitbucket.org/optrove/sif/src/HEAD/DECONVB.SIF) | SB | SBR2-MN-61-0 | 63 | 0 | 🟠3 | 🟠3 | 🟢2 | 🟢1 | 🟢1 |
-| [DEVGLA1B](https://bitbucket.org/optrove/sif/src/HEAD/DEVGLA1B.SIF) | SB | SBR2-MN-4-0 | 4 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [DEVGLA2B](https://bitbucket.org/optrove/sif/src/HEAD/DEVGLA2B.SIF) | SB | SBR2-MN-5-0 | 5 | 0 | 🟢1 | 🟢1 | 🔴9 | 🟢1 | 🟢1 |
-| [EGGCRATEB](https://bitbucket.org/optrove/sif/src/HEAD/EGGCRATEB.SIF) | SB | SBR2-MN-4-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [ELATVIDUB](https://bitbucket.org/optrove/sif/src/HEAD/ELATVIDUB.SIF) | SB | SBR2-MN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
-| [ALLINIT](https://bitbucket.org/optrove/sif/src/HEAD/ALLINIT.SIF) | OB | OBR2-AY-4-0 | 4 | 0 | 🟢1 | 🟢1 | 🔴9 | 🟢1 | 🟢1 |
-| [BRANIN](https://bitbucket.org/optrove/sif/src/HEAD/BRANIN.SIF) | OB | OBR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [CAMEL6](https://bitbucket.org/optrove/sif/src/HEAD/CAMEL6.SIF) | OB | OBR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [DGOSPEC](https://bitbucket.org/optrove/sif/src/HEAD/DGOSPEC.SIF) [(a4c)](models/test/a4sqp/dgospec.a4c) | OB | OBR2-AN-3-0 | 3 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [EG1](https://bitbucket.org/optrove/sif/src/HEAD/EG1.SIF) | OB | OBR2-AY-3-0 | 3 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🟢2 |
-| [BQP1VAR](https://bitbucket.org/optrove/sif/src/HEAD/BQP1VAR.SIF) [(a4c)](models/test/a4sqp/bqp1var.a4c) | QB | QBR2-AN-1-0 | 1 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [BQPGABIM](https://bitbucket.org/optrove/sif/src/HEAD/BQPGABIM.SIF) | QB | QBR2-AN-50-0 | 50 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 |
-| [BQPGASIM](https://bitbucket.org/optrove/sif/src/HEAD/BQPGASIM.SIF) | QB | QBR2-AN-50-0 | 50 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 |
-| [ANTWERP](https://bitbucket.org/optrove/sif/src/HEAD/ANTWERP.SIF) | SL | SLR2-RN-27-8 | 27 | 10 | 🟠3 | 🟢2 | 🔴7 | 🔴7 | 🔴7 |
-| [BT3](https://bitbucket.org/optrove/sif/src/HEAD/BT3.SIF) | SL | SLR2-AY-5-3 | 5 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [AVION2](https://bitbucket.org/optrove/sif/src/HEAD/AVION2.SIF) | OL | OLR2-RN-49-15 | 49 | 15 | 🟠3 | 🟠3 | 🔴7 | 🔴7 | 🔴7 |
-| [EQC](https://bitbucket.org/optrove/sif/src/HEAD/EQC.SIF) | OL | OLR2-MY-9-3 | 9 | 3 | 🟢2 | 🔴15 | 🟢1 | 🟢1 | 🟢1 |
-| [EXPFITA](https://bitbucket.org/optrove/sif/src/HEAD/EXPFITA.SIF) | OL | OLR2-AN-5-22 | 5 | 22 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [AVGASA](https://bitbucket.org/optrove/sif/src/HEAD/AVGASA.SIF) [(a4c)](models/test/a4sqp/avgasa.a4c) | QL | QLR2-AN-8-10 | 8 | 10 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢2 |
-| [AVGASB](https://bitbucket.org/optrove/sif/src/HEAD/AVGASB.SIF) [(a4c)](models/test/a4sqp/avgasb.a4c) | QL | QLR2-AN-8-10 | 8 | 10 | 🟢1 | 🟢1 | 🔴7 | 🟢2 | 🟢2 |
-| [BIGGSC4](https://bitbucket.org/optrove/sif/src/HEAD/BIGGSC4.SIF) | QL | QLR2-AN-4-7 | 4 | 7 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [DUAL1](https://bitbucket.org/optrove/sif/src/HEAD/DUAL1.SIF) | QL | QLR2-MN-85-1 | 85 | 1 | 🟠3 | 🟢1 | 🔴7 | 🟢2 | 🟢2 |
-| [DUAL2](https://bitbucket.org/optrove/sif/src/HEAD/DUAL2.SIF) | QL | QLR2-MN-96-1 | 96 | 1 | 🟢1 | 🟢1 | 🔴7 | 🟢2 | 🟢2 |
-| [DUAL4](https://bitbucket.org/optrove/sif/src/HEAD/DUAL4.SIF) | QL | QLR2-MN-75-1 | 75 | 1 | 🟢1 | 🟢1 | 🔴7 | 🟢2 | 🟢2 |
-| [DEGENLPA](https://bitbucket.org/optrove/sif/src/HEAD/DEGENLPA.SIF) | LL | LLR2-AN-20-15 | 20 | 15 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [DEGENLPB](https://bitbucket.org/optrove/sif/src/HEAD/DEGENLPB.SIF) [(a4c)](models/test/a4sqp/degenlpb.a4c) | LL | LLR2-AN-20-15 | 20 | 15 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [EXTRASIM](https://bitbucket.org/optrove/sif/src/HEAD/EXTRASIM.SIF) | LL | LLR2-AN-2-1 | 2 | 1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [AIRPORT](https://bitbucket.org/optrove/sif/src/HEAD/AIRPORT.SIF) | SQ | SQR2-MN-84-42 | 84 | 42 | 🟢1 | 🟢1 | 🔴8 | 🔴8 | 🟢1 |
-| [DECONVC](https://bitbucket.org/optrove/sif/src/HEAD/DECONVC.SIF) | SQ | SQR2-MN-61-1 | 63 | 1 | 🟠3 | 🟢1 | 🔴7 | 🔴7 | 🔴7 |
-| [BT7](https://bitbucket.org/optrove/sif/src/HEAD/BT7.SIF) | OQ | OQR2-AN-5-3 | 5 | 3 | 🟢1 | 🟢1 | 🔴8 | 🔴8 | 🟢1 |
-| [BT1](https://bitbucket.org/optrove/sif/src/HEAD/BT1.SIF) | QQ | QQR2-AN-2-1 | 2 | 1 | 🟢1 | 🟢1 | 🔴7 | 🔴7 | 🟢1 |
-| [BT12](https://bitbucket.org/optrove/sif/src/HEAD/BT12.SIF) | QQ | QQR2-AN-5-3 | 5 | 3 | 🟢1 | 🟢1 | 🟢1 | 🔴12 | 🟢1 |
-| [BT2](https://bitbucket.org/optrove/sif/src/HEAD/BT2.SIF) [(a4c)](models/test/a4sqp/bt2.a4c) | QQ | QQR2-AY-3-1 | 3 | 1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [BT4](https://bitbucket.org/optrove/sif/src/HEAD/BT4.SIF) [(a4c)](models/test/a4sqp/bt4.a4c) | QQ | QQR2-AN-3-2 | 3 | 2 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🟢1 |
-| [BT5](https://bitbucket.org/optrove/sif/src/HEAD/BT5.SIF) [(a4c)](models/test/a4sqp/bt5.a4c) | QQ | QQR2-AN-3-2 | 3 | 2 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🟢1 |
-| [BT8](https://bitbucket.org/optrove/sif/src/HEAD/BT8.SIF) [(a4c)](models/test/a4sqp/bt8.a4c) | QQ | QQR2-AN-5-2 | 5 | 2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [BT13](https://bitbucket.org/optrove/sif/src/HEAD/BT13.SIF) [(a4c)](models/test/a4sqp/bt13.a4c) | LQ | LQR2-AY-5-1 | 5 | 1 | 🟢2 | 🟢1 | 🔴12 | 🔴12 | 🔴12 |
-| [BYRDSPHR](https://bitbucket.org/optrove/sif/src/HEAD/BYRDSPHR.SIF) | LQ | LQR2-AN-3-2 | 3 | 2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [CONGIGMZ](https://bitbucket.org/optrove/sif/src/HEAD/CONGIGMZ.SIF) | LQ | LQR2-AN-3-5 | 3 | 5 | 🟢1 | 🟢1 | 🟢1 | 🔴12 | 🟢1 |
-| [DEMYMALO](https://bitbucket.org/optrove/sif/src/HEAD/DEMYMALO.SIF) | LQ | LQR2-AN-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [DISC2](https://bitbucket.org/optrove/sif/src/HEAD/DISC2.SIF) | LQ | LQR2-MY-29-23 | 29 | 23 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🔴12 |
-| [DALLASS](https://bitbucket.org/optrove/sif/src/HEAD/DALLASS.SIF) | ON | ONR2-MN-46-31 | 46 | 31 | 🟠3 | 🟢1 | 🔴7 | 🔴7 | 🔴7 |
-| [LSNNODOC](https://bitbucket.org/optrove/sif/src/HEAD/LSNNODOC.SIF) [(a4c)](models/test/a4sqp/lsnnodoc.a4c) | ON | ONR2-AY-5-4 | 5 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [SPANHYD](https://bitbucket.org/optrove/sif/src/HEAD/SPANHYD.SIF) | ON | ONR2-RN-97-33 | 97 | 33 | 🟢2 | 🟢2 | 🔴7 | 🔴12 | 🔴12 |
-| [WATER](https://bitbucket.org/optrove/sif/src/HEAD/WATER.SIF) | ON | ONR2-MN-31-10 | 31 | 10 | 🟢1 | 🟢1 | 🔴12 | 🔴15 | 🔴12 |
-| [LINSPANH](https://bitbucket.org/optrove/sif/src/HEAD/LINSPANH.SIF) | LN | LNR2-MN-97-33 | 97 | 33 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [ALLINITA](https://bitbucket.org/optrove/sif/src/HEAD/ALLINITA.SIF) | OO | OOR2-AY-4-4 | 4 | 4 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢1 |
-| [ALLINITC](https://bitbucket.org/optrove/sif/src/HEAD/ALLINITC.SIF) | OO | OOR2-AY-4-1 | 4 | 1 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢2 |
-| [ALSOTAME](https://bitbucket.org/optrove/sif/src/HEAD/ALSOTAME.SIF) [(a4c)](models/test/a4sqp/alsotame.a4c) | OO | OOR2-AN-2-1 | 2 | 1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [BATCH](https://bitbucket.org/optrove/sif/src/HEAD/BATCH.SIF) | OO | OOR2-AN-46-73 | 48 | 73 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🔴12 |
-| [BT11](https://bitbucket.org/optrove/sif/src/HEAD/BT11.SIF) | OO | OOR2-AY-5-3 | 5 | 3 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢1 |
-| [BT6](https://bitbucket.org/optrove/sif/src/HEAD/BT6.SIF) | OO | OOR2-AY-5-2 | 5 | 2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [CRESC4](https://bitbucket.org/optrove/sif/src/HEAD/CRESC4.SIF) | OO | OOR2-MY-6-8 | 6 | 8 | 🟢1 | 🟠3 | 🔴9 | 🔴9 | 🔴9 |
-| [CRESC50](https://bitbucket.org/optrove/sif/src/HEAD/CRESC50.SIF) | OO | OOR2-MY-6-100 | 6 | 100 | 🔴8 | 🟢1 | 🔴9 | 🔴9 | 🔴9 |
-| [ACOPP14](https://bitbucket.org/optrove/sif/src/HEAD/ACOPP14.SIF) [(a4c)](models/test/a4sqp/acopp14.a4c) | QO | QOR2-AY-38-68 | 38 | 68 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🔴12 |
-| [ACOPR14](https://bitbucket.org/optrove/sif/src/HEAD/ACOPR14.SIF) | QO | QOR2-AN-38-82 | 38 | 82 | 🔴15 | 🟢1 | 🔴7 | 🔴12 | 🔴12 |
-| [BURKEHAN](https://bitbucket.org/optrove/sif/src/HEAD/BURKEHAN.SIF) | QO | QOR2-AN-1-1 | 1 | 1 | 🔴15 | 🔴15 | 🔴9 | 🔴9 | 🔴9 |
-| [BT10](https://bitbucket.org/optrove/sif/src/HEAD/BT10.SIF) [(a4c)](models/test/a4sqp/bt10.a4c) | LO | LOR2-AN-2-2 | 2 | 2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [BT9](https://bitbucket.org/optrove/sif/src/HEAD/BT9.SIF) | LO | LOR2-AN-4-2 | 4 | 2 | 🟢1 | 🟢1 | 🔴12 | 🔴8 | 🟢1 |
-| [CANTILVR](https://bitbucket.org/optrove/sif/src/HEAD/CANTILVR.SIF) [(a4c)](models/test/a4sqp/cantilvr.a4c) | LO | LOR2-MN-5-1 | 5 | 1 | 🟢1 | 🟢1 | 🔴9 | 🔴9 | 🔴9 |
-| [CB2](https://bitbucket.org/optrove/sif/src/HEAD/CB2.SIF) [(a4c)](models/test/a4sqp/cb2.a4c) | LO | LOR2-AN-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🟢1 |
-| [CB3](https://bitbucket.org/optrove/sif/src/HEAD/CB3.SIF) [(a4c)](models/test/a4sqp/cb3.a4c) | LO | LOR2-AN-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [CHACONN1](https://bitbucket.org/optrove/sif/src/HEAD/CHACONN1.SIF) | LO | LOR2-AY-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🔴8 | 🔴8 | 🟢1 |
-| [CHACONN2](https://bitbucket.org/optrove/sif/src/HEAD/CHACONN2.SIF) | LO | LOR2-AY-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [BA-L1LS](https://github.com/ralna/SIF/blob/master/BA-L1LS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟢1 | 🟢1 | 🟠4L | 🟠4L | 🟠4L |
+| [BA-L1SPLS](https://github.com/ralna/SIF/blob/master/BA-L1SPLS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [BARD](https://github.com/ralna/SIF/blob/master/BARD.SIF) | SU | SUR2-AN-3-0 | 3 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [BEALE](https://github.com/ralna/SIF/blob/master/BEALE.SIF) | SU | SUR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [BENNETT5LS](https://github.com/ralna/SIF/blob/master/BENNETT5LS.SIF) | SU | SUR2-MN-3-0 | 3 | 0 | 🟠3 | 🟠3 | 🟢1 | 🟢1 | 🟢1 |
+| [BIGGS6](https://github.com/ralna/SIF/blob/master/BIGGS6.SIF) | SU | SUR2-AN-6-0 | 6 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [BOX3](https://github.com/ralna/SIF/blob/master/BOX3.SIF) | SU | SUR2-AN-3-0 | 3 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [BOXBODLS](https://github.com/ralna/SIF/blob/master/BOXBODLS.SIF) | SU | SUR2-MN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [BROWNBS](https://github.com/ralna/SIF/blob/master/BROWNBS.SIF) [(a4c)](models/test/a4sqp/brownbs.a4c) | SU | SUR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [BROWNDEN](https://github.com/ralna/SIF/blob/master/BROWNDEN.SIF) [(a4c)](models/test/a4sqp/brownden.a4c) | SU | SUR2-AN-4-0 | 4 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢2 |
+| [CERI651ALS](https://github.com/ralna/SIF/blob/master/CERI651ALS.SIF) [(a4c)](models/test/a4sqp/ceri651als.a4c) | SU | SUR2-MN-7-0 | 7 | 0 | 🔴15 | 🟠3 | 🔴7 | 🔴7 | 🔴7 |
+| [CERI651BLS](https://github.com/ralna/SIF/blob/master/CERI651BLS.SIF) | SU | SUR2-MN-7-0 | 7 | 0 | 🟢1 | 🟠3 | 🔴7 | 🔴7 | 🔴7 |
+| [CERI651CLS](https://github.com/ralna/SIF/blob/master/CERI651CLS.SIF) | SU | SUR2-MN-7-0 | 7 | 0 | 🔴15 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [CERI651DLS](https://github.com/ralna/SIF/blob/master/CERI651DLS.SIF) | SU | SUR2-MN-7-0 | 7 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [CERI651ELS](https://github.com/ralna/SIF/blob/master/CERI651ELS.SIF) | SU | SUR2-MN-7-0 | 7 | 0 | 🟢1 | 🟢1 | 🔴7 | 🔴7 | 🔴7 |
+| [AKIVA](https://github.com/ralna/SIF/blob/master/AKIVA.SIF) [(a4c)](models/test/a4sqp/akiva.a4c) | OU | OUR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢2 |
+| [ALLINITU](https://github.com/ralna/SIF/blob/master/ALLINITU.SIF) | OU | OUR2-AY-4-0 | 4 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 |
+| [BRKMCC](https://github.com/ralna/SIF/blob/master/BRKMCC.SIF) | OU | OUR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 |
+| [AIRCRFTB](https://github.com/ralna/SIF/blob/master/AIRCRFTB.SIF) | SX | SXR2-RN-8-0 | 8 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [BIGGS3](https://github.com/ralna/SIF/blob/master/BIGGS3.SIF) | SX | SXR2-AN-6-0 | 6 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [BIGGS5](https://github.com/ralna/SIF/blob/master/BIGGS5.SIF) | SX | SXR2-AN-6-0 | 6 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [BOX2](https://github.com/ralna/SIF/blob/master/BOX2.SIF) | SX | SXR2-AN-3-0 | 3 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [DECONVU](https://github.com/ralna/SIF/blob/master/DECONVU.SIF) | SX | SXR2-MN-61-0 | 63 | 0 | 🟠3 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [MINSURF](https://github.com/ralna/SIF/blob/master/MINSURF.SIF) | OX | OXR2-MY-64-0 | 64 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [3PK](https://github.com/ralna/SIF/blob/master/3PK.SIF) | SB | SBR2-MN-30-0 | 30 | 0 | 🟠3 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [DECONVB](https://github.com/ralna/SIF/blob/master/DECONVB.SIF) | SB | SBR2-MN-61-0 | 63 | 0 | 🟠3 | 🟠3 | 🟢2 | 🟢1 | 🟢1 |
+| [DEVGLA1B](https://github.com/ralna/SIF/blob/master/DEVGLA1B.SIF) | SB | SBR2-MN-4-0 | 4 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [DEVGLA2B](https://github.com/ralna/SIF/blob/master/DEVGLA2B.SIF) | SB | SBR2-MN-5-0 | 5 | 0 | 🟢1 | 🟢1 | 🔴9 | 🟢1 | 🟢1 |
+| [EGGCRATEB](https://github.com/ralna/SIF/blob/master/EGGCRATEB.SIF) | SB | SBR2-MN-4-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [ELATVIDUB](https://github.com/ralna/SIF/blob/master/ELATVIDUB.SIF) | SB | SBR2-MN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1L | 🟢1L | 🟢1L |
+| [ALLINIT](https://github.com/ralna/SIF/blob/master/ALLINIT.SIF) | OB | OBR2-AY-4-0 | 4 | 0 | 🟢1 | 🟢1 | 🔴9 | 🟢1 | 🟢1 |
+| [BRANIN](https://github.com/ralna/SIF/blob/master/BRANIN.SIF) | OB | OBR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [CAMEL6](https://github.com/ralna/SIF/blob/master/CAMEL6.SIF) | OB | OBR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [DGOSPEC](https://github.com/ralna/SIF/blob/master/DGOSPEC.SIF) [(a4c)](models/test/a4sqp/dgospec.a4c) | OB | OBR2-AN-3-0 | 3 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [EG1](https://github.com/ralna/SIF/blob/master/EG1.SIF) | OB | OBR2-AY-3-0 | 3 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🟢2 |
+| [BQP1VAR](https://github.com/ralna/SIF/blob/master/BQP1VAR.SIF) [(a4c)](models/test/a4sqp/bqp1var.a4c) | QB | QBR2-AN-1-0 | 1 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [BQPGABIM](https://github.com/ralna/SIF/blob/master/BQPGABIM.SIF) | QB | QBR2-AN-50-0 | 50 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 |
+| [BQPGASIM](https://github.com/ralna/SIF/blob/master/BQPGASIM.SIF) | QB | QBR2-AN-50-0 | 50 | 0 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 |
+| [ANTWERP](https://github.com/ralna/SIF/blob/master/ANTWERP.SIF) | SL | SLR2-RN-27-8 | 27 | 10 | 🟠3 | 🟢2 | 🔴7 | 🔴7 | 🔴7 |
+| [BT3](https://github.com/ralna/SIF/blob/master/BT3.SIF) | SL | SLR2-AY-5-3 | 5 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [AVION2](https://github.com/ralna/SIF/blob/master/AVION2.SIF) | OL | OLR2-RN-49-15 | 49 | 15 | 🟠3 | 🟠3 | 🔴7 | 🔴7 | 🔴7 |
+| [EQC](https://github.com/ralna/SIF/blob/master/EQC.SIF) | OL | OLR2-MY-9-3 | 9 | 3 | 🟢2 | 🔴15 | 🟢1 | 🟢1 | 🟢1 |
+| [EXPFITA](https://github.com/ralna/SIF/blob/master/EXPFITA.SIF) | OL | OLR2-AN-5-22 | 5 | 22 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [AVGASA](https://github.com/ralna/SIF/blob/master/AVGASA.SIF) [(a4c)](models/test/a4sqp/avgasa.a4c) | QL | QLR2-AN-8-10 | 8 | 10 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢2 |
+| [AVGASB](https://github.com/ralna/SIF/blob/master/AVGASB.SIF) [(a4c)](models/test/a4sqp/avgasb.a4c) | QL | QLR2-AN-8-10 | 8 | 10 | 🟢1 | 🟢1 | 🔴7 | 🟢2 | 🟢2 |
+| [BIGGSC4](https://github.com/ralna/SIF/blob/master/BIGGSC4.SIF) | QL | QLR2-AN-4-7 | 4 | 7 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [DUAL1](https://github.com/ralna/SIF/blob/master/DUAL1.SIF) | QL | QLR2-MN-85-1 | 85 | 1 | 🟠3 | 🟢1 | 🔴7 | 🟢2 | 🟢2 |
+| [DUAL2](https://github.com/ralna/SIF/blob/master/DUAL2.SIF) | QL | QLR2-MN-96-1 | 96 | 1 | 🟢1 | 🟢1 | 🔴7 | 🟢2 | 🟢2 |
+| [DUAL4](https://github.com/ralna/SIF/blob/master/DUAL4.SIF) | QL | QLR2-MN-75-1 | 75 | 1 | 🟢1 | 🟢1 | 🔴7 | 🟢2 | 🟢2 |
+| [DEGENLPA](https://github.com/ralna/SIF/blob/master/DEGENLPA.SIF) | LL | LLR2-AN-20-15 | 20 | 15 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [DEGENLPB](https://github.com/ralna/SIF/blob/master/DEGENLPB.SIF) [(a4c)](models/test/a4sqp/degenlpb.a4c) | LL | LLR2-AN-20-15 | 20 | 15 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [EXTRASIM](https://github.com/ralna/SIF/blob/master/EXTRASIM.SIF) | LL | LLR2-AN-2-1 | 2 | 1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [AIRPORT](https://github.com/ralna/SIF/blob/master/AIRPORT.SIF) | SQ | SQR2-MN-84-42 | 84 | 42 | 🟢1 | 🟢1 | 🔴8 | 🔴8 | 🟢1 |
+| [DECONVC](https://github.com/ralna/SIF/blob/master/DECONVC.SIF) | SQ | SQR2-MN-61-1 | 63 | 1 | 🟠3 | 🟢1 | 🔴7 | 🔴7 | 🔴7 |
+| [BT7](https://github.com/ralna/SIF/blob/master/BT7.SIF) | OQ | OQR2-AN-5-3 | 5 | 3 | 🟢1 | 🟢1 | 🔴8 | 🔴8 | 🟢1 |
+| [BT1](https://github.com/ralna/SIF/blob/master/BT1.SIF) | QQ | QQR2-AN-2-1 | 2 | 1 | 🟢1 | 🟢1 | 🔴7 | 🔴7 | 🟢1 |
+| [BT12](https://github.com/ralna/SIF/blob/master/BT12.SIF) | QQ | QQR2-AN-5-3 | 5 | 3 | 🟢1 | 🟢1 | 🟢1 | 🔴12 | 🟢1 |
+| [BT2](https://github.com/ralna/SIF/blob/master/BT2.SIF) [(a4c)](models/test/a4sqp/bt2.a4c) | QQ | QQR2-AY-3-1 | 3 | 1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [BT4](https://github.com/ralna/SIF/blob/master/BT4.SIF) [(a4c)](models/test/a4sqp/bt4.a4c) | QQ | QQR2-AN-3-2 | 3 | 2 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🟢1 |
+| [BT5](https://github.com/ralna/SIF/blob/master/BT5.SIF) [(a4c)](models/test/a4sqp/bt5.a4c) | QQ | QQR2-AN-3-2 | 3 | 2 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🟢1 |
+| [BT8](https://github.com/ralna/SIF/blob/master/BT8.SIF) [(a4c)](models/test/a4sqp/bt8.a4c) | QQ | QQR2-AN-5-2 | 5 | 2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [BT13](https://github.com/ralna/SIF/blob/master/BT13.SIF) [(a4c)](models/test/a4sqp/bt13.a4c) | LQ | LQR2-AY-5-1 | 5 | 1 | 🟢2 | 🟢1 | 🔴12 | 🔴12 | 🔴12 |
+| [BYRDSPHR](https://github.com/ralna/SIF/blob/master/BYRDSPHR.SIF) | LQ | LQR2-AN-3-2 | 3 | 2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [CONGIGMZ](https://github.com/ralna/SIF/blob/master/CONGIGMZ.SIF) | LQ | LQR2-AN-3-5 | 3 | 5 | 🟢1 | 🟢1 | 🟢1 | 🔴12 | 🟢1 |
+| [DEMYMALO](https://github.com/ralna/SIF/blob/master/DEMYMALO.SIF) | LQ | LQR2-AN-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [DISC2](https://github.com/ralna/SIF/blob/master/DISC2.SIF) | LQ | LQR2-MY-29-23 | 29 | 23 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🔴12 |
+| [DALLASS](https://github.com/ralna/SIF/blob/master/DALLASS.SIF) | ON | ONR2-MN-46-31 | 46 | 31 | 🟠3 | 🟢1 | 🔴7 | 🔴7 | 🔴7 |
+| [LSNNODOC](https://github.com/ralna/SIF/blob/master/LSNNODOC.SIF) [(a4c)](models/test/a4sqp/lsnnodoc.a4c) | ON | ONR2-AY-5-4 | 5 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [SPANHYD](https://github.com/ralna/SIF/blob/master/SPANHYD.SIF) | ON | ONR2-RN-97-33 | 97 | 33 | 🟢2 | 🟢2 | 🔴7 | 🔴12 | 🔴12 |
+| [WATER](https://github.com/ralna/SIF/blob/master/WATER.SIF) | ON | ONR2-MN-31-10 | 31 | 10 | 🟢1 | 🟢1 | 🔴12 | 🔴15 | 🔴12 |
+| [LINSPANH](https://github.com/ralna/SIF/blob/master/LINSPANH.SIF) | LN | LNR2-MN-97-33 | 97 | 33 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [ALLINITA](https://github.com/ralna/SIF/blob/master/ALLINITA.SIF) | OO | OOR2-AY-4-4 | 4 | 4 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢1 |
+| [ALLINITC](https://github.com/ralna/SIF/blob/master/ALLINITC.SIF) | OO | OOR2-AY-4-1 | 4 | 1 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢2 |
+| [ALSOTAME](https://github.com/ralna/SIF/blob/master/ALSOTAME.SIF) [(a4c)](models/test/a4sqp/alsotame.a4c) | OO | OOR2-AN-2-1 | 2 | 1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [BATCH](https://github.com/ralna/SIF/blob/master/BATCH.SIF) | OO | OOR2-AN-46-73 | 48 | 73 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🔴12 |
+| [BT11](https://github.com/ralna/SIF/blob/master/BT11.SIF) | OO | OOR2-AY-5-3 | 5 | 3 | 🟢1 | 🟢1 | 🟢2 | 🟢2 | 🟢1 |
+| [BT6](https://github.com/ralna/SIF/blob/master/BT6.SIF) | OO | OOR2-AY-5-2 | 5 | 2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [CRESC4](https://github.com/ralna/SIF/blob/master/CRESC4.SIF) | OO | OOR2-MY-6-8 | 6 | 8 | 🟢1 | 🟠3 | 🔴9 | 🔴9 | 🔴9 |
+| [CRESC50](https://github.com/ralna/SIF/blob/master/CRESC50.SIF) | OO | OOR2-MY-6-100 | 6 | 100 | 🔴8 | 🟢1 | 🔴9 | 🔴9 | 🔴9 |
+| [ACOPP14](https://github.com/ralna/SIF/blob/master/ACOPP14.SIF) [(a4c)](models/test/a4sqp/acopp14.a4c) | QO | QOR2-AY-38-68 | 38 | 68 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🔴12 |
+| [ACOPR14](https://github.com/ralna/SIF/blob/master/ACOPR14.SIF) | QO | QOR2-AN-38-82 | 38 | 82 | 🔴15 | 🟢1 | 🔴7 | 🔴12 | 🔴12 |
+| [BURKEHAN](https://github.com/ralna/SIF/blob/master/BURKEHAN.SIF) | QO | QOR2-AN-1-1 | 1 | 1 | 🔴15 | 🔴15 | 🔴9 | 🔴9 | 🔴9 |
+| [BT10](https://github.com/ralna/SIF/blob/master/BT10.SIF) [(a4c)](models/test/a4sqp/bt10.a4c) | LO | LOR2-AN-2-2 | 2 | 2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [BT9](https://github.com/ralna/SIF/blob/master/BT9.SIF) | LO | LOR2-AN-4-2 | 4 | 2 | 🟢1 | 🟢1 | 🔴12 | 🔴8 | 🟢1 |
+| [CANTILVR](https://github.com/ralna/SIF/blob/master/CANTILVR.SIF) [(a4c)](models/test/a4sqp/cantilvr.a4c) | LO | LOR2-MN-5-1 | 5 | 1 | 🟢1 | 🟢1 | 🔴9 | 🔴9 | 🔴9 |
+| [CB2](https://github.com/ralna/SIF/blob/master/CB2.SIF) [(a4c)](models/test/a4sqp/cb2.a4c) | LO | LOR2-AN-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🔴12 | 🔴12 | 🟢1 |
+| [CB3](https://github.com/ralna/SIF/blob/master/CB3.SIF) [(a4c)](models/test/a4sqp/cb3.a4c) | LO | LOR2-AN-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [CHACONN1](https://github.com/ralna/SIF/blob/master/CHACONN1.SIF) | LO | LOR2-AY-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🔴8 | 🔴8 | 🟢1 |
+| [CHACONN2](https://github.com/ralna/SIF/blob/master/CHACONN2.SIF) | LO | LOR2-AY-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 
 ## Outcome Key
 

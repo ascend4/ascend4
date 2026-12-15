@@ -143,7 +143,6 @@ struct A4SqpCoreStepOptions {
 	real64 trust_tiny_radius_factor;
 	real64 elastic_penalty;
 	real64 feas_tol;
-	real64 merit_tol;
 	struct A4SqpCoreRestorationOptions restoration;
 	struct A4SqpCoreRestorationState *restoration_state;
 };
@@ -168,8 +167,6 @@ struct A4SqpCoreStepOps {
 	void (*after_qp_solve)(void *ctx, const struct A4SqpQp *qp, int restoration);
 };
 
-int a4sqp_core_is_lower_inf(real64 value);
-int a4sqp_core_is_upper_inf(real64 value);
 real64 a4sqp_core_violation(
 	const struct A4SqpCoreView *view,
 	real64 *max_violation,
@@ -283,6 +280,7 @@ A4SQP_CORE_EXPORT int a4sqp_core_rel_stats(
 );
 real64 a4sqp_core_qp_elastic_sum(const struct A4SqpQp *qp);
 real64 a4sqp_core_qp_elastic_max(const struct A4SqpQp *qp);
+void a4sqp_core_restoration_force_entry(struct A4SqpCoreRestorationState *state, real64 max_violation);
 A4SQP_CORE_EXPORT void a4sqp_core_restoration_state_init(struct A4SqpCoreRestorationState *state);
 enum A4SqpRowActivity a4sqp_core_row_activity_for_view(
 	const struct A4SqpCoreView *view,
@@ -296,6 +294,8 @@ A4SQP_CORE_EXPORT enum A4SqpRowActivity a4sqp_core_row_activity(
 	real64 active_tol,
 	real64 near_tol
 );
+int a4sqp_core_convergence_satisfied(const struct A4SqpConvergencePolicy *policy,
+	int n_rel, real64 maxvio, real64 pg);
 int a4sqp_core_has_converged_for_view(
 	const struct A4SqpCoreView *view,
 	const struct A4SqpConvergencePolicy *policy,
@@ -320,6 +320,7 @@ int a4sqp_core_line_search_vector(
 	int has_objective,
 	struct A4SqpLineSearchResult *result
 );
+/* Zero accepts a step, one retains the start, negative means its evaluation failed. */
 A4SQP_CORE_EXPORT int a4sqp_core_nonlinear_restoration_step(
 	struct A4SqpView *view,
 	const struct A4SqpLineSearchOptions *line_options,
@@ -329,6 +330,19 @@ A4SQP_CORE_EXPORT int a4sqp_core_nonlinear_restoration_step(
 	real64 trust_radius,
 	struct A4SqpLineSearchResult *result
 );
+
+enum A4SqpDenseSolveMode {
+	A4SQP_DENSE_SQP,
+	A4SQP_DENSE_LSQ_NORMAL
+};
+
+/* Pivoted elimination. Overwrites row-major A and replaces b with the
+ * solution on success. Both arrays are scratch on failure. */
+int a4sqp_core_solve_dense_system(real64 *a, real64 *b, int32 n, enum A4SqpDenseSolveMode mode);
+
+/* In-place factorization and solve for a symmetric positive definite matrix. */
+int a4sqp_core_solve_spd_cholesky(real64 *a, real64 *b, int32 n);
+
 A4SQP_CORE_EXPORT enum A4SqpCoreStepStatus a4sqp_core_solve_step(
 	struct A4SqpView *view,
 	struct A4SqpQp *qp,

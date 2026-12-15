@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+#include <ascend/general/ascMalloc.h>
 #include <ascend/general/env.h>
 #include <ascend/general/ospath.h>
 #include <ascend/general/list.h>
@@ -127,7 +128,10 @@ static void test_simple_fail2(){
 }
 
 static void test_simple_fail3(){
+	/* Reporting the conflicting roles of t must release its instance name. */
+	unsigned long before = ascmeminuse();
 	load_and_initialise("test/link/simple.a4c","simple_fail3",BUILDFAIL);
+	CU_ASSERT_EQUAL(ascmeminuse(),before);
 }
 
 /*===========================================================================*/

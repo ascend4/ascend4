@@ -289,8 +289,8 @@ static void test_test1(void){
 	f = LookupFunc("arcsinh");
 	CU_ASSERT(NULL != f);	
 	CU_ASSERT_DOUBLE_EQUAL(FuncEval(f,0),0,EPS);
-	CU_ASSERT_DOUBLE_EQUAL(FuncEval(f,1.),log(1+sqrt(2)),EPS);
-	CU_ASSERT_DOUBLE_EQUAL(FuncEval(f,-1.),log(-1+sqrt(2)),EPS);
+	CU_ASSERT_DOUBLE_EQUAL(FuncEval(f,1.),log1p(sqrt(2)),EPS);
+	CU_ASSERT_DOUBLE_EQUAL(FuncEval(f,-1.),-log1p(sqrt(2)),EPS);
 	CU_ASSERT_DOUBLE_EQUAL(FuncDeriv(f,1),1/sqrt(2),EPS);
 	CU_ASSERT_DOUBLE_EQUAL(FuncDeriv(f,-1),1/sqrt(2),EPS);
 	CU_ASSERT_DOUBLE_EQUAL(FuncDeriv2(f,1),-1./2/sqrt(2),EPS);

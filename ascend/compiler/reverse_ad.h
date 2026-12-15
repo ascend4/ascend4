@@ -114,16 +114,13 @@ typedef struct TapeList_struct{
 
 
 /**
-	This function combines the Residual and Gradient Calculations, since these
-	may be done together at basically the cost of just one.
-	Non-zero return value implies a problem.
+	Evaluate a residual and optionally its gradient in reverse mode.
+	For a second derivative pass, set second_deriv to 1 and retain the
+	returned tape only while the relation and its inputs are unchanged.
+	Release it with RelationFreeADTape, including on evaluation errors.
 
-	This function employs the Reverse Mode of Automatic Differentiation.
-
-	@NOTE This function is a possible source of floating point exceptions
-	and should not be used during compilation.
-
-	@return FIXME
+	@return The caller-owned tape when second_deriv is set or gradient is
+	NULL. Otherwise the tape is freed internally and NULL is returned.
 */
 ASC_DLLSPEC Element* RelationEvaluateResidualGradientRev(CONST struct relation *r,
 		double *residual,
@@ -132,10 +129,8 @@ ASC_DLLSPEC Element* RelationEvaluateResidualGradientRev(CONST struct relation *
 );
 
 /** 
-	Safe-mode evaluation of residual and gradient by Reverse AD.
-	This function does not result in floating point (isnan, isinf) errors.
-
-	@return FIXME
+	Safe variant of RelationEvaluateResidualGradientRev. The same tape
+	ownership rules apply. Check serr before using the result.
 */
 ASC_DLLSPEC Element* RelationEvaluateResidualGradientRevSafe(CONST struct relation *r,
 		double *residual,
@@ -143,6 +138,17 @@ ASC_DLLSPEC Element* RelationEvaluateResidualGradientRevSafe(CONST struct relati
   		int second_deriv,
 		enum safe_err *serr);
 		
+/** Release a reverse AD tape returned by either function above. Accepts NULL. */
+ASC_DLLSPEC void RelationFreeADTape(Element *tape);
+
+/** Compute H * direction on a retained tape for r at its recorded point.
+ * Both arrays have NumberVariables(r) entries in relation incidence order.
+ * The tape remains owned by the caller. For safe evaluation pass a pointer
+ * to a safe_ok status and check it as well as the return code. Pass NULL
+ * for ordinary arithmetic. Returns zero if the sweep ran. */
+ASC_DLLSPEC int RelationEvaluateHessianVector(const struct relation *r, Element *tape,
+		const double *direction, double *product, enum safe_err *serr);
+
 /**------------- Second Derivative Calculations-------------*/
 
 /**

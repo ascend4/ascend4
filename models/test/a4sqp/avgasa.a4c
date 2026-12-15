@@ -8,7 +8,7 @@ MODEL avgasa;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst AVGASA.
-			Known CUTEst/IPOPTC local solution from the current tracking run:
+			CUTEst/IPOPTC reference local solution:
 			    x = [0.08749301, 0.91250691, 0.53627985, 0.46372006,
 			         0.48017368, 0.14959559, 0.60578279, 0.0]
 			    f = -4.63192554522094
@@ -17,6 +17,7 @@ MODEL avgasa;
 			S. Leyffer, SIF input for the AVGas mixed-integer test case,
 			May 1998. The CUTEst NLP benchmark treats integer variables
 			as continuous variables with bounds.
+			https://github.com/ralna/SIF/blob/master/AVGASA.SIF
 		}
 		'problem_origin' SELF {
 			This convex quadratic problem with linear active constraints was

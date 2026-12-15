@@ -21,6 +21,7 @@ MODEL hs3;
 			programming codes", Lecture Notes in Economics and
 			Mathematical Systems 187, Springer-Verlag, Heidelberg, 1981.
 			SIF input by A.R. Conn, March 1990.
+			https://github.com/ralna/SIF/blob/master/HS3.SIF
 		}
 		'problem_origin' SELF {
 			This is a synthetic nonlinear programming benchmark with no

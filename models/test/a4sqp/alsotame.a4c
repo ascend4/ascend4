@@ -8,13 +8,14 @@ MODEL alsotame;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst ALSOTAME.
-			Known CUTEst/IPOPTC objective from the current tracking run:
+			CUTEst/IPOPTC reference objective:
 			    f = 0.08208499864004787
 		}
 		'source' SELF {
 			A. R. Conn, N. Gould and Ph. L. Toint, "The LANCELOT
 			User's Manual", Department of Mathematics, FUNDP, 1991.
 			SIF input by Ph. L. Toint, January 1991.
+			https://github.com/ralna/SIF/blob/master/ALSOTAME.SIF
 		}
 		'problem_origin' SELF {
 			This is a small equality-constrained benchmark with an

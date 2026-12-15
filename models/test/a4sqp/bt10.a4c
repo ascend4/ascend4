@@ -18,12 +18,11 @@ MODEL bt10;
 			in a sequential quadratic programming algorithm", SIAM Journal on
 			Numerical Analysis 26(3), 1989. SIF input by Ph. L. Toint,
 			June 1993.
+			https://github.com/ralna/SIF/blob/master/BT10.SIF
 		}
 		'problem_origin' SELF {
-			This is a synthetic nonconvex equality-constrained NLP.
-			A4SQP solved the corresponding CUTEst problem as a strict
-			success in the broader NLP smoke run, so this model is intended
-			as a compact regression for coupled nonlinear equality handling.
+			The two nonlinear equalities couple the variables. The self-test
+			checks both residuals and the solution (1, 1).
 		}
 	END NOTES;
 

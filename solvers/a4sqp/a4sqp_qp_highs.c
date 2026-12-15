@@ -7,6 +7,7 @@
 #include "a4sqp_qp_highs.h"
 
 #include "a4sqp_view.h"
+#include "a4sqp_hessian.h"
 
 #include <limits.h>
 #include <math.h>
@@ -24,14 +25,6 @@
 # define MSG(...)
 #endif
 
-static int a4sqp_qp_is_lower_inf(real64 value){
-	return value <= A4SQP_NO_LOWER_BOUND / 10.0;
-}
-
-static int a4sqp_qp_is_upper_inf(real64 value){
-	return value >= A4SQP_NO_UPPER_BOUND / 10.0;
-}
-
 static real64 a4sqp_qp_snap_small_bound(real64 value, real64 tol){
 	if(!isfinite(value)){
 		return value;
@@ -43,13 +36,104 @@ static real64 a4sqp_qp_snap_small_bound(real64 value, real64 tol){
 }
 
 static real64 a4sqp_qp_to_highs_bound(real64 value, real64 inf){
-	if(a4sqp_qp_is_lower_inf(value)){
+	if(a4sqp_core_is_lower_inf(value)){
 		return -inf;
 	}
-	if(a4sqp_qp_is_upper_inf(value)){
+	if(a4sqp_core_is_upper_inf(value)){
 		return inf;
 	}
 	return value;
+}
+
+/* Minimize t subject to |grad f + J' lambda| <= t on free variables.
+ * At a variable bound only the feasible one-sided condition is needed.
+ * Inactive rows have zero multipliers. Upper rows have nonnegative
+ * multipliers, lower rows nonpositive, and equalities unrestricted. */
+int a4sqp_qp_fit_stationarity(const struct A4SqpView *view, real64 active_tol,
+		const struct A4SqpQpSolveOptions *options, real64 *solution){
+	int n = view->n_var;
+	int m = view->n_rel;
+	int fitted = 0;
+	void *highs = Highs_create();
+	if(!highs){
+		return 0;
+	}
+	const double inf = Highs_getInfinity(highs);
+	/* Use the same two rows per variable for all columns, including t.
+	 * Sparse callbacks can supply more than n entries in a row. */
+	int capacity = n;
+	for(int row = 0; row < m; ++row){
+		int length = view->jac_row_start[row+1] - view->jac_row_start[row];
+		if(length > capacity) capacity = length;
+	}
+	if(capacity > INT_MAX / 2){
+		Highs_destroy(highs);
+		return 0;
+	}
+	HighsInt *index = A4SQP_NEW_ARRAY(HighsInt,2*capacity);
+	double *values = A4SQP_NEW_ARRAY(double,2*capacity);
+	double *lower = A4SQP_NEW_ARRAY(double,2*n);
+	double *upper = A4SQP_NEW_ARRAY(double,2*n);
+	if(!index || !values || !lower || !upper) goto cleanup;
+	for(int i = 0; i < n; ++i){
+		double x = view->scaled_var_value[i];
+		lower[i] = lower[n+i] = -inf;
+		upper[i] = x <= view->scaled_var_lower[i] + active_tol ? inf : -view->scaled_obj_gradient[i];
+		upper[n+i] = x >= view->scaled_var_upper[i] - active_tol ? inf : view->scaled_obj_gradient[i];
+	}
+	Highs_setBoolOptionValue(highs,"output_flag",0);
+	Highs_setDoubleOptionValue(highs,"primal_feasibility_tolerance",1e-9);
+	Highs_setDoubleOptionValue(highs,"dual_feasibility_tolerance",1e-9);
+	if(options->time_limit > 0) Highs_setDoubleOptionValue(highs,"time_limit",options->time_limit);
+	if(options->iteration_limit > 0){
+		Highs_setIntOptionValue(highs,"simplex_iteration_limit",options->iteration_limit);
+		Highs_setIntOptionValue(highs,"ipm_iteration_limit",options->iteration_limit);
+	}
+	if(Highs_addRows(highs,2*n,lower,upper,0,NULL,NULL,NULL) == kHighsStatusError) goto cleanup;
+	for(int row = 0; row < m; ++row){
+		double value = view->scaled_rel_residual[row];
+		int at_lower = value <= view->scaled_rel_lower[row] + active_tol;
+		int at_upper = value >= view->scaled_rel_upper[row] - active_tol;
+		int equality = view->rel_kind[row] == A4SQP_REL_KIND_EQUALITY;
+		int count = 0;
+		double lower_dual = 0.0, upper_dual = 0.0;
+		if(equality || at_lower != at_upper){
+			lower_dual = equality || at_lower ? -inf : 0.0;
+			upper_dual = equality || at_upper ? inf : 0.0;
+			for(int k = view->jac_row_start[row]; k < view->jac_row_start[row+1]; ++k){
+				int col = view->jac_col_index[k];
+				index[count] = col;
+				values[count++] = view->scaled_jac_value[k];
+				index[count] = n+col;
+				values[count++] = -view->scaled_jac_value[k];
+			}
+		}
+		if(Highs_addCol(highs,0.0,lower_dual,upper_dual,count,index,values) == kHighsStatusError) goto cleanup;
+	}
+	for(int i = 0; i < 2*n; ++i){
+		index[i] = i;
+		values[i] = -1.0;
+	}
+	if(Highs_addCol(highs,1.0,0.0,inf,2*n,index,values) != kHighsStatusError
+		&& Highs_run(highs) != kHighsStatusError
+		&& Highs_getModelStatus(highs) == kHighsModelStatusOptimal
+		&& Highs_getSolution(highs,solution,NULL,NULL,NULL) != kHighsStatusError
+	){
+		fitted = 1;
+	}
+cleanup:
+	A4SQP_FREE(index);
+	A4SQP_FREE(values);
+	A4SQP_FREE(lower);
+	A4SQP_FREE(upper);
+	Highs_destroy(highs);
+	return fitted;
+}
+
+const char *a4sqp_qp_limit_option(int model_status){
+	if(model_status == kHighsModelStatusTimeLimit) return "qp_time_limit";
+	if(model_status == kHighsModelStatusIterationLimit) return "qp_iteration_limit";
+	return NULL;
 }
 
 void a4sqp_qp_init(struct A4SqpQp *qp){
@@ -145,6 +229,17 @@ static void a4sqp_qp_init_col_metadata(struct A4SqpQp *qp){
 	}
 }
 
+/* Both the row-compressed Jacobian and column-compressed Hessian must
+ * describe exactly the storage reserved for them. */
+static int a4sqp_qp_valid_offsets(const int32 *start, int32 count, int32 nnz){
+	if(count == 0) return nnz == 0;
+	if(!start || start[0] != 0 || start[count] != nnz) return 0;
+	for(int32 i = 0; i < count; ++i){
+		if(start[i] > start[i+1]) return 0;
+	}
+	return 1;
+}
+
 static int a4sqp_qp_fill_matrix(const struct A4SqpCoreView *view, struct A4SqpQp *qp){
 	int32 r;
 	int32 k;
@@ -152,6 +247,10 @@ static int a4sqp_qp_fill_matrix(const struct A4SqpCoreView *view, struct A4SqpQp
 	int32 *counts;
 	int32 *next;
 
+	if(!a4sqp_qp_valid_offsets(view->jac_row_start,view->n_rel,view->jac_nnz)
+		|| (view->jac_nnz && (!view->jac_col_index || !view->scaled_jac_value))){
+		return 1;
+	}
 	counts = A4SQP_NEW_ARRAY_OR_NULL(int32,qp->num_col);
 	next = A4SQP_NEW_ARRAY_OR_NULL(int32,qp->num_col);
 	if(counts == NULL || next == NULL){
@@ -162,13 +261,16 @@ static int a4sqp_qp_fill_matrix(const struct A4SqpCoreView *view, struct A4SqpQp
 	for(c = 0; c < qp->num_col; ++c){
 		counts[c] = 0;
 	}
-	for(r = 0; r < view->n_rel; ++r){
-		for(k = view->jac_row_start[r]; k < view->jac_row_start[r + 1]; ++k){
-			c = view->jac_col_index != NULL ? view->jac_col_index[k] : -1;
-			if(c >= 0){
-				++counts[c];
-			}
+	for(k = 0; k < view->jac_nnz; ++k){
+		c = view->jac_col_index[k];
+		if(c < 0 || c >= view->n_var || !isfinite(view->scaled_jac_value[k])){
+			A4SQP_FREE(counts);
+			A4SQP_FREE(next);
+			return 1;
 		}
+		++counts[c];
+	}
+	for(r = 0; r < view->n_rel; ++r){
 		++counts[view->n_var + 2 * r];
 		++counts[view->n_var + 2 * r + 1];
 	}
@@ -181,12 +283,10 @@ static int a4sqp_qp_fill_matrix(const struct A4SqpCoreView *view, struct A4SqpQp
 
 	for(r = 0; r < view->n_rel; ++r){
 		for(k = view->jac_row_start[r]; k < view->jac_row_start[r + 1]; ++k){
-			c = view->jac_col_index != NULL ? view->jac_col_index[k] : -1;
-			if(c >= 0){
-				int32 pos = next[c]++;
-				qp->a_index[pos] = r;
-				qp->a_value[pos] = view->scaled_jac_value[k];
-			}
+			c = view->jac_col_index[k];
+			int32 pos = next[c]++;
+			qp->a_index[pos] = r;
+			qp->a_value[pos] = view->scaled_jac_value[k];
 		}
 		c = view->n_var + 2 * r;
 		qp->a_index[next[c]] = r;
@@ -207,23 +307,20 @@ static int32 a4sqp_qp_count_hessian_nz(const struct A4SqpCoreView *view, const s
 	int32 col;
 	int32 row;
 	int32 nnz = 0;
-	if(view == NULL){
-		return 0;
-	}
-	if(
-		step_hess != NULL
-		&& step_hess->is_sparse
-		&& step_hess->start != NULL
-		&& step_hess->index != NULL
-		&& step_hess->value != NULL
-	){
+	if(!step_hess || (!step_hess->is_sparse && !step_hess->dense))return view->n_var;
+	if(step_hess->is_sparse){
+		if(!a4sqp_qp_valid_offsets(step_hess->start,view->n_var,step_hess->nnz)
+			|| (step_hess->nnz && (!step_hess->index || !step_hess->value))) return -1;
+		for(int32 k = 0; k < step_hess->nnz; ++k){
+			if(step_hess->index[k] < 0 || step_hess->index[k] >= view->n_var
+				|| !isfinite(step_hess->value[k])) return -1;
+		}
 		return step_hess->nnz;
 	}
 	for(col = 0; col < view->n_var; ++col){
 		for(row = col; row < view->n_var; ++row){
-			real64 value = (step_hess != NULL && step_hess->dense != NULL)
-				? step_hess->dense[row * view->n_var + col]
-				: (row == col ? 1.0 : 0.0);
+			real64 value = step_hess->dense[(size_t)row * view->n_var + col];
+			if(!isfinite(value)) return -1;
 			if(fabs(value) > 1e-14){
 				++nnz;
 			}
@@ -243,24 +340,19 @@ static void a4sqp_qp_fill_hessian(
 	for(col = 0; col < qp->num_col; ++col){
 		qp->q_start[col] = nnz;
 		if(col < view->n_var){
-			if(
-				step_hess != NULL
-				&& step_hess->is_sparse
-				&& step_hess->start != NULL
-				&& step_hess->index != NULL
-				&& step_hess->value != NULL
-			){
+			if(step_hess && step_hess->is_sparse){
 				int32 k;
 				for(k = step_hess->start[col]; k < step_hess->start[col + 1]; ++k){
 					qp->q_index[nnz] = step_hess->index[k];
 					qp->q_value[nnz] = step_hess->value[k];
 					++nnz;
 				}
+			}else if(!step_hess || !step_hess->dense){
+				qp->q_index[nnz] = col;
+				qp->q_value[nnz++] = 1.0;
 			}else{
 				for(row = col; row < view->n_var; ++row){
-					real64 value = (step_hess != NULL && step_hess->dense != NULL)
-						? step_hess->dense[row * view->n_var + col]
-						: (row == col ? 1.0 : 0.0);
+					real64 value = step_hess->dense[(size_t)row * view->n_var + col];
 					if(fabs(value) <= 1e-14){
 						continue;
 					}
@@ -274,6 +366,12 @@ static void a4sqp_qp_fill_hessian(
 	qp->q_start[qp->num_col] = nnz;
 }
 
+int a4sqp_qp_dimensions_fit(int32 n, int32 m, int32 jac_nnz){
+	return n >= 0 && m >= 0 && jac_nnz >= 0
+		&& (int64_t)n + 2LL*m < INT_MAX
+		&& (int64_t)jac_nnz + 2LL*m <= INT_MAX;
+}
+
 int a4sqp_qp_build_from_core_view_options(
 	struct A4SqpQp *qp,
 	const struct A4SqpCoreView *view,
@@ -285,7 +383,13 @@ int a4sqp_qp_build_from_core_view_options(
 	real64 elastic_penalty;
 	real64 feas_tol;
 	real64 objective_weight;
-	if(qp == NULL || view == NULL){
+	if(qp == NULL || view == NULL
+		|| !a4sqp_qp_dimensions_fit(view->n_var,view->n_rel,view->jac_nnz)){
+		return 1;
+	}
+	if(step_hess && step_hess->n != view->n_var) return 1;
+	if(step_hess && step_hess->dense && (!a4sqp_dense_square_fits(view->n_var)
+		|| a4sqp_hessian_lower_triangle_nnz(view->n_var) < 0)){
 		return 1;
 	}
 	trust_radius = options != NULL ? options->trust_radius : 0.0;
@@ -300,7 +404,7 @@ int a4sqp_qp_build_from_core_view_options(
 	qp->num_row = view->n_rel;
 	qp->num_nz = view->jac_nnz + 2 * view->n_rel;
 	qp->q_num_nz = a4sqp_qp_count_hessian_nz(view,step_hess);
-	if(a4sqp_qp_alloc(qp)){
+	if(qp->q_num_nz < 0 || a4sqp_qp_alloc(qp)){
 		a4sqp_qp_destroy(qp);
 		return 1;
 	}
@@ -310,21 +414,21 @@ int a4sqp_qp_build_from_core_view_options(
 		qp->col_kind[i] = A4SQP_QP_COL_STEP;
 		qp->col_var_index[i] = i;
 		qp->col_cost[i] = view->scaled_obj_gradient != NULL ? objective_weight * view->scaled_obj_gradient[i] : 0.0;
-		qp->col_lower[i] = a4sqp_qp_is_lower_inf(view->scaled_var_lower[i])
+		qp->col_lower[i] = a4sqp_core_is_lower_inf(view->scaled_var_lower[i])
 			? A4SQP_NO_LOWER_BOUND
 			: view->scaled_var_lower[i] - view->scaled_var_value[i];
-		qp->col_upper[i] = a4sqp_qp_is_upper_inf(view->scaled_var_upper[i])
+		qp->col_upper[i] = a4sqp_core_is_upper_inf(view->scaled_var_upper[i])
 			? A4SQP_NO_UPPER_BOUND
 			: view->scaled_var_upper[i] - view->scaled_var_value[i];
-		qp->col_lower[i] = a4sqp_qp_is_lower_inf(qp->col_lower[i])
+		qp->col_lower[i] = a4sqp_core_is_lower_inf(qp->col_lower[i])
 			? qp->col_lower[i]
 			: a4sqp_qp_snap_small_bound(qp->col_lower[i],feas_tol);
-		qp->col_upper[i] = a4sqp_qp_is_upper_inf(qp->col_upper[i])
+		qp->col_upper[i] = a4sqp_core_is_upper_inf(qp->col_upper[i])
 			? qp->col_upper[i]
 			: a4sqp_qp_snap_small_bound(qp->col_upper[i],feas_tol);
 		if(
-			!a4sqp_qp_is_lower_inf(qp->col_lower[i])
-			&& !a4sqp_qp_is_upper_inf(qp->col_upper[i])
+			!a4sqp_core_is_lower_inf(qp->col_lower[i])
+			&& !a4sqp_core_is_upper_inf(qp->col_upper[i])
 			&& qp->col_lower[i] > qp->col_upper[i]
 			&& qp->col_lower[i] - qp->col_upper[i] <= 2.0 * feas_tol
 		){
@@ -334,16 +438,16 @@ int a4sqp_qp_build_from_core_view_options(
 		}
 		if(trust_radius > 0.0 && isfinite(trust_radius)){
 			real64 local_radius = trust_radius;
-			if(!a4sqp_qp_is_lower_inf(qp->col_lower[i]) && qp->col_lower[i] > local_radius){
+			if(!a4sqp_core_is_lower_inf(qp->col_lower[i]) && qp->col_lower[i] > local_radius){
 				local_radius = qp->col_lower[i];
 			}
-			if(!a4sqp_qp_is_upper_inf(qp->col_upper[i]) && -qp->col_upper[i] > local_radius){
+			if(!a4sqp_core_is_upper_inf(qp->col_upper[i]) && -qp->col_upper[i] > local_radius){
 				local_radius = -qp->col_upper[i];
 			}
-			if(a4sqp_qp_is_lower_inf(qp->col_lower[i]) || qp->col_lower[i] < -local_radius){
+			if(a4sqp_core_is_lower_inf(qp->col_lower[i]) || qp->col_lower[i] < -local_radius){
 				qp->col_lower[i] = -local_radius;
 			}
-			if(a4sqp_qp_is_upper_inf(qp->col_upper[i]) || qp->col_upper[i] > local_radius){
+			if(a4sqp_core_is_upper_inf(qp->col_upper[i]) || qp->col_upper[i] > local_radius){
 				qp->col_upper[i] = local_radius;
 			}
 		}
@@ -353,21 +457,21 @@ int a4sqp_qp_build_from_core_view_options(
 		int32 lower_col = view->n_var + 2 * i;
 		int32 upper_col = lower_col + 1;
 
-		qp->row_lower[i] = a4sqp_qp_is_lower_inf(view->scaled_rel_lower[i])
+		qp->row_lower[i] = a4sqp_core_is_lower_inf(view->scaled_rel_lower[i])
 			? A4SQP_NO_LOWER_BOUND
 			: view->scaled_rel_lower[i] - view->scaled_rel_residual[i];
-		qp->row_upper[i] = a4sqp_qp_is_upper_inf(view->scaled_rel_upper[i])
+		qp->row_upper[i] = a4sqp_core_is_upper_inf(view->scaled_rel_upper[i])
 			? A4SQP_NO_UPPER_BOUND
 			: view->scaled_rel_upper[i] - view->scaled_rel_residual[i];
-		qp->row_lower[i] = a4sqp_qp_is_lower_inf(qp->row_lower[i])
+		qp->row_lower[i] = a4sqp_core_is_lower_inf(qp->row_lower[i])
 			? qp->row_lower[i]
 			: a4sqp_qp_snap_small_bound(qp->row_lower[i],feas_tol);
-		qp->row_upper[i] = a4sqp_qp_is_upper_inf(qp->row_upper[i])
+		qp->row_upper[i] = a4sqp_core_is_upper_inf(qp->row_upper[i])
 			? qp->row_upper[i]
 			: a4sqp_qp_snap_small_bound(qp->row_upper[i],feas_tol);
 		if(
-			!a4sqp_qp_is_lower_inf(qp->row_lower[i])
-			&& !a4sqp_qp_is_upper_inf(qp->row_upper[i])
+			!a4sqp_core_is_lower_inf(qp->row_lower[i])
+			&& !a4sqp_core_is_upper_inf(qp->row_upper[i])
 			&& qp->row_lower[i] > qp->row_upper[i]
 			&& qp->row_lower[i] - qp->row_upper[i] <= 2.0 * feas_tol
 		){
@@ -439,13 +543,62 @@ static HighsInt *a4sqp_qp_copy_int_array(const int32 *src, int32 len){
 	return dest;
 }
 
+/* Solve min t subject to J*d = target - c, variable bounds, and
+ * -t <= d[i] <= t in the current scaled coordinates. */
+int a4sqp_qp_minimum_feasible_step(const struct A4SqpView *view,
+		const struct A4SqpQpSolveOptions *options, real64 *step){
+	const int n = view->n_var;
+	if(n >= INT_MAX || n > (INT_MAX - view->n_rel) / 2
+		|| n > (INT_MAX - view->jac_nnz) / 4){
+		return 0;
+	}
+	void *highs = Highs_create();
+	if(!highs) return 0;
+	const double inf = Highs_getInfinity(highs);
+	int solved = 0;
+	HighsInt *cols = a4sqp_qp_copy_int_array(view->jac_col_index,view->jac_nnz);
+	if(!cols) goto cleanup;
+	Highs_setBoolOptionValue(highs,"output_flag",0);
+	Highs_setStringOptionValue(highs,"solver","simplex");
+	if(options->time_limit > 0) Highs_setDoubleOptionValue(highs,"time_limit",options->time_limit);
+	if(options->iteration_limit > 0) Highs_setIntOptionValue(highs,"simplex_iteration_limit",options->iteration_limit);
+	for(int i = 0; i < n; ++i){
+		double lower = a4sqp_core_is_lower_inf(view->scaled_var_lower[i]) ? -inf
+			: view->scaled_var_lower[i] - view->scaled_var_value[i];
+		double upper = a4sqp_core_is_upper_inf(view->scaled_var_upper[i]) ? inf
+			: view->scaled_var_upper[i] - view->scaled_var_value[i];
+		if(Highs_addCol(highs,0,lower,upper,0,NULL,NULL) == kHighsStatusError) goto cleanup;
+	}
+	if(Highs_addCol(highs,1,0,inf,0,NULL,NULL) == kHighsStatusError) goto cleanup;
+	for(int row = 0; row < view->n_rel; ++row){
+		int k = view->jac_row_start[row];
+		int count = view->jac_row_start[row+1] - k;
+		double rhs = view->scaled_rel_lower[row] - view->scaled_rel_residual[row];
+		if(Highs_addRow(highs,rhs,rhs,count,cols+k,view->scaled_jac_value+k) == kHighsStatusError) goto cleanup;
+	}
+	for(int i = 0; i < n; ++i){
+		HighsInt pair[] = {i,n};
+		double terms[] = {1,-1};
+		if(Highs_addRow(highs,-inf,0,2,pair,terms) == kHighsStatusError) goto cleanup;
+		terms[0] = -1;
+		if(Highs_addRow(highs,-inf,0,2,pair,terms) == kHighsStatusError) goto cleanup;
+	}
+	solved = Highs_run(highs) != kHighsStatusError
+		&& Highs_getModelStatus(highs) == kHighsModelStatusOptimal
+		&& Highs_getSolution(highs,step,NULL,NULL,NULL) != kHighsStatusError;
+cleanup:
+	A4SQP_FREE(cols);
+	Highs_destroy(highs);
+	return solved;
+}
+
 static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 	int32 n;
 	int32 i;
 	int32 j;
 	int32 k;
 	int has_finite_bound = 0;
-	real64 *h = NULL;
+	int32 width = 1;
 	real64 *l = NULL;
 	real64 *y = NULL;
 	real64 *d = NULL;
@@ -456,80 +609,62 @@ static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 	}
 	n = qp->num_step_col;
 	for(i = 0; i < n; ++i){
-		if(!a4sqp_qp_is_lower_inf(qp->col_lower[i]) || !a4sqp_qp_is_upper_inf(qp->col_upper[i])){
+		if(!a4sqp_core_is_lower_inf(qp->col_lower[i]) || !a4sqp_core_is_upper_inf(qp->col_upper[i])){
 			has_finite_bound = 1;
 			break;
 		}
 	}
-	if(!has_finite_bound || qp->q_num_nz <= 0){
+	if(!has_finite_bound || qp->q_num_nz <= 0 || !a4sqp_dense_square_fits(n)){
 		return 1;
-	}
-	h = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)n * (size_t)n);
-	l = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)n * (size_t)n);
-	y = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
-	d = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
-	if(h == NULL || l == NULL || y == NULL || d == NULL){
-		goto fail;
 	}
 	for(i = 0; i < n; ++i){
 		for(k = qp->q_start[i]; k < qp->q_start[i + 1]; ++k){
 			int32 row = qp->q_index[k];
-			real64 value = qp->q_value[k];
-			if(row < 0 || row >= n || !isfinite(value)){
-				goto fail;
-			}
-			h[row * n + i] += value;
-			if(row != i){
-				h[i * n + row] += value;
-			}
+			if(row < 0 || row >= n || !isfinite(qp->q_value[k]))return 1;
+			int32 span = (row >= i ? row-i : i-row) + 1;
+			if(span > width)width = span;
 		}
 	}
+	l = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)n * width);
+	y = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
+	d = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
+	if(!l || !y || !d)goto fail;
 	for(i = 0; i < n; ++i){
-		for(j = 0; j <= i; ++j){
-			real64 sum = h[i * n + j];
-			int32 p;
-			for(p = 0; p < j; ++p){
-				sum -= l[i * n + p] * l[j * n + p];
-			}
-			if(i == j){
-				if(sum <= fmax(tol,1e-14) || !isfinite(sum)){
-					goto fail;
-				}
-				l[i * n + j] = sqrt(sum);
-			}else{
-				if(l[j * n + j] <= 0.0){
-					goto fail;
-				}
-				l[i * n + j] = sum / l[j * n + j];
-			}
+		for(k = qp->q_start[i]; k < qp->q_start[i + 1]; ++k){
+			int32 row = qp->q_index[k];
+			int32 lower = row >= i ? row : i;
+			int32 offset = row >= i ? row-i : i-row;
+			l[(size_t)lower * width + offset] += qp->q_value[k];
 		}
 	}
+	/* This solve requires a pivot strictly above the QP tolerance. */
+	if(!a4sqp_hessian_factor_band(l,n,width,nextafter(fmax(tol,1e-14),HUGE_VAL)))goto fail;
 	for(i = 0; i < n; ++i){
 		real64 sum = -qp->col_cost[i];
-		for(j = 0; j < i; ++j){
-			sum -= l[i * n + j] * y[j];
+		for(j = i >= width ? i-width+1 : 0; j < i; ++j){
+			sum -= l[(size_t)i * width + (i-j)] * y[j];
 		}
-		y[i] = sum / l[i * n + i];
+		y[i] = sum / l[(size_t)i * width];
 		if(!isfinite(y[i])){
 			goto fail;
 		}
 	}
 	for(i = n - 1; i >= 0; --i){
 		real64 sum = y[i];
-		for(j = i + 1; j < n; ++j){
-			sum -= l[j * n + i] * d[j];
+		for(j = i + 1; j < n && j-i < width; ++j){
+			sum -= l[(size_t)j * width + (j-i)] * d[j];
 		}
-		d[i] = sum / l[i * n + i];
+		d[i] = sum / l[(size_t)i * width];
 		if(!isfinite(d[i])){
 			goto fail;
 		}
 	}
 	bound_tol = fmax(1e-9,fmax(tol,0.0));
 	for(i = 0; i < n; ++i){
-		if(!a4sqp_qp_is_lower_inf(qp->col_lower[i]) && d[i] < qp->col_lower[i] - bound_tol){
+		if(!a4sqp_core_is_lower_inf(qp->col_lower[i]) && d[i] < qp->col_lower[i] - bound_tol){
 			goto fail;
 		}
-		if(!a4sqp_qp_is_upper_inf(qp->col_upper[i]) && d[i] > qp->col_upper[i] + bound_tol){
+		if(!a4sqp_core_is_upper_inf(qp->col_upper[i]) && d[i] > qp->col_upper[i] + bound_tol){
 			goto fail;
 		}
 	}
@@ -544,18 +679,34 @@ static int a4sqp_qp_try_unconstrained_newton(struct A4SqpQp *qp, real64 tol){
 	qp->objective_value = obj;
 	qp->highs_status = kHighsStatusOk;
 	qp->highs_model_status = kHighsModelStatusOptimal;
-	A4SQP_FREE(h);
 	A4SQP_FREE(l);
 	A4SQP_FREE(y);
 	A4SQP_FREE(d);
 	return 0;
 
 fail:
-	A4SQP_FREE(h);
 	A4SQP_FREE(l);
 	A4SQP_FREE(y);
 	A4SQP_FREE(d);
 	return 1;
+}
+
+static int a4sqp_qp_bound_scale_drops_hessian_entry(
+	const void *highs, const struct A4SqpQp *qp, int bound_scale
+){
+	double cutoff;
+	if(Highs_getDoubleOptionValue(highs,"small_matrix_value",&cutoff) != kHighsStatusOk){
+		return 0;
+	}
+	/* HiGHS divides Hessian coefficients by 2^user_bound_scale. */
+	double scaled_cutoff = ldexp(cutoff,bound_scale);
+	for(int32 i = 0; i < qp->q_num_nz; ++i){
+		double magnitude = fabs(qp->q_value[i]);
+		if(magnitude > cutoff && magnitude <= scaled_cutoff){
+			return 1;
+		}
+	}
+	return 0;
 }
 
 int a4sqp_qp_solve_highs_options(
@@ -642,35 +793,55 @@ int a4sqp_qp_solve_highs_options(
 		(void)Highs_setDoubleOptionValue(highs,"time_limit",options->time_limit);
 	}
 	if(options != NULL && options->iteration_limit > 0){
+		(void)Highs_setIntOptionValue(highs,"qp_iteration_limit",options->iteration_limit);
 		(void)Highs_setIntOptionValue(highs,"simplex_iteration_limit",options->iteration_limit);
 		(void)Highs_setIntOptionValue(highs,"ipm_iteration_limit",options->iteration_limit);
 	}
-	(void)Highs_setIntOptionValue(highs,"user_bound_scale",8);
-	status = Highs_passModel(
-		highs,
-		(HighsInt)qp->num_col,
-		(HighsInt)qp->num_row,
-		(HighsInt)qp->num_nz,
-		(HighsInt)qp->q_num_nz,
-		kHighsMatrixFormatColwise,
-		kHighsHessianFormatTriangular,
-		kHighsObjSenseMinimize,
-		0.0,
-		qp->col_cost,
-		col_lower,
-		col_upper,
-		row_lower,
-		row_upper,
-		a_start,
-		a_index,
-		qp->a_value,
-		q_start,
-		q_index,
-		qp->q_value,
-		NULL
-	);
-	if(status != kHighsStatusError){
+	int bound_scale = 8;
+	if(Highs_setIntOptionValue(highs,"user_bound_scale",bound_scale) != kHighsStatusOk){
+		bound_scale = 0;
+	}
+	for(;;){
+		status = Highs_passModel(
+			highs,
+			(HighsInt)qp->num_col,
+			(HighsInt)qp->num_row,
+			(HighsInt)qp->num_nz,
+			(HighsInt)qp->q_num_nz,
+			kHighsMatrixFormatColwise,
+			kHighsHessianFormatTriangular,
+			kHighsObjSenseMinimize,
+			0.0,
+			qp->col_cost,
+			col_lower,
+			col_upper,
+			row_lower,
+			row_upper,
+			a_start,
+			a_index,
+			qp->a_value,
+			q_start,
+			q_index,
+			qp->q_value,
+			NULL
+		);
+		if(status == kHighsStatusError)break;
 		status = Highs_run(highs);
+		if(status != kHighsStatusError || bound_scale == 0
+			|| Highs_getModelStatus(highs) != kHighsModelStatusNotset
+			|| !a4sqp_qp_bound_scale_drops_hessian_entry(highs,qp,bound_scale)){
+			break;
+		}
+		/* HiGHS 1.16.1 can discard small entries during model assessment.
+		   Reload the original Hessian for one attempt without bound scaling. */
+		bound_scale = 0;
+		if(Highs_clearModel(highs) != kHighsStatusOk
+			|| Highs_setIntOptionValue(highs,"user_bound_scale",bound_scale) != kHighsStatusOk){
+			break;
+		}
+		if(output_flag){
+			fprintf(stderr,"A4SQP: retrying QP without HiGHS bound scaling to preserve small Hessian entries.\n");
+		}
 	}
 
 	MSG("Getting QP status...");

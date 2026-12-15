@@ -8,7 +8,7 @@ MODEL bt2;
 	NOTES
 		'description' SELF {
 			ASCEND translation of CUTEst BT2 / Boggs-Tolle problem 2.
-			Known local solution from the CUTEst smoke profile:
+			CUTEst reference local solution:
 			    x1 = 1.10485902
 			    x2 = 1.19667420
 			    x3 = 1.53526226
@@ -19,12 +19,12 @@ MODEL bt2;
 			in a sequential quadratic programming algorithm", SIAM Journal on
 			Numerical Analysis 26(3), 1989. SIF input by Ph. L. Toint,
 			June 1993.
+			https://github.com/ralna/SIF/blob/master/BT2.SIF
 		}
 		'problem_origin' SELF {
-			This is a synthetic nonlinear equality-constrained NLP.
-			A4SQP currently reaches a near-solved maximum-iteration exit on
-			the corresponding CUTEst problem, so this model is intended as a
-			focused regression for strict convergence and stationarity.
+			From (10, 10, 10), A4SQP minimizes a sum of squared and quartic
+			terms subject to one nonlinear equality. The self-test checks
+			the local minimizer, objective value and equality residual.
 		}
 	END NOTES;
 
