@@ -1409,6 +1409,23 @@ static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 	return 0;
 }
 
+/* The returned attempt's statistics omit work spent on rejected retries. */
+static void asc_a4sqp_report_attempts(struct A4SqpSystem *sys, A4SqpProblem problem, int returned){
+	struct A4SqpTermination t;
+	int count = 0;
+	long long total = 0;
+	while(GetA4SqpTermination(problem,count+1,&t)){
+		total += t.iterations;
+		++count;
+	}
+	if(count < 2)return;
+	char message[160];
+	snprintf(message,sizeof(message),
+		"Used %lld major iterations across %d SQP attempts. Returning the point from attempt %d.",
+		total,count,returned);
+	a4sqp_report_progress(&sys->params,message);
+}
+
 /* A Hessian can vanish at a single point on a nonlinear row. Require
  * structural affinity of both sides, conservatively including fixed variables. */
 static int asc_a4sqp_linear_rows(const struct A4SqpView *view){
@@ -1576,6 +1593,7 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 	const char *repair_message = GetA4SqpFeasibilityStartMessage(problem);
 	if(repair_message)ERROR_REPORTER_HERE(ASC_USER_NOTE,"%s",repair_message);
 	int have_termination = GetA4SqpTermination(problem,0,&termination);
+	if(have_termination)asc_a4sqp_report_attempts(sys,problem,termination.attempt);
 	asc_a4sqp_apply_solve_stats(sys,&stats);
 	FreeA4SqpProblem(problem);
 	if(a4sqp_x_push_to_ascend(sys,sys->x) || asc_a4sqp_build_view(sys,server)){

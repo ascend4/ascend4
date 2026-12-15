@@ -60,6 +60,7 @@ A4SQP_CORE_EXPORT void a4sqp_view_destroy(struct A4SqpView *view);
  * current number of nonzeros is known, even when it is zero. */
 A4SQP_CORE_EXPORT int a4sqp_view_prepare(struct A4SqpView *view, int32 n, int32 m, int native);
 A4SQP_CORE_EXPORT int a4sqp_view_prepare_jacobian(struct A4SqpView *view, int32 nnz);
+uint64_t a4sqp_view_callback_bytes(int32 n, int32 m, int32 nnz);
 void a4sqp_view_get_core(const struct A4SqpView *view, struct A4SqpCoreView *core);
 
 #endif

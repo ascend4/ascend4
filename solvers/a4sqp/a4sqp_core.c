@@ -337,7 +337,7 @@ int a4sqp_core_lagrangian_gradient(
 	return a4sqp_core_lagrangian_gradient_for_view(&core,row_dual,row_sign,lag_grad);
 }
 
-static real64 a4sqp_core_kkt_complementarity_inf(
+real64 a4sqp_core_kkt_complementarity_inf(
 	const struct A4SqpCoreView *view,
 	const real64 *row_dual,
 	real64 active_tol

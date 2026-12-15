@@ -147,6 +147,8 @@ struct A4SqpPendingUpdate {
 };
 
 struct A4SqpCSolve {
+	/* Only set for the first ordinary attempt. Owned by the run. */
+	double *initial_scales;
 	int monitor_exact_progress;
 	int stalled_exact_attempt;
 	int probe_calls_left;
@@ -2619,6 +2621,7 @@ static double a4sqp_c_stationary_start_violation(const struct A4SqpCSolve *solve
 
 enum A4SqpAttemptMode {
 	A4SQP_ORDINARY_ATTEMPT,
+	A4SQP_FIXED_SCALE_BFGS,
 	A4SQP_SCALING_RETRY,
 	A4SQP_CURVATURE_CONTINUATION
 };
@@ -2641,6 +2644,10 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 	}
 	if(solve->callback_error){
 		return A4SqpInvalidNumberDetected;
+	}
+	if(solve->initial_scales){
+		memcpy(solve->initial_scales,solve->view.var_scale,(size_t)p->n*sizeof(double));
+		memcpy(solve->initial_scales+p->n,solve->view.rel_scale,(size_t)p->m*sizeof(double));
 	}
 	if(mode == A4SQP_SCALING_RETRY){
 		if(a4sqp_c_try_feasible_restart(solve,x)) return A4SqpInsufficientMemory;
@@ -3297,10 +3304,22 @@ done:
 	return reason;
 }
 
+/* Keep at most one failed endpoint. The budget covers the saved view and
+ * comparison buffers, excluding the LP backend's temporary workspace. */
+enum { A4SQP_ENDPOINT_BYTES = 64 * 1024 };
+
+struct A4SqpEndpoint {
+	struct A4SqpView view;
+	struct A4SqpSolveStats stats;
+	double *scales, *fit, *mult;
+	double maximum, sum;
+	int attempt;
+};
+
 /* Caller-owned outputs and the original start survive individual SQP states.
- * Ordinary retries replace the incumbent. Speculative trials commit only on
- * success, acceptable termination or an explicit stop by the caller. */
+ * Rejected trials remain in the chronological attempt history. */
 struct A4SqpRun {
+	struct A4SqpEndpoint saved;
 	struct A4SqpProblemInfo *p;
 	A4SqpUserDataPtr user;
 	double *x, *g, *obj, *mult_g;
@@ -3312,13 +3331,165 @@ struct A4SqpRun {
 	enum A4SqpApplicationReturnStatus status;
 };
 
+/* Supplied scales and fixed-scale retries have their own selection policy.
+ * For automatic scaling freeze the starting scales before any SQP steps. */
+static void a4sqp_c_prepare_endpoint(struct A4SqpRun *run, struct A4SqpCSolve *solve){
+	struct A4SqpProblemInfo *p = run->p;
+	struct A4SqpEndpoint *saved = &run->saved;
+	if(!solve->has_objective || !p->opt.kkt_convergence || p->fit_workspace
+		|| p->n <= 0 || p->m <= 0 || p->nele_jac <= 0 || p->x_scale || p->g_scale
+		|| !a4sqp_c_streq(run->original_scaleopt,"AUTO")
+		|| !a4sqp_c_streq(p->opt.variable_scale_priority,"AUTO"))return;
+	uint64_t scales = (uint64_t)p->n + p->m;
+	uint64_t count = scales + p->m + 1 + (run->mult_g ? p->m : 0);
+	uint64_t bytes = a4sqp_view_callback_bytes(p->n,p->m,p->nele_jac);
+	if(sizeof(*saved) + bytes + count*sizeof(double) > A4SQP_ENDPOINT_BYTES)return;
+	saved->scales = A4SQP_NEW_ARRAY(double,count);
+	if(!saved->scales)return;
+	saved->fit = saved->scales + scales;
+	if(run->mult_g)saved->mult = saved->fit + p->m + 1;
+	solve->initial_scales = saved->scales;
+}
+
+/* Compare primal errors cheaply, before touching the derivative arrays.
+ * Scale the differences to avoid cancellation near an active bound. */
+static int a4sqp_c_endpoint_violation(const struct A4SqpRun *run, const struct A4SqpCSolve *solve,
+		double *maximum, double *sum){
+	const struct A4SqpProblemInfo *p = run->p;
+	const struct A4SqpView *v = &solve->view;
+	const double *scale = run->saved.scales;
+	if(!scale || (run->status != A4SqpMaximumIterationsExceeded && run->status != A4SqpErrorInStepComputation)
+		|| solve->callback_error || !solve->view_valid || !p->returned_attempt
+		|| !p->attempts[p->returned_attempt-1].metrics_valid || !isfinite(v->obj_value)
+		|| memcmp(v->var_value,run->x,(size_t)p->n*sizeof(double)))return 0;
+	*maximum = *sum = 0.0;
+	for(int j = 0; j < p->n; ++j){
+		double x = v->var_value[j];
+		if(!(scale[j] > 0.0) || !isfinite(scale[j]))return 0;
+		*maximum = fmax(*maximum,fmax(v->var_lower[j]-x,x-v->var_upper[j])/scale[j]);
+	}
+	for(int i = 0; i < p->m; ++i){
+		double x = v->rel_residual[i], row = scale[p->n+i];
+		if(!(row > 0.0) || !isfinite(row))return 0;
+		double gap = fmax(0.0,fmax(v->rel_lower[i]-x,x-v->rel_upper[i]))*row;
+		*maximum = fmax(*maximum,gap);
+		*sum += gap;
+	}
+	return isfinite(*maximum) && isfinite(*sum);
+}
+
+static void a4sqp_c_save_endpoint(struct A4SqpRun *run, struct A4SqpCSolve *solve){
+	struct A4SqpEndpoint *saved = &run->saved;
+	double maximum, sum;
+	if(!a4sqp_c_endpoint_violation(run,solve,&maximum,&sum)){
+		saved->attempt = 0;
+		return;
+	}
+	double f = solve->view.obj_value;
+	if(saved->attempt && saved->view.obj_value <= f && saved->maximum <= maximum
+		&& (saved->view.obj_value < f || saved->maximum < maximum))return;
+	a4sqp_c_store_result(solve,NULL,NULL,saved->mult);
+	saved->stats = run->p->stats;
+	saved->attempt = run->p->returned_attempt;
+	saved->maximum = maximum;
+	saved->sum = sum;
+	/* Transfer ownership before destroying this attempt's dense workspace. */
+	a4sqp_view_destroy(&saved->view);
+	saved->view = solve->view;
+	a4sqp_view_init(&solve->view);
+}
+
+/* Both attempts have finished and their outputs have been exported. Reuse
+ * the scaled arrays for comparison only, leaving the actual KKT tests alone. */
+static int a4sqp_c_fit_endpoint(struct A4SqpRun *run, struct A4SqpView *v,
+		double *dual, double *comp){
+	struct A4SqpProblemInfo *p = run->p;
+	double *fit = run->saved.fit;
+	struct A4SqpQpSolveOptions options = {0};
+	options.time_limit = p->opt.qp_time_limit;
+	options.iteration_limit = p->opt.qp_iteration_limit;
+	a4sqp_view_apply_fixed_scaling(v,run->saved.scales,run->saved.scales+p->n);
+	if(!a4sqp_qp_fit_stationarity(v,p->opt.feas_tol,&options,fit))return 0;
+	for(int i = 0; i <= p->m; ++i)if(!isfinite(fit[i]))return 0;
+	struct A4SqpCoreView core;
+	a4sqp_view_get_core(v,&core);
+	*dual = fit[p->m];
+	*comp = a4sqp_core_kkt_complementarity_inf(&core,fit,p->opt.feas_tol);
+	return isfinite(*comp);
+}
+
+static int a4sqp_c_prefer_saved(struct A4SqpRun *run, struct A4SqpCSolve *solve){
+	struct A4SqpEndpoint *saved = &run->saved;
+	double maximum, sum, old_dual, old_comp, dual, comp;
+	if(!saved->attempt || !a4sqp_c_endpoint_violation(run,solve,&maximum,&sum))return 0;
+	double f = solve->view.obj_value;
+	if(saved->view.obj_value > f || saved->maximum > maximum
+		|| (saved->view.obj_value == f && saved->maximum == maximum))return 0;
+	/* Once feasible, roundoff in the sum should not veto better stationarity. */
+	if(saved->maximum > run->p->opt.feas_tol && saved->sum > sum)return 0;
+	if(!a4sqp_c_fit_endpoint(run,&saved->view,&old_dual,&old_comp)
+		|| !a4sqp_c_fit_endpoint(run,&solve->view,&dual,&comp))return 0;
+	return old_dual <= dual && old_comp <= comp
+		&& (saved->maximum < maximum || old_dual < dual || old_comp < comp);
+}
+
 static int a4sqp_c_restart(struct A4SqpRun *run, struct A4SqpCSolve *solve){
 	if(!run->initial || !a4sqp_c_have_attempt_slots(run->p,1))return 0;
+	a4sqp_c_save_endpoint(run,solve);
 	a4sqp_c_solve_state_destroy(solve);
 	memcpy(run->x,run->initial,(size_t)run->p->n*sizeof(*run->x));
 	memset(&run->p->stats,0,sizeof(run->p->stats));
 	a4sqp_c_solve_state_init(solve,run->p,run->user,run->scale_start);
 	return 1;
+}
+
+/* Compare only failures in the same coordinates. Do not trade feasibility
+ * against stationarity or complementarity, or hide an error or a stop. */
+static int a4sqp_c_dominated_retry(const struct A4SqpTermination *first,
+		const struct A4SqpTermination *retry){
+	if(!first->metrics_valid || !retry->metrics_valid
+		|| (retry->status != A4SqpMaximumIterationsExceeded && retry->status != A4SqpErrorInStepComputation))return 0;
+	return first->violation <= retry->violation && first->stationarity <= retry->stationarity
+		&& first->complementarity <= retry->complementarity
+		&& (first->violation < retry->violation || first->stationarity < retry->stationarity
+			|| first->complementarity < retry->complementarity);
+}
+
+/* A discarded trial can be the last evaluation in the solve. Restore the
+ * callback point just as an ordinary new major iteration would. */
+static int a4sqp_c_restore_callback(struct A4SqpRun *run){
+	struct A4SqpProblemInfo *p = run->p;
+	double objective;
+	if(p->eval_f(p->n,run->x,A4SQP_TRUE,&objective,run->user) && isfinite(objective))return 1;
+	run->status = A4SqpInvalidNumberDetected;
+	struct A4SqpTermination *t = &p->attempts[p->returned_attempt-1];
+	t->status = run->status;
+	t->reason = "objective_value";
+	t->metrics_valid = 0;
+	return 0;
+}
+
+static void a4sqp_c_restore_endpoint(struct A4SqpRun *run){
+	struct A4SqpEndpoint *saved = &run->saved;
+	struct A4SqpProblemInfo *p = run->p;
+	double check;
+	/* Re-establish the callback point before replacing any caller outputs. */
+	if(!p->eval_f(p->n,saved->view.var_value,A4SQP_TRUE,&check,run->user)
+		|| p->obj_scaling*check != saved->view.obj_value){
+		a4sqp_c_restore_callback(run);
+		return;
+	}
+	if(p->opt.verbosity > 0){
+		fprintf(stderr,"A4SQP: returning the better point from attempt %d after attempt %d stopped (%s).\n",
+			saved->attempt,p->returned_attempt,p->attempts[p->returned_attempt-1].reason);
+	}
+	memcpy(run->x,saved->view.var_value,(size_t)p->n*sizeof(double));
+	if(run->g)memcpy(run->g,saved->view.rel_residual,(size_t)p->m*sizeof(double));
+	if(run->obj)*run->obj = saved->view.obj_value;
+	if(run->mult_g)memcpy(run->mult_g,saved->mult,(size_t)p->m*sizeof(double));
+	p->returned_attempt = saved->attempt;
+	p->stats = saved->stats;
+	run->status = p->attempts[saved->attempt-1].status;
 }
 
 static int a4sqp_c_trial(struct A4SqpRun *run, double *point, const double *scale_start,
@@ -3334,6 +3505,9 @@ static int a4sqp_c_trial(struct A4SqpRun *run, double *point, const double *scal
 	enum A4SqpApplicationReturnStatus res = a4sqp_c_run_attempt(&trial,point,mode);
 	if(iterations)*iterations = p->stats.iterations;
 	int keep = res == A4SqpSolveSucceeded || res == A4SqpSolvedToAcceptableLevel || res == A4SqpUserRequestedStop;
+	if(mode == A4SQP_FIXED_SCALE_BFGS && previous > 0 && p->returned_attempt > 0){
+		keep = !a4sqp_c_dominated_retry(&p->attempts[previous-1],&p->attempts[p->returned_attempt-1]);
+	}
 	if(keep){
 		memcpy(run->x,point,(size_t)p->n*sizeof(*point));
 		run->status = res;
@@ -3374,17 +3548,9 @@ static int a4sqp_c_try_repaired_solve(struct A4SqpRun *run, struct A4SqpCSolve *
 			reason = "SQP from the repaired point did not converge";
 		}
 	}
-	/* A discarded fallback can be the last evaluation in the solve. Restore
-	 * the callback point just as an ordinary new major iteration would. */
 	if(!used && spent && fit.g_calls > 1){
-		double restored_objective;
 		++fit.f_calls;
-		if(!p->eval_f(p->n,run->x,A4SQP_TRUE,&restored_objective,solve->user_data) || !isfinite(restored_objective)){
-			run->status = A4SqpInvalidNumberDetected;
-			struct A4SqpTermination *t = &p->attempts[p->returned_attempt-1];
-			t->status = run->status;
-			t->reason = "objective_value";
-			t->metrics_valid = 0;
+		if(!a4sqp_c_restore_callback(run)){
 			a4sqp_c_store_result(solve,run->g,run->obj,run->mult_g);
 			reason = "objective evaluation failed when restoring the original point";
 			used = 1;
@@ -3436,16 +3602,43 @@ static void a4sqp_c_retry_scaling(struct A4SqpRun *run, struct A4SqpCSolve *solv
 	}
 }
 
-static void a4sqp_c_retry_bfgs(struct A4SqpRun *run, struct A4SqpCSolve *solve){
+/* For a final, fixed-scale BFGS retry the caller's output buffers can hold
+ * the incumbent while we recycle the initial point as the trial vector.
+ * Free the dense SQP state before starting another one. */
+static void a4sqp_c_fixed_scale_retry(struct A4SqpRun *run){
+	struct A4SqpProblemInfo *p = run->p;
+	struct A4SqpCOptions options = p->opt;
+	strcpy(options.hessian,"BFGS");
+	double *point = run->initial;
+	if(run->scale_start){
+		/* START still reads the initial values throughout the retry. */
+		point = A4SQP_NEW_ARRAY_OR_NULL(double,p->n);
+		if(!point)return;
+		memcpy(point,run->initial,(size_t)p->n*sizeof(*point));
+	}
+	if(!a4sqp_c_trial(run,point,run->scale_start,&options,A4SQP_FIXED_SCALE_BFGS,NULL)){
+		a4sqp_c_restore_callback(run);
+	}
+	if(run->scale_start)A4SQP_FREE(point);
+}
+
+/* Return true to defer the final retry until the incumbent has been stored. */
+static int a4sqp_c_retry_bfgs(struct A4SqpRun *run, struct A4SqpCSolve *solve){
 	struct A4SqpProblemInfo *p = run->p;
 	if(!a4sqp_c_should_restart_with_bfgs(p,run->status)
-		&& !(solve->stalled_exact_attempt && run->status == A4SqpMaximumIterationsExceeded))return;
+		&& !(solve->stalled_exact_attempt && run->status == A4SqpMaximumIterationsExceeded))return 0;
+	if(!run->initial || !a4sqp_c_have_attempt_slots(p,1))return 0;
+	/* Recomputed row norms or inferred nominals need not be comparable.
+	 * Exact-objective recovery also has its own continuation policy. */
+	if(solve->has_objective && p->opt.kkt_convergence
+		&& a4sqp_c_streq(run->original_hessian,"EXACT_LAGRANGIAN")
+		&& (!p->m || p->g_scale || a4sqp_c_streq(run->original_scaleopt,"NONE")))return 1;
 
 	/* When restoration supplied the initial direction and objective
 	 * curvature alone stalled, include constraint-gradient secants. */
 	int use_constraint_secants = solve->restored_stationary_start
 		&& a4sqp_c_streq(run->original_hessian,"EXACT_OBJ");
-	if(!a4sqp_c_restart(run,solve))return;
+	if(!a4sqp_c_restart(run,solve))return 0;
 	int lag_retry = p->m > 0 && !p->x_scale && !p->g_scale
 		&& a4sqp_c_streq(run->original_scaleopt,"AUTO")
 		&& (a4sqp_c_streq(run->original_hessian,"EXACT_LAGRANGIAN") || run->partial_recovery);
@@ -3462,6 +3655,7 @@ static void a4sqp_c_retry_bfgs(struct A4SqpRun *run, struct A4SqpCSolve *solve){
 		strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
 		run->status = a4sqp_c_run_attempt(solve,run->x,A4SQP_ORDINARY_ATTEMPT);
 	}
+	return 0;
 }
 
 enum A4SqpApplicationReturnStatus A4SqpSolve(
@@ -3477,7 +3671,7 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 	struct A4SqpProblemInfo *p = (struct A4SqpProblemInfo *)problem;
 	struct A4SqpCSolve solve;
 	struct A4SqpRun run = {.p=p,.user=user_data,.x=x,.g=g,.obj=obj_val,.mult_g=mult_g};
-	int continue_with_secants = 0;
+	int continue_with_secants = 0, fixed_scale_retry = 0;
 	int i;
 	if(p){
 		p->attempt_count = p->returned_attempt = 0;
@@ -3509,10 +3703,11 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 	solve.monitor_exact_progress = run.partial_recovery && p->opt.kkt_convergence;
 	if(a4sqp_c_streq(p->opt.feasibility_start,"FIRST") &&
 		a4sqp_c_try_repaired_solve(&run,&solve,0))goto finished;
+	a4sqp_c_prepare_endpoint(&run,&solve);
 	run.status = a4sqp_c_run_attempt(&solve,x,A4SQP_ORDINARY_ATTEMPT);
 	if(a4sqp_c_should_repair_start(&run,&solve) && a4sqp_c_try_repaired_solve(&run,&solve,1))goto finished;
 	a4sqp_c_retry_scaling(&run,&solve);
-	if(run.exact_restart_allowed)a4sqp_c_retry_bfgs(&run,&solve);
+	if(run.exact_restart_allowed)fixed_scale_retry = a4sqp_c_retry_bfgs(&run,&solve);
 	strcpy(p->opt.hessian,run.original_hessian);
 	/* The ordinary attempts have finished. Continue from their endpoint only
 	 * when constrained exact-objective SQP exhausted its iteration allowance. */
@@ -3520,9 +3715,14 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 		&& p->x_scale && p->g_scale && a4sqp_c_streq(run.original_scaleopt,"AUTO")
 		&& a4sqp_c_streq(run.original_hessian,"EXACT_OBJ") && a4sqp_c_should_restart_with_bfgs(p,run.status);
 	a4sqp_c_store_result(&solve,g,obj_val,mult_g);
+	if(a4sqp_c_prefer_saved(&run,&solve))a4sqp_c_restore_endpoint(&run);
 finished:
+	a4sqp_view_destroy(&run.saved.view);
+	A4SQP_FREE(run.saved.scales);
 	a4sqp_c_solve_state_destroy(&solve);
-	if(continue_with_secants && run.initial && a4sqp_c_have_attempt_slots(p,1)){
+	if(fixed_scale_retry){
+		a4sqp_c_fixed_scale_retry(&run);
+	}else if(continue_with_secants && run.initial && a4sqp_c_have_attempt_slots(p,1)){
 		/* The initial point is no longer needed. Reuse its buffer and release
 		 * the previous dense state before trying the continuation. */
 		memcpy(run.initial,x,(size_t)p->n*sizeof(*x));

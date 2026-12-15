@@ -176,7 +176,14 @@ struct A4SqpTermination {
 };
 
 /* Request attempt 0 for the returned point, or a one-based chronological index.
- * A rejected continuation remains available by its index.
+ * A rejected continuation or BFGS retry remains available by its index.
+ * With fixed scales and KKT checking, a failed BFGS retry of an exact
+ * Lagrangian solve can return the earlier point if it was at least as
+ * good on all three residuals and strictly better on one.
+ * With automatic scaling and no supplied scales, a failed constrained
+ * solve can also retain an earlier attempt using the initial scales for
+ * comparison. Each record still reports its own attempt's metrics.
+ * Restoring an earlier point calls eval_f with new_x true.
  * Returns false before solving, for an invalid index, or for setup failure
  * before the first attempt. Each call to A4SqpSolve starts a new history. */
 A4SQP_EXPORT(A4SqpBool) GetA4SqpTermination(
@@ -184,6 +191,8 @@ A4SQP_EXPORT(A4SqpBool) GetA4SqpTermination(
 );
 
 struct A4SqpSolveStats {
+	/* Iterations of the returned attempt. Sum chronological termination
+	 * records to count major iterations across retries. */
 	A4SqpInt iterations;
 	A4SqpInt qp_solves;
 	A4SqpInt qp_failures;

@@ -195,6 +195,11 @@ real64 a4sqp_core_projected_gradient_inf(
 	int has_objective,
 	real64 active_tol
 );
+real64 a4sqp_core_kkt_complementarity_inf(
+	const struct A4SqpCoreView *view,
+	const real64 *row_dual,
+	real64 active_tol
+);
 real64 a4sqp_core_kkt_error_for_view(
 	const struct A4SqpCoreView *view,
 	const real64 *row_dual,

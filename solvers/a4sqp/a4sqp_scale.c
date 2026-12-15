@@ -30,6 +30,13 @@ static void a4sqp_init_var_scaling(struct A4SqpView *view, const real64 *nominal
 	}
 }
 
+static void a4sqp_scale_row(struct A4SqpView *view, int32 i, real64 scale){
+	view->rel_scale[i] = scale;
+	view->scaled_rel_residual[i] = view->rel_residual[i] * scale;
+	view->scaled_rel_lower[i] = a4sqp_scale_bound(view->rel_lower[i],scale,A4SQP_NO_LOWER_BOUND);
+	view->scaled_rel_upper[i] = a4sqp_scale_bound(view->rel_upper[i],scale,A4SQP_NO_UPPER_BOUND);
+}
+
 static void a4sqp_init_rel_scaling(struct A4SqpView *view, const char *mode){
 	int32 i;
 	const char *scaleopt = a4sqp_scale_mode_name(mode);
@@ -93,10 +100,7 @@ static void a4sqp_init_rel_scaling(struct A4SqpView *view, const char *mode){
 				scale = row_floor;
 			}
 		}
-		view->rel_scale[i] = scale;
-		view->scaled_rel_residual[i] = view->rel_residual[i] * scale;
-		view->scaled_rel_lower[i] = a4sqp_scale_bound(view->rel_lower[i],scale,A4SQP_NO_LOWER_BOUND);
-		view->scaled_rel_upper[i] = a4sqp_scale_bound(view->rel_upper[i],scale,A4SQP_NO_UPPER_BOUND);
+		a4sqp_scale_row(view,i,scale);
 	}
 }
 
@@ -117,6 +121,13 @@ static void a4sqp_scale_objective_gradient(struct A4SqpView *view){
 	for(i = 0; i < view->n_var; ++i){
 		view->scaled_obj_gradient[i] = view->obj_gradient[i] * view->var_scale[i];
 	}
+}
+
+void a4sqp_view_apply_fixed_scaling(struct A4SqpView *view, const real64 *variables, const real64 *rows){
+	a4sqp_init_var_scaling(view,variables);
+	for(int32 i = 0; i < view->n_rel; ++i)a4sqp_scale_row(view,i,rows[i]);
+	a4sqp_scale_jacobian(view);
+	a4sqp_scale_objective_gradient(view);
 }
 
 int a4sqp_view_apply_scaling_with_nominals(struct A4SqpView *view, const char *mode, const real64 *nominals){

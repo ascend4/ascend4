@@ -930,6 +930,225 @@ static A4SqpBool stop_after_unit_step(A4SqpIndex mode, A4SqpIndex iter,
 	return obj < 0.5;
 }
 
+/* f = a*x^2 + b*x^4. The inactive row g = x lets us check that all
+ * caller outputs refer to the same iterate after a rejected retry. */
+struct retry_fixture {
+	struct balance_test_data balance;
+	double a, b, last_x;
+	int steps;
+	int reject_restore, restore_calls;
+};
+
+static A4SqpBool retry_value(int n, double *x, int new_x, double *f, void *data){
+	struct retry_fixture *test = data;
+	double square = x[0]*x[0];
+	test->last_x = x[0];
+	*f = square*(test->a + test->b*square);
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool retry_gradient(int n, double *x, int new_x, double *grad, void *data){
+	struct retry_fixture *test = data;
+	grad[0] = x[0]*(2*test->a + 4*test->b*x[0]*x[0]);
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool retry_hessian(int n, double *x, int new_x, double factor,
+		int m, double *lambda, int new_lambda, int nnz, int *row, int *col, double *values, void *data){
+	struct retry_fixture *test = data;
+	if(values)values[0] = factor*(2*test->a + 12*test->b*x[0]*x[0]);
+	else row[0] = col[0] = 0;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool stop_on_retry(int mode, int iter, double obj, double primal, double dual,
+		double mu, double norm, double reg, double alpha_du, double alpha_pr, int trials, void *data){
+	struct retry_fixture *test = data;
+	return ++test->steps < 2;
+}
+
+static void test_a4sqp_failed_retry(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	a4sqp_add_num_option_fn set_num = (a4sqp_add_num_option_fn)Asc_DynamicFunction(lib,"AddA4SqpNumOption");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	a4sqp_termination_fn termination = (a4sqp_termination_fn)Asc_DynamicFunction(lib,"GetA4SqpTermination");
+	a4sqp_get_stats_fn get_stats = (a4sqp_get_stats_fn)Asc_DynamicFunction(lib,"GetA4SqpSolveStatistics");
+	a4sqp_set_callback_fn set_callback = (a4sqp_set_callback_fn)Asc_DynamicFunction(lib,"SetA4SqpIntermediateCallback");
+	CU_ASSERT_FATAL(create && release && set_int && set_num && set_str && solve && termination && get_stats && set_callback);
+
+	double lo = -5, hi = 5, lower = -2, upper = 2, x = 0.5, g, obj, dual;
+	struct retry_fixture test = {.balance={LINEAR_BALANCE,0}, .a=0.1, .b=0.01};
+	A4SqpProblem p = create(1,&lo,&hi,1,&lower,&upper,1,1,0,&retry_value,
+		&balance_value,&retry_gradient,&balance_jacobian,&retry_hessian);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+	CU_ASSERT(set_str(p,"hessian","AUTO"));
+	CU_ASSERT(set_str(p,"scaleopt","NONE"));
+	CU_ASSERT(set_int(p,"max_iter",1));
+	struct A4SqpTermination first, retry, returned;
+	struct A4SqpSolveStats stats;
+	CU_ASSERT_EQUAL(solve(p,&x,&g,&obj,&dual,NULL,NULL,&test),A4SqpMaximumIterationsExceeded);
+	CU_ASSERT_FATAL(termination(p,1,&first) && termination(p,2,&retry) && termination(p,0,&returned));
+	CU_ASSERT_STRING_EQUAL(retry.hessian,"BFGS");
+	CU_ASSERT(first.stationarity < retry.stationarity);
+	CU_ASSERT_EQUAL(returned.attempt,1);
+	CU_ASSERT_EQUAL(returned.status,first.status);
+	CU_ASSERT_DOUBLE_EQUAL(x,0.5-0.105/0.23,1e-4);
+	CU_ASSERT_EQUAL(test.last_x,x);
+	CU_ASSERT_EQUAL(g,x);
+	CU_ASSERT_DOUBLE_EQUAL(obj,x*x*(test.a+test.b*x*x),1e-12);
+	CU_ASSERT_DOUBLE_EQUAL(dual,0,1e-10);
+	CU_ASSERT(get_stats(p,&stats));
+	CU_ASSERT_EQUAL(stats.objective,obj);
+	CU_ASSERT_EQUAL(stats.dual_infeasibility_inf,first.stationarity);
+
+	/* Supplied row scales and START variable nominals remain fixed while
+	 * BFGS changes its trial vector. */
+	typedef A4SqpBool (*scaling_fn)(A4SqpProblem,double,double *,double *);
+	scaling_fn set_scales = (scaling_fn)Asc_DynamicFunction(lib,"SetA4SqpProblemScaling");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(set_scales);
+	double scale = 1;
+	CU_ASSERT(set_scales(p,1,&scale,&scale));
+	CU_ASSERT(set_str(p,"scaleopt","AUTO"));
+	CU_ASSERT(set_str(p,"variable_scale_priority","START"));
+	x = 0.5;
+	CU_ASSERT_EQUAL(solve(p,&x,&g,NULL,NULL,NULL,NULL,&test),A4SqpMaximumIterationsExceeded);
+	CU_ASSERT_FATAL(termination(p,0,&returned) && termination(p,2,&retry));
+	CU_ASSERT_EQUAL(returned.attempt,1);
+	CU_ASSERT_EQUAL(g,x);
+	CU_ASSERT_EQUAL(test.last_x,x);
+
+	/* Cancellation takes priority over the numerically better point. */
+	x = 0.5;
+	CU_ASSERT(set_callback(p,&stop_on_retry));
+	CU_ASSERT_EQUAL(solve(p,&x,NULL,NULL,NULL,NULL,NULL,&test),A4SqpUserRequestedStop);
+	CU_ASSERT_FATAL(termination(p,0,&returned));
+	CU_ASSERT_EQUAL(returned.attempt,2);
+	CU_ASSERT_DOUBLE_EQUAL(x,0.395,1e-4);
+	CU_ASSERT(set_callback(p,NULL));
+
+	/* A unit BFGS step now reaches the minimum while Newton falls short. */
+	x = 0.5;
+	test.a = 0.25;
+	test.b = 0.5;
+	/* Allow for the diagonal regularisation of the QP. */
+	CU_ASSERT(set_num(p,"step_tol",1e-4));
+	CU_ASSERT_EQUAL(solve(p,&x,&g,&obj,NULL,NULL,NULL,&test),A4SqpSolveSucceeded);
+	CU_ASSERT_FATAL(termination(p,0,&returned));
+	CU_ASSERT_EQUAL(returned.attempt,2);
+	CU_ASSERT_DOUBLE_EQUAL(x,0,1e-4);
+	CU_ASSERT_EQUAL(g,x);
+
+	release(p);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
+/* The scale for the inactive row 10*x changes from 1/2 to 1/10 on retry.
+ * Extra constant rows let the same one-variable problem exceed the
+ * endpoint budget without changing the optimum or the SQP steps. */
+static A4SqpBool retry_rows(int n, double *x, int new_x, int m, double *g, void *data){
+	g[0] = 10*x[0];
+	for(int i = 1; i < m; ++i)g[i] = 0;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool retry_rows_jacobian(int n, double *x, int new_x, int m,
+		int nnz, int *row, int *col, double *values, void *data){
+	if(values)values[0] = 10;
+	else row[0] = col[0] = 0;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool retry_checked_value(int n, double *x, int new_x, double *f, void *data){
+	struct retry_fixture *test = data;
+	/* Only the final callback resynchronisation goes directly from the
+	 * BFGS point (0.395) back to the Newton point (0.0435). */
+	int restoring = test->last_x > 0.3 && test->last_x < 0.45 && x[0] < 0.1;
+	if(restoring){
+		CU_TEST(new_x);
+		++test->restore_calls;
+	}
+	retry_value(n,x,new_x,f,data);
+	return !(restoring && test->reject_restore);
+}
+
+static void test_a4sqp_scaled_retry(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	a4sqp_termination_fn termination = (a4sqp_termination_fn)Asc_DynamicFunction(lib,"GetA4SqpTermination");
+	a4sqp_get_stats_fn get_stats = (a4sqp_get_stats_fn)Asc_DynamicFunction(lib,"GetA4SqpSolveStatistics");
+	a4sqp_set_callback_fn set_callback = (a4sqp_set_callback_fn)Asc_DynamicFunction(lib,"SetA4SqpIntermediateCallback");
+	CU_ASSERT_FATAL(create && release && set_int && set_str && solve && termination && get_stats && set_callback);
+
+	enum { MANY_ROWS = 800 };
+	double lo = -5, hi = 5, lower[MANY_ROWS], upper[MANY_ROWS], g[MANY_ROWS], dual[MANY_ROWS];
+	for(int i = 0; i < MANY_ROWS; ++i){
+		lower[i] = -20;
+		upper[i] = 20;
+	}
+	int sizes[] = {1,MANY_ROWS};
+	for(int k = 0; k < 2; ++k){
+		struct retry_fixture test = {.a=0.1, .b=0.01};
+		A4SqpProblem p = create(1,&lo,&hi,sizes[k],lower,upper,1,1,0,&retry_checked_value,
+			&retry_rows,&retry_gradient,&retry_rows_jacobian,&retry_hessian);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"hessian","EXACT_LAGRANGIAN"));
+		CU_ASSERT(set_str(p,"scaleopt","AUTO"));
+		CU_ASSERT(set_int(p,"kkt_convergence",1));
+		CU_ASSERT(set_int(p,"max_iter",1));
+		struct A4SqpTermination first, last, returned;
+		struct A4SqpSolveStats stats;
+		double x = 0.5, obj;
+		CU_ASSERT_EQUAL(solve(p,&x,g,&obj,dual,NULL,NULL,&test),A4SqpMaximumIterationsExceeded);
+		CU_ASSERT_FATAL(termination(p,1,&first) && termination(p,3,&last) && termination(p,0,&returned));
+		CU_ASSERT_STRING_EQUAL(first.row_scaling,"ROW_2NORM_T5");
+		CU_ASSERT_STRING_EQUAL(last.row_scaling,"ROW_2NORM");
+		CU_ASSERT_STRING_EQUAL(last.hessian,"BFGS_LAGRANGIAN");
+		CU_ASSERT(first.stationarity < last.stationarity);
+		CU_ASSERT(k ? returned.attempt == 3 : returned.attempt < 3);
+		CU_ASSERT_EQUAL(test.restore_calls,k ? 0 : 1);
+		CU_ASSERT_DOUBLE_EQUAL(x,k ? 0.395 : 0.5-0.105/0.23,1e-4);
+		CU_ASSERT_EQUAL(test.last_x,x);
+		CU_ASSERT_EQUAL(g[0],10*x);
+		CU_ASSERT_DOUBLE_EQUAL(dual[0],0,1e-10);
+		CU_ASSERT_DOUBLE_EQUAL(obj,x*x*(test.a+test.b*x*x),1e-12);
+		CU_ASSERT(get_stats(p,&stats));
+		CU_ASSERT_EQUAL(stats.objective,obj);
+		CU_ASSERT_EQUAL(stats.dual_infeasibility_inf,returned.stationarity);
+		if(!k){
+			/* If evaluating the saved point fails, keep the last attempt
+			 * and restore its callback state, even with optional outputs omitted. */
+			x = 0.5;
+			test.reject_restore = 1;
+			CU_ASSERT_EQUAL(solve(p,&x,NULL,NULL,NULL,NULL,NULL,&test),A4SqpMaximumIterationsExceeded);
+			CU_ASSERT_FATAL(termination(p,0,&returned));
+			CU_ASSERT_EQUAL(returned.attempt,3);
+			CU_ASSERT_EQUAL(test.restore_calls,2);
+			CU_ASSERT_DOUBLE_EQUAL(x,0.395,1e-4);
+			CU_ASSERT_EQUAL(test.last_x,x);
+			x = 0.5;
+			test.reject_restore = 0;
+			CU_ASSERT(set_callback(p,&stop_on_retry));
+			CU_ASSERT_EQUAL(solve(p,&x,NULL,NULL,NULL,NULL,NULL,&test),A4SqpUserRequestedStop);
+			CU_ASSERT_FATAL(termination(p,0,&returned));
+			CU_ASSERT_EQUAL(returned.attempt,2);
+			CU_ASSERT_EQUAL(test.restore_calls,2);
+			CU_ASSERT(!termination(p,3,&last));
+		}
+		release(p);
+	}
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 static void test_a4sqp_supplied_scale_continuation(void){
 	const char *lib = A4SQP_CORE_LIBRARY;
 	if(Asc_DynamicLoad(lib,NULL) != 0){
@@ -3420,6 +3639,8 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_jacobian_validation) \
 	T(a4sqp_feasible_restart) \
 	T(a4sqp_constraint_curvature) \
+	T(a4sqp_failed_retry) \
+	T(a4sqp_scaled_retry) \
 	T(a4sqp_supplied_scale_continuation) \
 	T(a4sqp_feasibility_start) \
 	T(a4sqp_attempt_history) \
