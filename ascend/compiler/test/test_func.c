@@ -181,6 +181,10 @@ static void test_test1(void){
 	CU_ASSERT_DOUBLE_EQUAL(FuncEval(f,-M_PI/4),1./sqrt(2),EPS);
 	CU_ASSERT_DOUBLE_EQUAL(FuncDeriv(f,M_PI/2),-1,EPS);
 	CU_ASSERT_DOUBLE_EQUAL(FuncDeriv(f,-M_PI/2),+1,EPS);
+	enum safe_err cos_err = safe_ok;
+	CU_ASSERT_DOUBLE_EQUAL(f->safederiv(M_PI/2,&cos_err),-1,EPS);
+	CU_ASSERT_DOUBLE_EQUAL(f->safederiv(-M_PI/2,&cos_err),+1,EPS);
+	CU_ASSERT_EQUAL(cos_err,safe_ok);
 	CU_ASSERT_DOUBLE_EQUAL(FuncDeriv(f,M_PI),0,EPS);
 	CU_ASSERT_DOUBLE_EQUAL(FuncDeriv(f,0),0,EPS);
 	CU_ASSERT_DOUBLE_EQUAL(FuncDeriv2(f,0),-1,EPS);

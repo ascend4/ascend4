@@ -14,6 +14,20 @@ import tempfile
 import time
 
 
+def x49_source(cells, radial):
+    """Use the same archival case for timing and sensitivity checks."""
+    source = Path(__file__).with_name('x49_legacy.a4c.in').read_text()
+    return source.replace('@CELLS@', str(cells)).replace('@RADIAL@', str(radial))
+
+
+def load_x49(lib, source):
+    with tempfile.TemporaryDirectory(prefix='ida-tga-') as tmp:
+        model = Path(tmp) / 'case.a4c'
+        model.write_text(source)
+        lib.load(str(model))
+    return lib.findType('batch_case_X49')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--models', type=Path, required=True, help='fboard2 models directory')
@@ -30,15 +44,10 @@ def main():
     sys.setdlopenflags(os.RTLD_GLOBAL | os.RTLD_NOW)
     import ascpy
 
-    source = Path(__file__).with_name('x49_legacy.a4c.in').read_text()
-    source = source.replace('@CELLS@', str(args.cells)).replace('@RADIAL@', str(args.radial))
+    source = x49_source(args.cells, args.radial)
     start = time.perf_counter()
     lib = ascpy.Library()
-    with tempfile.TemporaryDirectory(prefix='ida-tga-') as tmp:
-        model = Path(tmp) / 'case.a4c'
-        model.write_text(source)
-        lib.load(str(model))
-    typ = lib.findType('batch_case_X49')
+    typ = load_x49(lib, source)
     sim = typ.getSimulation('sim', True)
     sim.run(typ.getMethod('setup_X49'))
     sim.setSolver(ascpy.Solver('QRSlv'))

@@ -29,8 +29,8 @@
 
 #include <ascend/system/diffvars.h>
 #include <ascend/system/conditional.h>
-#include <ascend/system/slv_client.h>
 #include <ascend/system/slv_stdcalls.h>
+#include <ascend/system/slv_client.h>
 #include <ascend/system/block.h>
 #include <ascend/system/diffvars.h>
 #include <ascend/system/diffvars_impl.h>
@@ -305,14 +305,21 @@ static int integrator_ida_check_vars(IntegratorSystem *integ){
 	system_var_list_debug(integ->system);
 #endif
 
+	/* A setup method may FIX or FREE variables after the solver system
+	 * was built. Synchronise the cached flags used by var_apply_filter
+	 * for the whole solver list, including time and the derivatives. */
+	struct var_variable **vars = slv_get_solvers_var_list(integ->system);
+	int nvars = slv_get_num_solvers_vars(integ->system);
+	for(i = 0; i < nvars; ++i){
+		if(var_flags(vars[i]) & VAR_SVAR) (void)var_fixed(vars[i]);
+	}
+
 	/* add the variables from the derivative chains */
 	for(i=0; i<diffvars->nseqs; ++i){
 		seq = diffvars->seqs[i];
 		asc_assert(seq.n >= 1);
 		v = seq.vars[0];
 
-		/* update the var_fixed flag */
-		(void)var_fixed(v);
 		vok = var_apply_filter(v,&integrator_ida_nonderiv);
 
 		if(vok && !var_incident(v)){

@@ -633,6 +633,10 @@ vars.Add('SUNDIALS_LIBPATH'
 	,default_sundials_libpath
 )
 
+vars.Add(EnumVariable('IDA_BACKEND'
+	,'SUNDIALS library for the IDA integrator (AUTO tries IDAS, then IDA)'
+	,'AUTO', allowed_values=('AUTO', 'IDA', 'IDAS')
+))
 vars.Add(BoolVariable('WITH_IDA_KLU', 'Enable optional IDA sparse KLU solver when available', True))
 vars.Add('SUNDIALS_KLU_CPPPATH', 'Additional include paths for SUNDIALS KLU/SuiteSparse', '')
 vars.Add('SUNDIALS_KLU_LIBPATH', 'Additional library paths for SuiteSparse/KLU', '')
@@ -1944,7 +1948,6 @@ def CheckCONOPT(context):
 	is_ok = context.TryLink(conopt_test_text,".c")
 	context.Result(is_ok)
 
-	context.env['CONOPT_BUNDLED4'] = False
 	if not is_ok:
 		if context.env.get('CONOPT_LEGACY3'):
 			context.Message( 'Using bundled legacy CONOPT 3 header... ' )
@@ -2603,6 +2606,8 @@ if conf.env['WITH_UFSPARSE']:
 
 # CONOPT
 
+# conoptconfig.h is generated even for a minimal solver selection.
+conf.env['CONOPT_BUNDLED4'] = False
 if conf.env['WITH_CONOPT']:
 	if not conf.CheckCONOPT():
 		conf.env['CONOPT_LINKED']=False

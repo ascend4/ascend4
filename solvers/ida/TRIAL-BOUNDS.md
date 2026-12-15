@@ -50,9 +50,8 @@ The focused IDA suite passes 91 tests and 3393 assertions, including
 `trial_bound_terminal_failure`: the bounded trajectory `dx/dt=-1`, starting
 at `x=1`, cannot continue beyond zero and still terminates with IDA error -9
 and nonzero integration status. Lower/upper trial rejection and inconsistent
-bounds are covered separately. The test build command on fboard2 is
-`scons -j1 test-ida`, followed by `solvers/ida/test_ida` with the local shared
-library directory on `LD_LIBRARY_PATH`.
+bounds are covered separately. To run the suite in this tree, build with
+`scons test a4` and run `./a4 cutest integrator_ida`.
 
 Both full common U3 replays pass all numerical checks. Before the patch,
 X31's message prevents the clean-log gate; after the patch, clean

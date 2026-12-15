@@ -16,6 +16,11 @@ import warnings
 
 import pytest
 
+try:
+    from pytest import TestReport
+except ImportError:  # pytest 6 on Rocky 8
+    from _pytest.reports import TestReport
+
 
 WORKER_ENV = "ASCEND_PYTEST_WORKER"
 
@@ -119,7 +124,7 @@ def replay_reports(config, filename):
     return finished, active, failed
 
 
-def run_module(session, items, directory):
+def run_module(session, path, items, directory):
     config = session.config
     reports = directory / "reports.jsonl"
     specification = directory / "worker.json"
@@ -127,7 +132,7 @@ def run_module(session, items, directory):
     if maxfail:
         maxfail = max(1, maxfail - session.testsfailed)
     specification.write_text(json.dumps(dict(
-        nodeids=[str(item.path) + item.nodeid[len(item.nodeid.split("::")[0]):] for item in items],
+        nodeids=[str(path) + item.nodeid[len(item.nodeid.split("::")[0]):] for item in items],
         maxfail=maxfail, reports=str(reports),
     )))
     env = os.environ.copy()
@@ -150,10 +155,10 @@ def run_module(session, items, directory):
         if item is None:
             item = next((item for item in items if item.nodeid not in finished), items[-1])
         description = (
-            f"Isolated pytest worker for {item.path.name} exited with code {process.returncode}.\n"
+            f"Isolated pytest worker for {path.name} exited with code {process.returncode}.\n"
             f"Completed {len(finished)} of {len(items)} selected tests.\n{log[-16000:]}"
         )
-        config.hook.pytest_runtest_logreport(report=pytest.TestReport(
+        config.hook.pytest_runtest_logreport(report=TestReport(
             nodeid=item.nodeid, location=item.location, keywords={}, outcome="failed",
             longrepr=description, when="teardown", sections=[], duration=0,
         ))
@@ -169,10 +174,12 @@ def pytest_runtestloop(session):
         raise session.Interrupted(f"{session.testsfailed} error(s) during collection")
     modules = {}
     for item in session.items:
-        modules.setdefault(item.path, []).append(item)
-    for items in modules.values():
+        # pytest 6 on Rocky 8 exposes only the legacy py.path.local.
+        path = item.path if hasattr(item, "path") else Path(str(item.fspath))
+        modules.setdefault(path, []).append(item)
+    for path, items in modules.items():
         with tempfile.TemporaryDirectory(prefix="ascend-pytest-") as directory:
-            run_module(session, items, Path(directory))
+            run_module(session, path, items, Path(directory))
         if session.shouldfail:
             raise session.Failed(session.shouldfail)
         if session.shouldstop:

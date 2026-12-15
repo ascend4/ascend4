@@ -14,11 +14,21 @@ LAUNCHER = pathlib.Path(__file__).resolve().parents[1] / "a4"
 
 
 class PytestDisplayLauncher(unittest.TestCase):
+    @staticmethod
+    def invocation(run):
+        # Python 3.6 on Rocky 8 supports the tuple form of mock.call_args.
+        args, options = run.call_args
+        return args[0], options["env"]
+
     def launch(self, arguments, environment=None, missing=(), returncode=0):
         """Exercise real argument parsing without starting a display or pytest."""
         stderr = io.StringIO()
         with contextlib.ExitStack() as stack:
+            # Without HOME, Path.home() looks up the mocked UID 1000, which
+            # may belong to another user on the CI runner.
+            home = stack.enter_context(tempfile.TemporaryDirectory(prefix="ascend-launcher-"))
             stack.enter_context(mock.patch.dict(os.environ, environment or {}, clear=True))
+            os.environ.setdefault("HOME", home)
             stack.enter_context(mock.patch.object(sys, "argv", [str(LAUNCHER)] + arguments))
             for name in ("getuid", "geteuid", "getgid", "getegid"):
                 stack.enter_context(mock.patch.object(os, name, return_value=1000, create=True))
@@ -40,10 +50,9 @@ class PytestDisplayLauncher(unittest.TestCase):
             with self.subTest(environment=inherited):
                 run, _, code, stderr = self.launch(["pytest", "test/", "-q"], inherited)
                 self.assertEqual(code, 0)
-                command = run.call_args.args[0]
+                command, env = self.invocation(run)
                 self.assertEqual(command[:2], ["/usr/bin/xvfb-run", "-a"])
                 self.assertEqual(command[3:], ["-m", "pytest", "test/", "-q"])
-                env = run.call_args.kwargs["env"]
                 self.assertEqual(env["GDK_BACKEND"], "x11")
                 self.assertNotIn("WAYLAND_DISPLAY", env)
                 self.assertIn("ascend_pytest", env["PYTEST_PLUGINS"].split(","))
@@ -58,9 +67,10 @@ class PytestDisplayLauncher(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         which.assert_not_called()
-        self.assertEqual(run.call_args.args[0][1:], ["-m", "pytest", "test/", "-q"])
+        command, env = self.invocation(run)
+        self.assertEqual(command[1:], ["-m", "pytest", "test/", "-q"])
         for key, value in inherited.items():
-            self.assertEqual(run.call_args.kwargs["env"][key], value)
+            self.assertEqual(env[key], value)
         self.assertNotIn("private Xvfb display", stderr)
 
     def test_missing_display_tools_fail_without_desktop_fallback(self):
@@ -78,7 +88,8 @@ class PytestDisplayLauncher(unittest.TestCase):
                 run, _, code, _ = self.launch(["pytest", "--visible"] + arguments)
                 self.assertEqual(code, 0)
                 expected = arguments[1:] if arguments[0] == "--" else arguments
-                self.assertEqual(run.call_args.args[0][1:], ["-m", "pytest"] + expected)
+                command, _ = self.invocation(run)
+                self.assertEqual(command[1:], ["-m", "pytest"] + expected)
 
     def test_help_is_forwarded_with_and_without_visible(self):
         for visible in ([], ["--visible"]):
@@ -86,13 +97,15 @@ class PytestDisplayLauncher(unittest.TestCase):
                 with self.subTest(visible=visible, help_flag=help_flag):
                     run, _, code, _ = self.launch(["pytest"] + visible + [help_flag])
                     self.assertEqual(code, 0)
-                    self.assertEqual(run.call_args.args[0][-3:], ["-m", "pytest", help_flag])
+                    command, _ = self.invocation(run)
+                    self.assertEqual(command[-3:], ["-m", "pytest", help_flag])
 
     def test_display_wraps_debugger_not_the_other_way_around(self):
         run, _, code, _ = self.launch(["--gdb1", "pytest", "test/"])
         self.assertEqual(code, 0)
-        self.assertEqual(run.call_args.args[0][:3], ["/usr/bin/xvfb-run", "-a", "gdb"])
-        self.assertEqual(run.call_args.args[0][-1], "--no-isolation")
+        command, _ = self.invocation(run)
+        self.assertEqual(command[:3], ["/usr/bin/xvfb-run", "-a", "gdb"])
+        self.assertEqual(command[-1], "--no-isolation")
 
     def test_gprofng_profiles_tests_inside_selected_display(self):
         for options in (["--gprofng"], ["--gprofng", "profile.er"], ["--gprofng=profile.er"]):
@@ -123,14 +136,31 @@ class PytestDisplayLauncher(unittest.TestCase):
     def test_existing_pytest_plugins_are_preserved(self):
         run, _, code, _ = self.launch(["pytest"], {"PYTEST_PLUGINS": "other_plugin,ascend_pytest"})
         self.assertEqual(code, 0)
-        self.assertEqual(run.call_args.kwargs["env"]["PYTEST_PLUGINS"], "other_plugin,ascend_pytest")
+        _, env = self.invocation(run)
+        self.assertEqual(env["PYTEST_PLUGINS"], "other_plugin,ascend_pytest")
 
     def test_non_pytest_commands_do_not_use_xvfb(self):
         run, which, code, _ = self.launch(["solvers"])
         self.assertEqual(code, 0)
         which.assert_not_called()
-        self.assertEqual(pathlib.Path(run.call_args.args[0][-1]).name, "listsolvers.py")
-        self.assertIsNone(run.call_args.kwargs["env"])
+        command, env = self.invocation(run)
+        self.assertEqual(pathlib.Path(command[-1]).name, "listsolvers.py")
+        self.assertIsNone(env)
+
+    def test_run_and_int_forward_sensitivity_arguments_once(self):
+        flags = ["--sens-of", "unit[1].y", "--wrt", "a", "--sens-of", "v",
+                 "--wrt-initial", "v", "--wrt", "b", "--plot", "--sens-scale", "raw",
+                 "--output", "obs.tsv", "--sens-output", "samples.tsv", "--event-output", "events.tsv"]
+        for action in ("run", "int"):
+            with self.subTest(action=action):
+                run, _, code, _ = self.launch([action, "model.a4c"] + flags)
+                self.assertEqual(code, 0)
+                command, _ = self.invocation(run)
+                self.assertEqual(pathlib.Path(command[1]).name, "runmodel.py")
+                self.assertEqual(command.count("--integrate"), 1)
+                self.assertCountEqual(list(map(str, command[3:])), ["--integrate"] + flags)
+                for flag, names in (("--sens-of", ["unit[1].y", "v"]), ("--wrt", ["a", "b"])):
+                    self.assertEqual([command[i + 1] for i, arg in enumerate(command) if arg == flag], names)
 
     def test_test_runner_exit_code_is_preserved(self):
         _, _, code, _ = self.launch(["pytest"], returncode=5)

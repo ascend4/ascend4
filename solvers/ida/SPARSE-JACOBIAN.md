@@ -391,7 +391,7 @@ request fails instead of falling back.
 On the local double-precision, 64-bit-index SUNDIALS 6.4.1 installation:
 
 * Main `integrator_ida` suite: 79/79 passed with DENSE and with KLU.
-* Focused `test-ida` runner: 82/82 passed with each solver, including direct
+* With the internal checks included, 82/82 passed with each solver, including direct
   entry comparison at `c_j=0,1,1000`, initially zero derivatives becoming
   nonzero, overlapping state/derivative contributions, and setup-failure
   retry. A same-dimension event replaces `z=y` with `z=w`; a separate fixture
@@ -408,18 +408,15 @@ On the local double-precision, 64-bit-index SUNDIALS 6.4.1 installation:
 Typical local commands, with CUnit available in the configured paths:
 
 ```sh
-scons -j4 test test-ida solvers/ida solvers/lrslv solvers/qrslv MALLOC_DEBUG=False
-LD_LIBRARY_PATH=.:$HOME/.local/lib test/test integrator_ida
-ASC_TEST_IDA_LINSOLVER=KLU LD_LIBRARY_PATH=.:$HOME/.local/lib test/test integrator_ida
-LD_LIBRARY_PATH=.:$HOME/.local/lib solvers/ida/test_ida
-ASC_TEST_IDA_LINSOLVER=KLU LD_LIBRARY_PATH=.:$HOME/.local/lib solvers/ida/test_ida
+scons -j4 test a4 solvers/ida solvers/lrslv solvers/qrslv MALLOC_DEBUG=False
+./a4 cutest integrator_ida
+ASC_TEST_IDA_LINSOLVER=KLU ./a4 cutest integrator_ida
 ```
 
-The focused runner links the IDA implementation objects so internal matrix
-callbacks can be tested without exporting them as a public plugin API. The
-main harness runs the public integration tests. Build LRSlv as well: stale
-local LRSlv binaries initially caused eight shared event-test failures; these
-all disappeared after rebuilding from this branch.
+The CUnit executable links the IDA implementation objects so the suite can
+test internal matrix callbacks without exporting them as a public plugin API.
+Build LRSlv as well. Rebuilding stale local LRSlv binaries resolved eight
+event-test failures.
 
 ### Branch audit
 
