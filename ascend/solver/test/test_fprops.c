@@ -453,6 +453,43 @@ static void test_property_jacobians(void){
 	destroy_test_simulation(&S);
 }
 
+static void test_heatex_slices(void){
+	SlvReqC S;
+	load_fprops_model("test/fprops/heatex_check.a4c","heatex_check",&S);
+	struct Instance *pinch = child_by_name(GetSimulationRoot(S.siminst),"pinch");
+	struct BlackBoxCache *cache = find_blackbox_cache_for_output(pinch,"heatex_DT_phmphmQ");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(cache);
+	ExtBBoxFunc *value = cache->efunc->u.black.value;
+	cache->interp.task = bb_func_eval;
+	double x[] = {1e5,4e5,1,1e5,1e6,1,1e5}, base, result;
+	CU_ASSERT_EQUAL_FATAL(value(&cache->interp,7,1,x,&base,NULL),0);
+	CU_ASSERT(isfinite(base) && base > 0);
+	/* The cold stream can fail only after several valid slices. */
+	const double bad[] = {0,2.4e6,0,0,-1e8,0,NAN};
+	for(int i=0; i<7; ++i){
+		double saved = x[i];
+		x[i] = bad[i];
+		result = -123;
+		CU_ASSERT_NOT_EQUAL(value(&cache->interp,7,1,x,&result,NULL),0);
+		CU_ASSERT_EQUAL(result,-123);
+		x[i] = saved;
+	}
+	CU_ASSERT_EQUAL(value(&cache->interp,7,1,x,&result,NULL),0);
+	CU_ASSERT_EQUAL(result,base);
+	check_property_jacobian(cache,x);
+	/* With zero duty all slices tie. A previous value must never supply
+	 * a stale active slice for this point. */
+	x[6] = 0;
+	double jac[7];
+	cache->interp.task = bb_deriv_eval;
+	CU_ASSERT_EQUAL(cache->efunc->u.black.deriv(&cache->interp,7,1,x,&result,jac),ASC_BBOX_DERIV_FD);
+	cache->interp.task = bb_func_eval;
+	CU_ASSERT_EQUAL(value(&cache->interp,7,1,x,&result,NULL),0);
+	cache->interp.task = bb_deriv_eval;
+	CU_ASSERT_EQUAL(cache->efunc->u.black.deriv(&cache->interp,7,1,x,&result,jac),ASC_BBOX_DERIV_FD);
+	destroy_test_simulation(&S);
+}
+
 static void test_property_cache_retry(void){
 	static const struct {
 		const char *model, *function;
@@ -966,6 +1003,7 @@ TESTS1(T,X)
 #define TESTS(T) \
 	TESTS1(T,X) \
 	X T(property_jacobians) \
+	X T(heatex_slices) \
 	X T(property_cache_retry) \
 	X T(nox_air_debug_1100K) \
 	X T(nox_air_debug_lowT_fresh_characterization) \
