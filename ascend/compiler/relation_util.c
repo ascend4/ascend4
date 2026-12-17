@@ -3261,8 +3261,7 @@ int RelationCalcResidGradRev(struct Instance *i, double *residual, double *gradi
 	}
 
 	if(reltype == e_blackbox){
-		//return BlackBoxCalcResidGrad(i, residual, gradient, r);
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Black Box Relation not implemented");
+		return BlackBoxCalcResidGrad(i, residual, gradient, r);
 	}
 
 	assert(reltype >= TOK_REL_TYPE_LOW && reltype <= TOK_REL_TYPE_HIGH);
@@ -3307,12 +3306,7 @@ enum safe_err RelationCalcResidGradRevSafe(struct Instance *i
 		return not_safe;
 	}
 	if(reltype == e_blackbox){
-		/*if(BlackBoxCalcResidGrad(i, residual, gradient, r) ) {
-			not_safe = safe_problem;
-		}
-		MSG("Relation Type: e_blackbox");
-		return not_safe;*/
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Black Box Relation not implemented");
+		return BlackBoxCalcResidGrad(i, residual, gradient, r) ? safe_problem : safe_ok;
 	}
 	if(reltype >= TOK_REL_TYPE_LOW && reltype <= TOK_REL_TYPE_HIGH) {
 #if 0

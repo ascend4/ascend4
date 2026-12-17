@@ -35,6 +35,8 @@
 #include <ascend/compiler/atomvalue.h>
 #include <ascend/compiler/pending.h>
 #include <ascend/compiler/initialize.h>
+#include <ascend/compiler/mathinst.h>
+#include <ascend/compiler/relation_util.h>
 #include <ascend/compiler/rel_blackbox.h> // needed for leak test
 
 #include <ascend/compiler/packages.h>
@@ -225,6 +227,37 @@ static void test_pass24(void){
 	load_solve_test("passarray","pass24");
 }
 
+static void test_reverse_gradient(void){
+	struct Instance *sim = load_model("bbox3",0);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(sim);
+	struct Instance *root = GetSimulationRoot(sim);
+	struct Instance *xs = ChildByChar(root,AddSymbol("x"));
+	struct Instance *ys = ChildByChar(root,AddSymbol("y"));
+	struct Instance *x = InstanceChild(xs,1), *y = InstanceChild(ys,2);
+	struct Instance *r1 = RelationsForAtom(InstanceChild(ys,1),1);
+	struct Instance *r2 = RelationsForAtom(y,1);
+	const struct relation *rel = GetInstanceRelationOnly(r1);
+	CU_ASSERT_FATAL(NumberVariables(rel) == 4);
+	SetRealAtomValue(x,2.0,0);
+	SetRealAtomValue(InstanceChild(xs,2),4.0,0);
+	SetRealAtomValue(InstanceChild(xs,3),0,0);
+	SetRealAtomValue(InstanceChild(ys,1),9.0,0);
+	SetRealAtomValue(y,20.0,0);
+	double res, grad[4], forward[4];
+	CU_ASSERT_EQUAL(RelationCalcResidGrad(r1,&res,forward),0);
+	CU_ASSERT_EQUAL(RelationCalcResidGradRev(r1,&res,grad),0);
+	CU_ASSERT_EQUAL(res,5.0);
+	for(int i = 0; i < 4; ++i){
+		CU_ASSERT_EQUAL(grad[i],forward[i]);
+		CU_ASSERT_EQUAL(grad[i],RelationVariable(rel,i+1) == x ? -2.0 :
+			RelationVariable(rel,i+1) == InstanceChild(ys,1) ? 1.0 : 0.0);
+	}
+	CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r2,&res,grad),safe_ok);
+	CU_ASSERT_EQUAL(res,12.0);
+	sim_destroy(sim);
+	Asc_CompilerDestroy();
+}
+
 /**
    Test that blackbox cache is torn down properly after destroy.
 */
@@ -265,6 +298,7 @@ static void test_cache_teardown(void){
 	T(pass22) \
 	T(pass23) \
 	T(pass24) \
-    T(cache_teardown)
+	T(reverse_gradient) \
+	T(cache_teardown)
 
 REGISTER_TESTS_SIMPLE(compiler_blackbox, TESTS)
