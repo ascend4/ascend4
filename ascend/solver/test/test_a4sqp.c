@@ -2248,6 +2248,57 @@ static void test_a4sqp_decomp_blackbox(void){
 	CU_ASSERT_EQUAL(result,0);
 }
 
+static void test_a4sqp_blackbox_modes(void){
+	int status;
+	Asc_CompilerInit(1);
+	CU_TEST(0 == Asc_PutEnv(ASC_ENV_LIBRARY "=models"));
+	CU_TEST(0 == Asc_PutEnv(ASC_ENV_SOLVERS "=solvers/a4sqp" OSPATH_DIV "solvers/qrslv"));
+	solver_destroy_engines();
+	if(package_load("a4sqp",NULL) || package_load("qrslv",NULL)){
+		solver_destroy_engines();
+		Asc_CompilerDestroy();
+		CU_SKIP("A4SQP and QRSlv required for PRE");
+	}
+	Asc_OpenModule("test/a4sqp/decomp_blackbox.a4c",&status);
+	CU_ASSERT_FATAL(status == 0 && zz_parse() == 0);
+	struct Instance *sim = SimsCreateInstance(AddSymbol("a4sqp_blackbox_modes"),AddSymbol("modes"),e_normal,NULL);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(sim);
+	struct Instance *root = GetSimulationRoot(sim);
+	CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol("on_load")),"modes",
+		ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
+	slv_system_t sys = system_build(root);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(sys);
+	CU_ASSERT_FATAL(slv_select_solver(sys,slv_lookup_client("A4SQP")) != -1);
+	struct A4SqpSystem *a4 = slv_get_client_token(sys);
+	slv_parameters_t p;
+	slv_get_parameters(sys,&p);
+	const struct {
+		const char *method, *mode;
+		int pre, rows;
+		double objective;
+	} cases[] = {
+		{"upstream", "AUTO",             1, 0,  0},
+		{"excluded", "AUTO",             0, 0, 25}
+	};
+	for(unsigned k = 0; k < sizeof(cases)/sizeof(cases[0]); ++k){
+		CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol(cases[k].method)),"modes",
+			ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
+		slv_set_char_parameter(&SLV_PARAM_CHAR(&p,A4SQP_PARAM_HESS_MODE),cases[k].mode);
+		SLV_PARAM_BOOL(&p,A4SQP_PARAM_DECOMP) = cases[k].pre;
+		slv_set_parameters(sys,&p);
+		CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+		CU_ASSERT_EQUAL(a4->decomp.npre,cases[k].pre);
+		CU_ASSERT_EQUAL(a4->view.n_rel,cases[k].rows);
+		CU_ASSERT(slv_solve(sys) == 0 && a4->status.converged);
+		CU_ASSERT_DOUBLE_EQUAL(a4->view.obj_value,cases[k].objective,1e-9);
+	}
+	system_destroy(sys);
+	system_free_reused_mem();
+	sim_destroy(sim);
+	solver_destroy_engines();
+	Asc_CompilerDestroy();
+}
+
 static void test_a4sqp_decomp(void){
 	int status;
 	struct Instance *sim = NULL;
@@ -3857,6 +3908,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_trial_derivatives) \
 	T(a4sqp_second_order_correction) \
 	T(a4sqp_decomp) \
+	T(a4sqp_blackbox_modes) \
 	T(a4sqp_decomp_blackbox) \
 	T(a4sqp_native_sparse_hessian) \
 	T(a4sqp_evaluation_domain) \

@@ -1348,7 +1348,7 @@ static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 	asc_a4sqp_clear_decomp(&sys->decomp);
 	sys->view.rels = NULL;
 	int decomp = SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_DECOMP);
-	if(decomp){
+	{
 		/* Synchronise the flags used by the sort and DOF filters after
 		 * model methods have changed FIX, FREE or equation inclusion. */
 		struct var_variable **v = slv_get_solvers_var_list(server);
@@ -1366,6 +1366,26 @@ static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 	if(decomp && asc_a4sqp_decompose(sys,sorted_rels,sorted_vars)){
 		sys->status.ok = sys->status.ready_to_solve = FALSE;
 		return 1;
+	}
+	/* Sorting puts equalities first, but the tail can contain both active
+	 * inequalities and excluded rows. Use the same inclusion rule when
+	 * PRE is off or when QRSlv returned the full problem. */
+	if(!sys->decomp.rels){
+		const rel_filter_t filter = {REL_ACTIVE | REL_INCLUDED, REL_ACTIVE | REL_INCLUDED};
+		int32 count = slv_count_solvers_rels(server,&filter);
+		if(count < slv_get_num_solvers_rels(server)){
+			sys->decomp.rels = A4SQP_NEW_ARRAY(struct rel_relation *,(size_t)count + 1);
+			if(!sys->decomp.rels){
+				sys->status.ok = FALSE;
+				return 1;
+			}
+			struct rel_relation **rels = slv_get_solvers_rel_list(server);
+			int32 n = 0;
+			for(int32 i = 0; rels[i]; ++i){
+				if(rel_apply_filter(rels[i],&filter))sys->decomp.rels[n++] = rels[i];
+			}
+			sys->decomp.rels[n] = NULL;
+		}
 	}
 	if(asc_a4sqp_build_view(sys,server)){
 		sys->status.ok = FALSE;
