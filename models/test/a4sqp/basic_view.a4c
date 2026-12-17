@@ -23,7 +23,7 @@ METHOD on_load;
 	x.upper_bound := 10;
 	y.lower_bound := -10;
 	y.upper_bound := 10;
-	x.nominal := 2;
+	x.nominal := -2; (* The solver uses the magnitude as its scale. *)
 	y.nominal := 4;
 END on_load;
 

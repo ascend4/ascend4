@@ -140,7 +140,8 @@ static void a4sqp_view_capture_vars(struct A4SqpView *view){
 		view->var_value[i] = var_value(var);
 		view->var_lower[i] = var_lower_bound(var);
 		view->var_upper[i] = var_upper_bound(var);
-		view->var_nominal[i] = var_nominal(var);
+		/* Signed ASCEND quantities (e.g. compressor work) can have negative nominals. */
+		view->var_nominal[i] = fabs(var_nominal(var));
 		view->var_fixed[i] = var_fixed(var);
 	}
 }
