@@ -1153,8 +1153,8 @@ static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys,
 	if(!deferred && projection_name != NULL && strcmp(projection_name,"OFF") != 0){
 		flags |= SYSTEM_LSQ_ANALYSE_BUILD_PROJECTION;
 	}
-	/* The LSQ analyser sees the full server, including PRE variables. */
-	if(sys->decomp.npre || sys->view.obj == NULL || sys->view.n_rel != 0){
+	/* The LSQ analyser sees the full server, including PRE and POST. */
+	if(sys->decomp.column || sys->view.obj == NULL || sys->view.n_rel != 0){
 		return -1;
 	}
 	a4sqp_report_progress(&sys->params, (flags & SYSTEM_LSQ_ANALYSE_BUILD_PROJECTION)
@@ -1369,7 +1369,6 @@ static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 	sys->start_nominals_n = 0;
 	asc_a4sqp_clear_decomp(&sys->decomp);
 	sys->view.rels = NULL;
-	int decomp = SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_DECOMP);
 	{
 		/* Synchronise the flags used by the sort and DOF filters after
 		 * model methods have changed FIX, FREE or equation inclusion. */
@@ -1385,7 +1384,7 @@ static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP failed to sort ASCEND solver variable/relation lists.");
 		return 1;
 	}
-	if(decomp && asc_a4sqp_decompose(sys,sorted_rels,sorted_vars)){
+	if(asc_a4sqp_decompose(sys,sorted_rels,sorted_vars)){
 		sys->status.ok = sys->status.ready_to_solve = FALSE;
 		return 1;
 	}
@@ -1673,13 +1672,21 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 		|| solve_status == A4SqpInvalidNumberDetected) && asc_a4sqp_check_evaluations(sys,"returned point")){
 		return 1;
 	}
+	/* Only announce convergence after the complete model has passed. */
+	int solved = solve_status == A4SqpSolveSucceeded || solve_status == A4SqpSolvedToAcceptableLevel;
+	if(solved && sys->decomp.npost && asc_a4sqp_postsolve(sys)){
+		sys->status.ok = FALSE;
+		sys->status.converged = FALSE;
+		sys->status.ready_to_solve = FALSE;
+		return 1;
+	}
 	if(have_termination){
 		asc_a4sqp_report_termination(sys,&termination);
 	}else{
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP could not start the solve (%s).",
 			solve_status == A4SqpInsufficientMemory ? "insufficient memory" : "invalid problem");
 	}
-	if(solve_status == A4SqpSolveSucceeded || solve_status == A4SqpSolvedToAcceptableLevel){
+	if(solved){
 		sys->status.converged = TRUE;
 		sys->status.diverged = FALSE;
 		sys->status.iteration_limit_exceeded = FALSE;

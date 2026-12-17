@@ -24,7 +24,7 @@ METHOD on_load;
 END on_load;
 METHOD optimise;
 	SOLVER A4SQP;
-	OPTION decomp TRUE;
+	OPTION decomp 'PRE';
 	SOLVE;
 END optimise;
 END a4sqp_decomp;

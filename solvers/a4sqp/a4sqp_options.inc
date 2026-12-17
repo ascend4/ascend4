@@ -182,6 +182,6 @@ A4SQP_OPTION(CONSTRAINT_PROBE_LIMIT,INT,constraint_probe_limit,"Constraint curva
 A4SQP_OPTION(FEASIBILITY_START,STR,feasibility_start,"Feasibility start",3,
 		"Try a bounded feasibility repair in variables with zero initial objective derivative, followed by a short Lagrangian BFGS solve. FALLBACK waits for a failed first line search. FIRST tries before ordinary SQP. OFF skips the repair.",
 		"FALLBACK",((const char *const[]){"OFF","FIRST","FALLBACK",NULL}),A4SQP_TRUE)
-A4SQP_METADATA(DECOMP,BOOL,decomp,"Pre-solve independent equations",1,
-		"Use QRSlv to solve upstream ASCEND equations once before SQP. For multiple roots the initial values determine which branch QRSlv finds.",
-		0,A4SQP_FALSE)
+A4SQP_METADATA(DECOMP,STR,decomp,"ASCEND decomposition",1,
+		"OFF keeps the full problem. PRE solves independent equations once with QRSlv. QUICK adds downstream solves while retaining bounds and inequalities in SQP. CHECK also defers downstream bounds and inequalities. A failed downstream solve or check fails the solve.",
+		"OFF",((const char *const[]){"OFF","PRE","QUICK","CHECK",NULL}),A4SQP_FALSE)

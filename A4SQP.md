@@ -393,7 +393,7 @@ ASCEND adapter code lives in:
   implementation, option transfer, solve/status mapping, and exact Hessian
   callback bridge.
 - `solvers/a4sqp/asc_a4sqp_adapter.c`: ASCEND adapter entry points.
-- `solvers/a4sqp/asc_a4sqp_decomp.c` selects and solves independent ASCEND equations.
+- `solvers/a4sqp/asc_a4sqp_decomp.c` selects PRE, OPT and POST and runs QRSlv on the equation subsystems.
 - `solvers/a4sqp/asc_a4sqp_diag.c`: ASCEND progress callback bridge.
 - `solvers/a4sqp/asc_a4sqp_params.c`: ASCEND solver parameter definitions.
 - `solvers/a4sqp/asc_a4sqp_report.c`: ASCEND-facing progress/view/iteration
@@ -513,7 +513,7 @@ The following modes can use an exact Hessian callback.
 - `AUTO` selects `EXACT_LAGRANGIAN` when available and BFGS otherwise.
 
 For native ASCEND models, `OPTION hessian 'AUTO';` checks the objective and
-the active, included constraints left after PRE. A retained blackbox has
+the active, included constraints retained in OPT. A retained blackbox has
 no second derivative support in ASCEND. A4SQP names the first such row in
 an informational message and uses BFGS for that solve. An explicit
 `EXACT_LAGRANGIAN` request fails with a diagnostic in this case.
@@ -718,28 +718,36 @@ QP failure.
 - `OpenA4SqpOutputFile` is present for IPOPT API shape but is not implemented
   as a useful output sink yet.
 
-## Native ASCEND pre-calculation
+## Native ASCEND decomposition
 
-Enable the optional PRE split in a model method with
+Choose a decomposition mode in a model method with
 
 ```ascend
 SOLVER A4SQP;
-OPTION decomp TRUE;
+OPTION decomp 'CHECK';
 OPTION progress_log TRUE;
 SOLVE;
 ```
 
-`decomp` defaults to `FALSE`. The progress log is optional. For the
+| `decomp` | What A4SQP does |
+| --- | --- |
+| `OFF` (default) | Optimise the full problem. |
+| `PRE` | Solve the equations determined by fixed inputs once before optimisation. |
+| `QUICK` | Apply PRE and defer unbounded downstream blocks. Keep finite bounds and inequalities in SQP. |
+| `CHECK` | Apply PRE and defer downstream blocks even when bounded. Check their limits and associated inequalities after SQP. |
+
+For models using the earlier boolean option, replace `TRUE` with `'PRE'`
+and `FALSE` with `'OFF'`. The progress log is optional. For the
 [coupled example](models/test/a4sqp/decomp.a4c) the message
-`decomp pre=3 pre_blocks=2 opt_vars=2 opt_rels=2` means QRSlv solved
+`decomp pre=3 pre_blocks=2 opt_vars=2 opt_rels=2 post=0 post_ineq=0` means QRSlv solved
 three equations in two blocks, leaving two variables and two constraints
 for SQP. The [blackbox example](models/test/a4sqp/decomp_blackbox.a4c)
 leaves a single variable and an objective.
 
-At each presolve, libascend's `slvDOF_eligible` finds the variables reachable
-from unassigned variables through the active equality assignment. These
-stay in OPT. The remaining free variables and the equalities that determine
-them form PRE. QRSlv gets an equation-only subsystem with private solver
+With decomposition enabled, libascend's `slvDOF_eligible` finds the variables
+reachable from unassigned variables through the active equality assignment.
+The remaining free variables and the equalities that determine them form
+PRE. QRSlv gets an equation-only subsystem with private solver
 lists and incidence, so it can partition and solve nonlinear blocks without
 seeing the objective or reordering the parent lists. It shares the model
 values and external function caches. The parent variables keep their
@@ -749,17 +757,24 @@ A4SQP checks that the PRE values are finite and inside their bounds and
 that the absolute residual of every removed equation is at most `feas_tol`.
 If QRSlv is unavailable, fails, or fails these checks, A4SQP restores the
 starting values and tries the full problem. A user interrupt stops the
-solve. Systems without a square PRE subset or a remaining degree of
-freedom use the full problem. With multiple roots, the starting values
+solve. Systems without a remaining degree of freedom use the full
+problem. With multiple roots, the starting values
 can affect which branch QRSlv selects. Use this option when the upstream
 solution is unique or the chosen branch is appropriate.
 
-SQP retains the objective, all included active inequalities and all
-equations downstream of design choices, including reporting equations.
-The reduced view omits PRE rows and columns from trial points and
-derivative matrices. It bypasses the native least-squares shortcut, which
-uses the full variable list. The standalone C and CUTEst/SIFDecode
-solve paths have no PRE step.
+Both `QUICK` and `CHECK` can find downstream blocks (POST) even when
+PRE is empty. QRSlv solves POST after SQP converges. A failed POST solve
+or check restores the deferred outputs and fails the overall solve.
+If `CHECK` reports a limit violation, use `QUICK` to enforce it during
+optimisation. If a downstream equation cannot be solved, use `PRE` or
+`OFF`. A4SQP does not repartition and retry automatically.
+See [decomposition details](solvers/a4sqp/DECOMPOSITION.md) for how
+design variables are selected and a worked example.
+
+The reduced view omits PRE and POST rows and columns from trial points
+and derivative matrices. It bypasses the native least-squares shortcut,
+which uses the full variable list. The standalone C and CUTEst/SIFDecode
+solve paths have no ASCEND decomposition step.
 
 ## Native blackbox derivatives
 
@@ -780,7 +795,7 @@ for another attempt.
 Run the focused tests with
 
 ```sh
-./a4 cutest solver_a4sqp.a4sqp_decomp solver_a4sqp.a4sqp_decomp_blackbox \
+./a4 cutest solver_a4sqp.a4sqp_decomp solver_a4sqp.a4sqp_decomp_blackbox solver_a4sqp.a4sqp_post \
     solver_a4sqp.a4sqp_blackbox_modes compiler_blackbox.cache_retry solver_fprops.property_cache_retry
 ```
 

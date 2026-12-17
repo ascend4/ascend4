@@ -21,12 +21,14 @@
 #include <ascend/compiler/slvreq.h>
 #include <ascend/compiler/symtab.h>
 #include <ascend/solver/solver.h>
+#include <ascend/system/block.h>
 #include <ascend/system/system.h>
 #include <ascend/system/slv_client.h>
 #include <ascend/system/slv_param.h>
 #include <ascend/system/var.h>
 #include <ascend/utilities/ascDynaLoad.h>
 #include <ascend/utilities/config.h>
+#include <ascend/utilities/error.h>
 
 #include <solvers/a4sqp/asc_a4sqp_internal.h>
 #include <solvers/a4sqp/a4sqp_c.h>
@@ -2288,7 +2290,7 @@ static void test_a4sqp_blackbox_modes(void){
 		CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol(cases[k].method)),"modes",
 			ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
 		slv_set_char_parameter(&SLV_PARAM_CHAR(&p,A4SQP_PARAM_HESS_MODE),cases[k].mode);
-		SLV_PARAM_BOOL(&p,A4SQP_PARAM_DECOMP) = cases[k].pre;
+		CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&p,"decomp",cases[k].pre ? "PRE" : "OFF"),0);
 		slv_set_parameters(sys,&p);
 		CU_ASSERT_FATAL(slv_presolve(sys) == 0);
 		CU_ASSERT_EQUAL(a4->decomp.npre,cases[k].pre);
@@ -2313,6 +2315,207 @@ static void test_a4sqp_blackbox_modes(void){
 			CU_ASSERT_PTR_NULL(strstr(progress.buffer,"AUTO selected BFGS"));
 		}
 	}
+	system_destroy(sys);
+	system_free_reused_mem();
+	sim_destroy(sim);
+	solver_destroy_engines();
+	Asc_CompilerDestroy();
+}
+
+static char post_errors[2048];
+
+static int a4sqp_capture_post_error(ERROR_REPORTER_CALLBACK_ARGS){
+	(void)filename;
+	(void)line;
+	(void)funcname;
+	if(sev != ASC_USER_ERROR)return 0;
+	size_t used = strlen(post_errors);
+	return vsnprintf(post_errors + used,sizeof(post_errors) - used,fmt,args);
+}
+
+static int a4sqp_solve_capture_post(slv_system_t sys){
+	post_errors[0] = '\0';
+	error_reporter_set_callback(a4sqp_capture_post_error);
+	int err = slv_solve(sys);
+	error_reporter_set_callback(NULL);
+	return err;
+}
+
+static void test_a4sqp_post(void){
+	int status;
+	Asc_CompilerInit(1);
+	CU_TEST(0 == Asc_PutEnv(ASC_ENV_LIBRARY "=models"));
+	CU_TEST(0 == Asc_PutEnv(ASC_ENV_SOLVERS "=solvers/a4sqp" OSPATH_DIV "solvers/qrslv"));
+	solver_destroy_engines();
+	if(package_load("a4sqp",NULL) || package_load("qrslv",NULL)){
+		solver_destroy_engines();
+		Asc_CompilerDestroy();
+		CU_SKIP("A4SQP and QRSlv required for POST");
+	}
+	Asc_OpenModule("test/a4sqp/decomp_blackbox.a4c",&status);
+	CU_ASSERT_FATAL(status == 0 && zz_parse() == 0);
+	struct Instance *sim = SimsCreateInstance(AddSymbol("a4sqp_post"),AddSymbol("modes"),e_normal,NULL);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(sim);
+	struct Instance *root = GetSimulationRoot(sim);
+	CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol("on_load")),"modes",
+		ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
+	slv_system_t sys = system_build(root);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(sys);
+	CU_ASSERT_FATAL(slv_select_solver(sys,slv_lookup_client("A4SQP")) != -1);
+	struct A4SqpSystem *a4 = slv_get_client_token(sys);
+	slv_parameters_t p;
+	slv_get_parameters(sys,&p);
+	struct var_variable **vars = slv_get_solvers_var_list(sys);
+	struct var_variable *b = NULL, *x = NULL, *y = NULL, *z = NULL, *u = NULL, *v = NULL;
+	for(int i = 0; vars[i]; ++i){
+		char *name = var_make_name(sys,vars[i]);
+		if(strcmp(name,"b") == 0)b = vars[i];
+		if(strcmp(name,"x") == 0)x = vars[i];
+		if(strcmp(name,"y") == 0)y = vars[i];
+		if(strcmp(name,"z") == 0)z = vars[i];
+		if(strcmp(name,"u") == 0)u = vars[i];
+		if(strcmp(name,"v") == 0)v = vars[i];
+		ASC_FREE(name);
+	}
+	CU_ASSERT_FATAL(b && x && y && z && u && v);
+	/* PRE alone must keep the unbounded reporting chain in SQP. */
+	CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&p,"decomp","PRE"),0);
+	slv_set_parameters(sys,&p);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT_EQUAL(a4->decomp.npre,1);
+	CU_ASSERT_EQUAL(a4->decomp.npost,0);
+	CU_ASSERT_EQUAL(a4->view.n_var,8);
+	CU_ASSERT_EQUAL(a4->view.n_rel,8);
+	CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&p,"decomp","QUICK"),0);
+	slv_set_char_parameter(&SLV_PARAM_CHAR(&p,A4SQP_PARAM_HESS_MODE),"AUTO");
+	slv_set_parameters(sys,&p);
+	const char *methods[] = {"on_load","fail","no_pre"};
+	for(int i = 0; i < 3; ++i){
+		CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol(methods[i])),"modes",
+			ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
+		CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+		CU_ASSERT_EQUAL(a4->decomp.npre,i == 2 ? 0 : 1);
+		CU_ASSERT_EQUAL(a4->view.n_var,4);
+		CU_ASSERT_EQUAL(a4->view.n_rel,4);
+		CU_ASSERT_EQUAL_FATAL(a4->decomp.npost,4);
+		CU_ASSERT(a4->decomp.post_var[var_sindex(y)] && a4->decomp.post_var[var_sindex(z)]);
+		CU_ASSERT(a4->decomp.post_var[var_sindex(u)] && a4->decomp.post_var[var_sindex(v)]);
+		CU_ASSERT_DOUBLE_EQUAL(var_value(y),11,1e-10);
+		CU_ASSERT_DOUBLE_EQUAL(var_value(z),12,1e-10);
+		int err = a4sqp_solve_capture_post(sys);
+		if(i == 1){
+			CU_ASSERT(err && !a4->status.ok && !a4->status.converged);
+			CU_ASSERT(!a4->status.calc_ok);
+			CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"'report'"));
+			CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"'PRE' or 'OFF'"));
+			CU_ASSERT_DOUBLE_EQUAL(var_value(y),11,1e-10);
+			CU_ASSERT_DOUBLE_EQUAL(var_value(z),12,1e-10);
+			CU_ASSERT_DOUBLE_EQUAL(var_value(u),4,1e-10);
+			CU_ASSERT_DOUBLE_EQUAL(var_value(v),5,1e-10);
+		}else{
+			CU_ASSERT(!err && a4->status.ok && a4->status.converged);
+			CU_ASSERT(a4->hessian_nnz > 0);
+			CU_ASSERT_DOUBLE_EQUAL(a4->view.obj_value,1,1e-6);
+			CU_ASSERT_DOUBLE_EQUAL(var_value(y),4,1e-6);
+			CU_ASSERT_DOUBLE_EQUAL(var_value(z),3,1e-6);
+			CU_ASSERT_DOUBLE_EQUAL(var_value(u),2,1e-6);
+			CU_ASSERT_DOUBLE_EQUAL(var_value(v),3,1e-6);
+			CU_ASSERT_EQUAL(a4->decomp.post_blocks,3);
+		}
+	}
+	/* z <= 2.8 pulls y and z into OPT and moves the optimum to x = 1.42.
+	 * The coupled u,v block can still be solved after optimisation. */
+	var_set_upper_bound(z,2.8);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT_EQUAL_FATAL(a4->decomp.npost,2);
+	CU_ASSERT_EQUAL(a4->view.n_var,6);
+	CU_ASSERT_EQUAL(a4->view.n_rel,6);
+	CU_ASSERT(!a4->decomp.post_var[var_sindex(y)] && !a4->decomp.post_var[var_sindex(z)]);
+	CU_ASSERT(a4->decomp.post_var[var_sindex(u)] && a4->decomp.post_var[var_sindex(v)]);
+	CU_ASSERT(slv_solve(sys) == 0 && a4->status.ok && a4->status.converged);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(y),2.84,1e-5);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(z),2.8,1e-5);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(u),5.8/3,1e-5);
+	CU_ASSERT_EQUAL(a4->decomp.post_blocks,1);
+	/* Even a wide finite bound protects the last output and its inputs. */
+	var_set_upper_bound(z,1e308);
+	var_set_upper_bound(u,1e50);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT_EQUAL(a4->decomp.npost,0);
+	CU_ASSERT_EQUAL(a4->view.n_var,8);
+	CU_ASSERT_EQUAL(a4->view.n_rel,8);
+	var_set_upper_bound(u,1e308);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT_EQUAL(a4->decomp.npost,4);
+
+	/* Start with the same square assignment as a QRSlv warm start. The
+	 * objective refers to score, so the released input x matters here. */
+	CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol("check_limits")),"modes",
+		ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
+	var_set_fixed(x,TRUE);
+	CU_ASSERT_FATAL(slv_block_partition(sys) == 0);
+	var_set_fixed(x,FALSE);
+	CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&p,"decomp","CHECK"),0);
+	slv_set_parameters(sys,&p);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT_EQUAL_FATAL(a4->decomp.npost,6);
+	CU_ASSERT_EQUAL_FATAL(a4->decomp.npost_ineq,3);
+	CU_ASSERT_EQUAL(a4->view.n_var,2);
+	CU_ASSERT_EQUAL(a4->view.n_rel,2);
+	CU_ASSERT(!a4->decomp.post_var[var_sindex(x)]);
+	struct rel_relation *check = a4->decomp.post_rels[a4->decomp.npost];
+	rel_set_residual(check,42);
+	CU_ASSERT(a4sqp_solve_capture_post(sys) != 0);
+	CU_ASSERT(!a4->status.ok && !a4->status.converged && !a4->status.ready_to_solve);
+	CU_ASSERT(a4->status.calc_ok);
+	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"variable 'b'"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"variable 'u'"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"inequality 'q_limit'"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"inequality 'mixed_limit'"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"'QUICK'"));
+	CU_ASSERT_DOUBLE_EQUAL(var_value(x),2.5,1e-6);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(y),11,1e-10);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(u),2,1e-10);
+	CU_ASSERT_DOUBLE_EQUAL(rel_residual(check),42,1e-10);
+
+	/* Inequalities alone must also reject the returned point. */
+	var_set_upper_bound(b,4);
+	var_set_upper_bound(u,3);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT(a4sqp_solve_capture_post(sys) != 0);
+	CU_ASSERT(!a4->status.ok && !a4->status.converged && a4->status.calc_ok);
+	CU_ASSERT_PTR_NULL(strstr(post_errors,"POST variable"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"inequality 'mixed_limit'"));
+	var_set_upper_bound(b,3);
+	var_set_upper_bound(u,2.02);
+
+	/* A tighter design bound makes the same deferred checks pass. */
+	var_set_upper_bound(x,1.75);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT(slv_solve(sys) == 0 && a4->status.ok && a4->status.converged);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(x),1.75,1e-6);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(y),3.5,1e-6);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(z),sqrt(8.5),1e-6);
+	CU_ASSERT_EQUAL(a4->decomp.post_blocks,5);
+	CU_ASSERT(rel_residual(check) != 42);
+
+	/* QUICK enforces the original limits during SQP. */
+	var_set_upper_bound(x,1e20);
+	CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&p,"decomp","QUICK"),0);
+	slv_set_parameters(sys,&p);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT_EQUAL(a4->decomp.npost,0);
+	CU_ASSERT_EQUAL(a4->decomp.npost_ineq,0);
+	CU_ASSERT(slv_solve(sys) == 0 && a4->status.ok && a4->status.converged);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(x),2,1e-6);
+
+	/* A free choice between u and v must remain in the optimisation. */
+	CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol("underdetermined")),"modes",
+		ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT_EQUAL(a4->decomp.npost,0);
+	CU_ASSERT_EQUAL(a4->view.n_var,8);
+	CU_ASSERT_EQUAL(a4->view.n_rel,7);
 	system_destroy(sys);
 	system_free_reused_mem();
 	sim_destroy(sim);
@@ -2347,7 +2550,10 @@ static void test_a4sqp_decomp(void){
 	slv_parameters_t params;
 	slv_get_parameters(sys,&params);
 	int idx = find_param_index(&params,"decomp");
-	CU_ASSERT_FATAL(idx >= 0 && !SLV_PARAM_BOOL(&params,idx));
+	CU_ASSERT_FATAL(idx == A4SQP_PARAM_DECOMP && SLV_PARAM_TYPE(&params,idx) == char_parm);
+	CU_ASSERT_STRING_EQUAL(SLV_PARAM_CHAR(&params,idx),"OFF");
+	CU_ASSERT_EQUAL(params.parms[idx].info.c.high,4);
+	CU_ASSERT_EQUAL(find_param_index(&params,"decomp_post"),-1);
 	CU_ASSERT_FATAL(slv_solve(sys) == 0 && a4->status.converged);
 	CU_ASSERT_EQUAL(a4->view.n_var,5);
 	CU_ASSERT_EQUAL(a4->view.n_rel,5);
@@ -2367,7 +2573,7 @@ static void test_a4sqp_decomp(void){
 	CU_ASSERT_FATAL(p && c);
 	CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol("on_load")),"pre",
 		ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
-	SLV_PARAM_BOOL(&params,idx) = TRUE;
+	CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&params,"decomp","PRE"),0);
 	slv_set_char_parameter(&SLV_PARAM_CHAR(&params,A4SQP_PARAM_HESS_MODE),"EXACT_LAGRANGIAN");
 	slv_set_parameters(sys,&params);
 	for(int i = 0; i < 2; ++i){
@@ -2404,11 +2610,17 @@ static void test_a4sqp_decomp(void){
 	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
 	CU_ASSERT_EQUAL(a4->decomp.npre,2);
 	CU_ASSERT_EQUAL(a4->view.n_var,4);
-	SLV_PARAM_BOOL(&params,idx) = FALSE;
+	CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&params,"decomp","OFF"),0);
 	slv_set_parameters(sys,&params);
 	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
 	CU_ASSERT_EQUAL(a4->view.n_var,6);
 	CU_ASSERT_EQUAL(a4->view.n_rel,5);
+
+	/* A method or other caller can bypass the advertised choice list. */
+	slv_set_char_parameter(&SLV_PARAM_CHAR(&params,idx),"INVALID");
+	slv_set_parameters(sys,&params);
+	CU_ASSERT_NOT_EQUAL(slv_presolve(sys),0);
+	CU_ASSERT(!a4->status.ok && !a4->status.ready_to_solve);
 
 	system_destroy(sys);
 	system_free_reused_mem();
@@ -3928,6 +4140,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_attempt_history) \
 	T(a4sqp_trial_derivatives) \
 	T(a4sqp_second_order_correction) \
+	T(a4sqp_post) \
 	T(a4sqp_decomp) \
 	T(a4sqp_blackbox_modes) \
 	T(a4sqp_decomp_blackbox) \

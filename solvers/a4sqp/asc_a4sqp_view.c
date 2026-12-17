@@ -40,7 +40,7 @@ static int a4sqp_view_prepare_native(struct A4SqpSystem *sys,
 	for(int32 i = 0; vars[i]; ++i){
 		if(var_apply_filter(vars[i],&filter))++n;
 	}
-	if(sys->decomp.npre && n != sys->decomp.nfree - sys->decomp.npre)return 1;
+	if(sys->decomp.column && n != sys->decomp.nfree - sys->decomp.npre - sys->decomp.npost)return 1;
 	if(a4sqp_view_prepare(view,n,a4sqp_count_rels(rels),1))return 1;
 	view->rels = (void **)rels;
 	int32 j = 0;
@@ -51,7 +51,7 @@ static int a4sqp_view_prepare_native(struct A4SqpSystem *sys,
 
 	/* Reverse AD still emits derivatives for PRE variables, since we leave
 	 * the parent model's fixed flags unchanged. */
-	int32 capacity = n > 0 ? n + sys->decomp.npre : 1;
+	int32 capacity = sys->decomp.column ? sys->decomp.nfree : (n > 0 ? n : 1);
 	if(sys->row_capacity < capacity){
 		A4SQP_FREE(sys->row_derivs);
 		A4SQP_FREE(sys->row_vars);
@@ -211,7 +211,7 @@ static int a4sqp_view_capture_jacobian(struct A4SqpSystem *sys, int safe){
 		for(i = 0; i < view->n_rel; ++i){
 			int32 j;
 			int32 count = 0;
-			if(sys->decomp.npre && view->jac_row_start[i] == view->jac_row_start[i+1])continue;
+			if(sys->decomp.column && view->jac_row_start[i] == view->jac_row_start[i+1])continue;
 			struct rel_relation *rel = (struct rel_relation *)view->rels[i];
 			int err = relman_diff2_rev(rel,&vfilter,row_derivs,row_vars,&count,safe);
 			for(j = 0; !err && j < count; ++j){
