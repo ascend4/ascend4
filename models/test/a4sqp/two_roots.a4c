@@ -1,0 +1,51 @@
+REQUIRE "atoms.a4l";
+IMPORT "a4sqp";
+
+MODEL two_roots;
+	NOTES
+		'problem_origin' SELF {
+			Scalar control for CUTEst FLETCHER. At v = 0 the equality is
+			violated and has zero derivative. The objective can improve by
+			moving t but gives no information about which root to choose.
+			Unlike the outward slides, v starts well inside its bounds.
+			Use -r ipopt to compare solvers at zero or -r separated_start
+			to break the symmetry for A4SQP. Both roots are valid.
+			See solvers/a4sqp/CUTEST_FLETCHER.md.
+		}
+	END NOTES;
+	v, t IS_A solver_var;
+	eq: v^2 = 1;
+	obj: MINIMIZE t;
+
+METHODS
+METHOD on_load;
+	v := 0; v.lower_bound := -10; v.upper_bound := 10;
+	t := 1; t.lower_bound := 0; t.upper_bound := 10;
+	SOLVER A4SQP;
+	OPTION hessian 'BFGS_LAGRANGIAN';
+	OPTION scaleopt 'AUTO';
+	OPTION kkt_convergence TRUE;
+	OPTION restoration TRUE;
+	OPTION acceptable_iter 5;
+	OPTION qp_iteration_limit 2000;
+	OPTION max_iter 200;
+END on_load;
+
+METHOD separated_start;
+	v := 0.8;
+END separated_start;
+
+METHOD ipopt;
+	SOLVER IPOPT;
+END ipopt;
+
+METHOD ipopt_separated;
+	RUN separated_start;
+	RUN ipopt;
+END ipopt_separated;
+
+METHOD self_test;
+	ASSERT abs(v^2 - 1) < 1e-7;
+	ASSERT abs(t) < 1e-7;
+END self_test;
+END two_roots;

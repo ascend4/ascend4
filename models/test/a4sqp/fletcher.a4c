@@ -1,0 +1,85 @@
+REQUIRE "atoms.a4l";
+IMPORT "a4sqp";
+
+MODEL fletcher_triangle;
+	NOTES
+		'description' SELF {
+			Find a minimum-area right triangle containing a circle of unit
+			radius. Coordinates are in radii. The SIF objective is twice
+			the area. Both forms below retain both signs of the determinant.
+		}
+		'source' SELF {
+			R. Fletcher, Practical Methods of Optimization, 2nd ed., 1987.
+			SIF by Ph. Toint, March 1994.
+			https://github.com/ralna/SIF/blob/master/FLETCHER.SIF
+		}
+		'problem_origin' SELF {
+			At the published all-ones start the contact residual is one
+			and its gradient vanishes. A4SQP can satisfy the linear rows
+			while leaving contact unchanged. Use -r ipopt to compare at
+			the same start or -r separated_start to break the symmetry.
+			See solvers/a4sqp/CUTEST_FLETCHER.md for the minimum and the
+			experimental recovery from a singular equality.
+		}
+	END NOTES;
+
+	x1, x2, x3, x4 IS_A solver_var;
+	side1: x1 - x3 >= 1;
+	side2: x2 - x4 >= 1;
+	ordering: x3 >= x4;
+	obj: MINIMIZE x1*x2;
+
+METHODS
+METHOD on_load;
+	x1.lower_bound := -1e50; x1.upper_bound := 1e50;
+	x2.lower_bound := -1e50; x2.upper_bound := 1e50;
+	x3.lower_bound := -1e50; x3.upper_bound := 1e50;
+	x4.lower_bound := 1; x4.upper_bound := 1e50;
+	x1 := 1; x2 := 1; x3 := 1; x4 := 1;
+	SOLVER A4SQP;
+	OPTION hessian 'BFGS_LAGRANGIAN';
+	OPTION scaleopt 'AUTO';
+	OPTION kkt_convergence TRUE;
+	OPTION restoration TRUE;
+	OPTION acceptable_iter 5;
+	OPTION qp_iteration_limit 2000;
+	OPTION max_iter 200;
+END on_load;
+
+METHOD ipopt;
+	SOLVER IPOPT;
+	(* Match the nominal A4SQP target for this comparison. *)
+	OPTION tol 1e-7;
+END ipopt;
+
+METHOD ipopt_separated;
+	RUN separated_start;
+	RUN ipopt;
+END ipopt_separated;
+
+METHOD separated_start;
+	(* Satisfy the linear rows with a nonzero determinant.
+	   Contact is still violated by 1/2. *)
+	x1 := 3; x2 := 3; x3 := 2;
+END separated_start;
+
+METHOD self_test;
+	ASSERT x4 >= 1 - 1e-6;
+	ASSERT x3 >= x4 - 1e-6;
+	ASSERT x1 - x3 >= 1 - 1e-6;
+	ASSERT x2 - x4 >= 1 - 1e-6;
+	ASSERT abs(1 - (x1*x4 - x2*x3)^2/(x1^2 + x2^2)) < 1e-6;
+	ASSERT abs(x1*x2 - (2 + sqrt(2))^2) < 1e-5;
+END self_test;
+END fletcher_triangle;
+
+MODEL fletcher REFINES fletcher_triangle;
+	(* The nonlinear group as evaluated by the SIF. *)
+	contact: 1 + (x1*x3 + x2*x4)^2/(x1^2 + x2^2) - x3^2 - x4^2 = 0;
+END fletcher;
+
+MODEL fletcher_square REFINES fletcher_triangle;
+	(* The same group after applying the two-dimensional dot product
+	   identity. Squaring hides both escape directions at zero determinant. *)
+	contact: 1 - (x1*x4 - x2*x3)^2/(x1^2 + x2^2) = 0;
+END fletcher_square;
