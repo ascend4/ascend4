@@ -106,7 +106,7 @@ static int scan_side(struct Pattern *p, const struct relation *rel, int lhs,
 	return depth != 1;
 }
 
-static int scan_relation(struct Pattern *p, const struct A4SqpView *view, struct rel_relation *r){
+static int scan_relation(struct Pattern *p, const struct A4SqpSystem *sys, struct rel_relation *r){
 	if(!r || !rel_instance(r))return 1;
 	enum Expr_enum type;
 	const struct relation *rel = GetInstanceRelation(rel_instance(r),&type);
@@ -122,7 +122,7 @@ static int scan_relation(struct Pattern *p, const struct A4SqpView *view, struct
 		|| terms > (SIZE_MAX/sizeof(int32)-(size_t)len)/2)return 1;
 	int32 *columns = A4SQP_NEW_ARRAY(int32,(size_t)len + 2*(size_t)terms);
 	if(!columns)return -1;
-	for(int32 i = 0; i < len; ++i)columns[i] = a4sqp_view_var_col_from_var(view,incidence[i]);
+	for(int32 i = 0; i < len; ++i)columns[i] = a4sqp_view_var_col_from_var(sys,incidence[i]);
 	int32 *stack = columns+len, *vars = stack+terms;
 	int rc = scan_side(p,rel,1,columns,len,stack,vars);
 	if(!rc)rc = scan_side(p,rel,0,columns,len,stack,vars);
@@ -130,7 +130,8 @@ static int scan_relation(struct Pattern *p, const struct A4SqpView *view, struct
 	return rc;
 }
 
-int32 asc_a4sqp_hessian_pattern(const struct A4SqpView *view, const char *mode, int32 **positions){
+int32 asc_a4sqp_hessian_pattern(const struct A4SqpSystem *sys, const char *mode, int32 **positions){
+	const struct A4SqpView *view = &sys->view;
 	int32 n = view->n_var, full = a4sqp_hessian_lower_triangle_nnz(n);
 	*positions = NULL;
 	if(!view->obj)return 0;
@@ -141,9 +142,9 @@ int32 asc_a4sqp_hessian_pattern(const struct A4SqpView *view, const char *mode, 
 	/* Keep even linear diagonals. A zero-sized Hessian means identity to
 	 * the core, which differs from an explicitly supplied zero Hessian. */
 	for(int32 i = 0; i < n; ++i)p.positions[p.count++] = a4sqp_hessian_position(n,i,i);
-	int rc = scan_relation(&p,view,view->obj);
+	int rc = scan_relation(&p,sys,view->obj);
 	if(strcmp(mode,"EXACT_OBJ") != 0){
-		for(int32 i = 0; !rc && i < view->n_rel; ++i)rc = scan_relation(&p,view,view->rels[i]);
+		for(int32 i = 0; !rc && i < view->n_rel; ++i)rc = scan_relation(&p,sys,view->rels[i]);
 	}
 	if(!rc)unique_positions(&p);
 	/* Each retained entry needs an extra index beside the two coordinates

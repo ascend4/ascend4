@@ -194,6 +194,7 @@ static int a4sqp_destroy(slv_system_t server, SlvClientToken asys){
 	}
 
 	a4sqp_view_destroy(&sys->view);
+	asc_a4sqp_clear_decomp(&sys->decomp);
 	A4SQP_FREE(sys->row_derivs);
 	A4SQP_FREE(sys->row_vars);
 	a4sqp_x_destroy(sys);
@@ -239,30 +240,6 @@ static int a4sqp_get_status(slv_system_t server, SlvClientToken asys, slv_status
 	}
 	mem_copy_cast(&sys->status,status,sizeof(slv_status_t));
 	return 0;
-}
-
-int32 a4sqp_view_var_col_from_var(const struct A4SqpView *view, const struct var_variable *var){
-	int32 i;
-	if(view == NULL || var == NULL){
-		return -1;
-	}
-	int32 col = var_sindex(var);
-	if(col >= 0 && col < view->n_var && view->vars[col] == var)return col;
-	for(i = 0; i < view->n_var; ++i){
-		if((struct var_variable *)view->vars[i] == var){
-			return i;
-		}
-		if(var_instance((struct var_variable *)view->vars[i]) == var_instance(var)){
-			return i;
-		}
-		if(view->var_mindex != NULL && view->var_mindex[i] == var_mindex(var)){
-			return i;
-		}
-		if(view->var_sindex[i] == var_sindex(var)){
-			return i;
-		}
-	}
-	return -1;
 }
 
 static void a4sqp_update_metrics(struct A4SqpSystem *sys){
@@ -505,7 +482,7 @@ static int asc_a4sqp_eval_relation_hessian_entries(
 	int32 *columns = A4SQP_NEW_ARRAY(int32,len);
 	int status = 1;
 	if(!row2nd || !columns)goto cleanup;
-	for(i = 0; i < len; ++i)columns[i] = a4sqp_view_var_col_from_var(&sys->view,incidence[i]);
+	for(i = 0; i < len; ++i)columns[i] = a4sqp_view_var_col_from_var(sys,incidence[i]);
 	safe = SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_SAFE_CALC);
 	tape = safe ? RelationEvaluateResidualGradientRevSafe(r,&residual,NULL,1,&serr)
 		: RelationEvaluateResidualGradientRev(r,&residual,NULL,1);
@@ -519,13 +496,11 @@ static int asc_a4sqp_eval_relation_hessian_entries(
 	}
 	for(i = 0; i < len; ++i){
 		int32 row = columns[i];
+		if(row < 0 || row >= sys->view.n_var)continue;
 		if(safe){
 			if(RelationEvaluateSecondDerivSafe(r,row2nd,i,1,tape,&serr) || serr != safe_ok)goto cleanup;
 		}else if(RelationEvaluateSecondDeriv(r,row2nd,i,1,tape)){
 			goto cleanup;
-		}
-		if(row < 0 || row >= sys->view.n_var){
-			continue;
 		}
 		for(j = 0; j <= i; ++j){
 			int32 col = columns[j];
@@ -875,7 +850,7 @@ static int asc_a4sqp_lsq_eval_objective_hessian(void *userdata, const real64 *x,
 		ltmatrix_destroy(triangle);
 		return 1;
 	}
-	for(int i = 0; i < len; ++i)columns[i] = a4sqp_view_var_col_from_var(&sys->view,vars[i]);
+	for(int i = 0; i < len; ++i)columns[i] = a4sqp_view_var_col_from_var(sys,vars[i]);
 	int error;
 	if(SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_SAFE_CALC)){
 		error = RelationCalcHessianMtxSafe(rel_instance(rel),triangle,len) != safe_ok;
@@ -1156,7 +1131,8 @@ static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys,
 	if(!deferred && projection_name != NULL && strcmp(projection_name,"OFF") != 0){
 		flags |= SYSTEM_LSQ_ANALYSE_BUILD_PROJECTION;
 	}
-	if(sys->view.obj == NULL || sys->view.n_rel != 0){
+	/* The LSQ analyser sees the full server, including PRE variables. */
+	if(sys->decomp.npre || sys->view.obj == NULL || sys->view.n_rel != 0){
 		return -1;
 	}
 	a4sqp_report_progress(&sys->params, (flags & SYSTEM_LSQ_ANALYSE_BUILD_PROJECTION)
@@ -1369,11 +1345,26 @@ static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 	ASC_FREE(sys->start_nominals);
 	sys->start_nominals = NULL;
 	sys->start_nominals_n = 0;
+	asc_a4sqp_clear_decomp(&sys->decomp);
+	sys->view.rels = NULL;
+	int decomp = SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_DECOMP);
+	if(decomp){
+		/* Synchronise the flags used by the sort and DOF filters after
+		 * model methods have changed FIX, FREE or equation inclusion. */
+		struct var_variable **v = slv_get_solvers_var_list(server);
+		struct rel_relation **r = slv_get_solvers_rel_list(server);
+		for(; v && *v; ++v)if(var_flagbit(*v,VAR_SVAR))var_fixed(*v);
+		for(; r && *r; ++r)rel_included(*r);
+	}
 	slv_sort_rels_and_vars(server,&sorted_rels,&sorted_vars);
 	if(sorted_vars < 0 || sorted_rels < 0){
 		sys->status.ok = FALSE;
 		sys->status.ready_to_solve = FALSE;
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP failed to sort ASCEND solver variable/relation lists.");
+		return 1;
+	}
+	if(decomp && asc_a4sqp_decompose(sys,sorted_rels,sorted_vars)){
+		sys->status.ok = sys->status.ready_to_solve = FALSE;
 		return 1;
 	}
 	if(asc_a4sqp_build_view(sys,server)){
@@ -1525,7 +1516,7 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 		}
 	}
 
-	sys->hessian_nnz = asc_a4sqp_hessian_pattern(&sys->view,
+	sys->hessian_nnz = asc_a4sqp_hessian_pattern(sys,
 		SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_HESS_MODE),&ctx.hessian_positions);
 	if(sys->hessian_nnz < 0){
 		sys->status.ok = FALSE;

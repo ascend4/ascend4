@@ -393,6 +393,7 @@ ASCEND adapter code lives in:
   implementation, option transfer, solve/status mapping, and exact Hessian
   callback bridge.
 - `solvers/a4sqp/asc_a4sqp_adapter.c`: ASCEND adapter entry points.
+- `solvers/a4sqp/asc_a4sqp_decomp.c` selects and solves independent ASCEND equations.
 - `solvers/a4sqp/asc_a4sqp_diag.c`: ASCEND progress callback bridge.
 - `solvers/a4sqp/asc_a4sqp_params.c`: ASCEND solver parameter definitions.
 - `solvers/a4sqp/asc_a4sqp_report.c`: ASCEND-facing progress/view/iteration
@@ -709,6 +710,56 @@ QP failure.
 - `OpenA4SqpOutputFile` is present for IPOPT API shape but is not implemented
   as a useful output sink yet.
 
+## Native ASCEND pre-calculation
+
+Enable the optional PRE split in a model method with
+
+```ascend
+SOLVER A4SQP;
+OPTION decomp TRUE;
+OPTION progress_log TRUE;
+SOLVE;
+```
+
+`decomp` defaults to `FALSE`. The progress log is optional. For the
+[coupled example](models/test/a4sqp/decomp.a4c) the message
+`decomp pre=3 pre_blocks=2 opt_vars=2 opt_rels=2` means QRSlv solved
+three equations in two blocks, leaving two variables and two constraints
+for SQP. The [blackbox example](models/test/a4sqp/decomp_blackbox.a4c)
+leaves a single variable and an objective.
+
+At each presolve, libascend's `slvDOF_eligible` finds the variables reachable
+from unassigned variables through the active equality assignment. These
+stay in OPT. The remaining free variables and the equalities that determine
+them form PRE. QRSlv gets an equation-only subsystem with private solver
+lists and incidence, so it can partition and solve nonlinear blocks without
+seeing the objective or reordering the parent lists. It shares the model
+values and external function caches. The parent variables keep their
+original fixed flags.
+
+A4SQP checks that the PRE values are finite and inside their bounds and
+that the absolute residual of every removed equation is at most `feas_tol`.
+If QRSlv is unavailable, fails, or fails these checks, A4SQP restores the
+starting values and tries the full problem. A user interrupt stops the
+solve. Systems without a square PRE subset or a remaining degree of
+freedom use the full problem. With multiple roots, the starting values
+can affect which branch QRSlv selects. Use this option when the upstream
+solution is unique or the chosen branch is appropriate.
+
+SQP retains the objective, all included active inequalities and all
+equations downstream of design choices, including reporting equations.
+The reduced view omits PRE rows and columns from trial points and
+derivative matrices. It bypasses the native least-squares shortcut, which
+uses the full variable list. Blackbox rows in OPT still require derivative
+support from the ASCEND adapter. The standalone C and CUTEst/SIFDecode
+solve paths have no PRE step.
+
+Run the focused tests with
+
+```sh
+./a4 cutest solver_a4sqp.a4sqp_decomp solver_a4sqp.a4sqp_decomp_blackbox
+```
+
 ## Presolve/Postsolve Pin
 
 There is still a separate optimization-layer idea for A4SQP to run a presolve
@@ -728,7 +779,7 @@ adapter-owned mapping data.
 - `liba4sqp_ascend.so` must not depend directly on HiGHS.
 - `liba4sqp_ascend.so` should expose only ASCEND registration externally.
 - Solver algorithm work belongs in `liba4sqp.so`.
-- Adapter work is limited to evaluation, option translation, status mapping,
-  progress reporting, and frontend diagnostics.
+- Adapter work is limited to native model preparation, evaluation, option
+  translation, status mapping, progress reporting, and frontend diagnostics.
 - Use `./a4 run ...` and `./a4 cutest ...` for normal testing so runtime paths
   match the expected user pattern.

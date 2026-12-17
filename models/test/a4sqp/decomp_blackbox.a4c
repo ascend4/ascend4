@@ -1,0 +1,22 @@
+REQUIRE "test/blackbox/bbox3.a4c";
+IMPORT "a4sqp";
+
+(* All three external rows are upstream. Only z should enter SQP. *)
+MODEL a4sqp_decomp_blackbox;
+	b IS_A bbox3;
+	z IS_A solver_var;
+	cost: MINIMIZE (z - SUM[b.y[i] | i IN [1..3]])^2;
+METHODS
+METHOD on_load;
+	RUN b.default_self;
+	RUN b.specify;
+	z := 0;
+	SOLVER A4SQP;
+	OPTION decomp TRUE;
+	SOLVE;
+END on_load;
+METHOD self_test;
+	RUN b.self_test;
+	ASSERT abs(z - 18) < 1e-6;
+END self_test;
+END a4sqp_decomp_blackbox;

@@ -71,6 +71,7 @@ if env.get('WITH_A4SQP'):
 			lib = ascend_env.SharedLibrary('a4sqp_ascend',[
 				'asc_a4sqp.c',
 				'asc_a4sqp_adapter.c',
+				'asc_a4sqp_decomp.c',
 				'asc_a4sqp_diag.c',
 				'asc_a4sqp_hessian.c',
 				'asc_a4sqp_params.c',

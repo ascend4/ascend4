@@ -14,8 +14,9 @@
 #include <ascend/system/slv_common.h>
 
 struct var_variable;
-int32 a4sqp_view_var_col_from_var(const struct A4SqpView *view, const struct var_variable *var);
-int32 asc_a4sqp_hessian_pattern(const struct A4SqpView *view, const char *mode, int32 **positions);
+struct A4SqpSystem;
+int32 a4sqp_view_var_col_from_var(const struct A4SqpSystem *sys, const struct var_variable *var);
+int32 asc_a4sqp_hessian_pattern(const struct A4SqpSystem *sys, const char *mode, int32 **positions);
 void asc_a4sqp_hessian_coordinates(int32 n, int32 nnz, const int32 *positions, int32 *rows, int32 *cols);
 
 struct Element_struct;
@@ -33,12 +34,21 @@ int asc_a4sqp_colored_hessian(struct A4SqpColoring *g, const struct relation *r,
 	const int32 *columns, int32 len, int safe, double sign, double *product,
 	A4SqpHessianEntryFn entry, void *entry_ctx);
 
+struct A4SqpDecomp {
+	int32 npre, nfree;
+	int32 *column; /* Parent solver index to OPT column, -1 for PRE. */
+	/* Private OPT lists borrow the parent solver objects. */
+	struct var_variable **vars;
+	struct rel_relation **rels;
+};
+
 struct A4SqpSystem {
 	slv_system_t server;
 	slv_parameters_t params;
 	struct slv_parameter param_data[A4SQP_PARAM_COUNT];
 	slv_status_t status;
 	struct A4SqpView view;
+	struct A4SqpDecomp decomp;
 	real64 *row_derivs;
 	int32 *row_vars;
 	int32 row_capacity;
@@ -73,5 +83,8 @@ struct A4SqpSystem {
 	struct rel_relation *first_value_error;
 	struct rel_relation *first_derivative_error;
 };
+
+void asc_a4sqp_clear_decomp(struct A4SqpDecomp *d);
+int asc_a4sqp_decompose(struct A4SqpSystem *sys, int32 neq, int32 nfree);
 
 #endif

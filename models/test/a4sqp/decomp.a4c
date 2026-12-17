@@ -1,0 +1,30 @@
+REQUIRE "atoms.a4l";
+IMPORT "a4sqp";
+
+(* A coupled PRE block, followed by a singleton. Both the inequality and
+   the objective have more free incidences than there are OPT variables. *)
+MODEL a4sqp_decomp;
+	a, b, c, p, x, y IS_A solver_var;
+	gain IS_A real;
+	a^2 + b = 5;
+	a + b^2 = 3;
+	c = a + b + p*gain;
+	y = x + c*gain;
+	x >= a + b + c - 5;
+	cost: MINIMIZE (x-c)^2 + (y-c-a-b-p)^2;
+METHODS
+METHOD on_load;
+	FIX p := 0;
+	gain := 1;
+	a := 1.8;
+	b := 1.2;
+	c := 0.5;
+	x := 2;
+	y := 4;
+END on_load;
+METHOD optimise;
+	SOLVER A4SQP;
+	OPTION decomp TRUE;
+	SOLVE;
+END optimise;
+END a4sqp_decomp;

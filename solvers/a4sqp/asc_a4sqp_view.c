@@ -40,6 +40,7 @@ static int a4sqp_view_prepare_native(struct A4SqpSystem *sys,
 	for(int32 i = 0; vars[i]; ++i){
 		if(var_apply_filter(vars[i],&filter))++n;
 	}
+	if(sys->decomp.npre && n != sys->decomp.nfree - sys->decomp.npre)return 1;
 	if(a4sqp_view_prepare(view,n,a4sqp_count_rels(rels),1))return 1;
 	view->rels = (void **)rels;
 	int32 j = 0;
@@ -48,8 +49,9 @@ static int a4sqp_view_prepare_native(struct A4SqpSystem *sys,
 	}
 	view->vars[j] = NULL;
 
-	/* Objective and constraint differentiation use the same scratch row. */
-	int32 capacity = n > 0 ? n : 1;
+	/* Reverse AD still emits derivatives for PRE variables, since we leave
+	 * the parent model's fixed flags unchanged. */
+	int32 capacity = n > 0 ? n + sys->decomp.npre : 1;
 	if(sys->row_capacity < capacity){
 		A4SQP_FREE(sys->row_derivs);
 		A4SQP_FREE(sys->row_vars);
@@ -85,14 +87,44 @@ static int a4sqp_map_rel_bounds(enum rel_enum relop, real64 *lower, real64 *uppe
 	}
 }
 
-static int32 a4sqp_view_find_var_index(const struct A4SqpView *view, int32 sindex){
+static int32 a4sqp_view_find_var_index(const struct A4SqpSystem *sys, int32 sindex){
+	const struct A4SqpView *view = &sys->view;
+	if(sys->decomp.column){
+		return sindex >= 0 && sindex < sys->decomp.nfree ? sys->decomp.column[sindex] : -1;
+	}
 	int32 i;
-	if(view == NULL || view->var_sindex == NULL)return -1;
+	if(view->var_sindex == NULL)return -1;
 	if(sindex >= 0 && sindex < view->n_var && view->var_sindex[sindex] == sindex){
 		return sindex;
 	}
 	for(i = 0; i < view->n_var; ++i){
 		if(view->var_sindex[i] == sindex){
+			return i;
+		}
+	}
+	return -1;
+}
+
+int32 a4sqp_view_var_col_from_var(const struct A4SqpSystem *sys, const struct var_variable *var){
+	if(!sys || !var)return -1;
+	int32 col = var_sindex(var);
+	if(sys->decomp.column){
+		/* Other real inputs have their own index space. */
+		return var_flagbit(var,VAR_SVAR) ? a4sqp_view_find_var_index(sys,col) : -1;
+	}
+	const struct A4SqpView *view = &sys->view;
+	if(col >= 0 && col < view->n_var && view->vars[col] == var)return col;
+	for(int32 i = 0; i < view->n_var; ++i){
+		if((struct var_variable *)view->vars[i] == var){
+			return i;
+		}
+		if(var_instance((struct var_variable *)view->vars[i]) == var_instance(var)){
+			return i;
+		}
+		if(view->var_mindex != NULL && view->var_mindex[i] == var_mindex(var)){
+			return i;
+		}
+		if(view->var_sindex[i] == var_sindex(var)){
 			return i;
 		}
 	}
@@ -158,7 +190,7 @@ static int a4sqp_view_capture_jacobian(struct A4SqpSystem *sys, int safe){
 		int32 len = rel_n_incidences(rel);
 		for(int32 j = 0; j < len; ++j){
 			if(var_apply_filter(vars[j],&vfilter)
-				&& a4sqp_view_find_var_index(view,var_sindex(vars[j])) >= 0){
+				&& a4sqp_view_find_var_index(sys,var_sindex(vars[j])) >= 0){
 				++mapped_count;
 			}
 		}
@@ -178,10 +210,11 @@ static int a4sqp_view_capture_jacobian(struct A4SqpSystem *sys, int safe){
 		for(i = 0; i < view->n_rel; ++i){
 			int32 j;
 			int32 count = 0;
+			if(sys->decomp.npre && view->jac_row_start[i] == view->jac_row_start[i+1])continue;
 			struct rel_relation *rel = (struct rel_relation *)view->rels[i];
 			int err = relman_diff2_rev(rel,&vfilter,row_derivs,row_vars,&count,safe);
 			for(j = 0; !err && j < count; ++j){
-				int32 col = a4sqp_view_find_var_index(view,row_vars[j]);
+				int32 col = a4sqp_view_find_var_index(sys,row_vars[j]);
 				if(col < 0) continue;
 				if(nnz >= view->jac_row_start[i+1] || !isfinite(row_derivs[j])){
 					err = 1;
@@ -242,7 +275,7 @@ static void a4sqp_view_capture_gradient(struct A4SqpSystem *sys, int safe){
 	}
 
 	for(i = 0; i < count; ++i){
-		int32 col = a4sqp_view_find_var_index(view,vars[i]);
+		int32 col = a4sqp_view_find_var_index(sys,vars[i]);
 		if(col >= 0){
 			if(!isfinite(derivs[i])){
 				++view->obj_derivative_errors;
@@ -261,8 +294,8 @@ int a4sqp_view_capture_values(struct A4SqpSystem *sys, slv_system_t server, int 
 
 	struct A4SqpView *view = &sys->view;
 	sys->first_value_error = sys->first_derivative_error = NULL;
-	vars = slv_get_solvers_var_list(server);
-	struct rel_relation **rels = slv_get_solvers_rel_list(server);
+	vars = sys->decomp.vars ? sys->decomp.vars : slv_get_solvers_var_list(server);
+	struct rel_relation **rels = sys->decomp.rels ? sys->decomp.rels : slv_get_solvers_rel_list(server);
 	if(!vars || !rels || a4sqp_view_prepare_native(sys,vars,rels)){
 		a4sqp_view_destroy(view);
 		return 1;
