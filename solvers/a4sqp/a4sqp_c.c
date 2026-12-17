@@ -108,7 +108,8 @@ struct A4SqpProblemInfo {
 	struct A4SqpTermination attempts[5];
 	char repair_message[384];
 	int attempt_count;
-	int returned_attempt;
+	/* Slots stay at fixed addresses for the duration of a solve. */
+	struct A4SqpTermination *returned;
 };
 
 #define A4SQP_OPT_INT(NAME,LABEL,PAGE,DESC,DEFAULT,LOW,HIGH,PROBLEM) \
@@ -2595,9 +2596,10 @@ static int a4sqp_c_try_feasible_restart(struct A4SqpCSolve *solve, double *x){
 			if(!isfinite(candidate[i])) goto cleanup;
 		}
 		a4sqp_c_project_x_to_bounds(p,candidate);
-		if(!a4sqp_c_build_view(solve,candidate,A4SQP_VIEW_VIOLATION) && !solve->callback_error
-			&& a4sqp_c_original_max_violation(v) <= p->opt.feas_tol
-			&& !a4sqp_c_build_view(solve,candidate,A4SQP_VIEW_COMPLETE) && !solve->callback_error){
+		int feasible = !a4sqp_c_build_view(solve,candidate,A4SQP_VIEW_VIOLATION)
+			&& !solve->callback_error && a4sqp_c_original_max_violation(v) <= p->opt.feas_tol;
+		/* The derivative callbacks can fail even at a feasible point. */
+		if(feasible && !a4sqp_c_build_view(solve,candidate,A4SQP_VIEW_COMPLETE) && !solve->callback_error){
 			memcpy(x,candidate,(size_t)n * sizeof(*x));
 			if(p->opt.verbosity > 0){
 				fprintf(stderr,"A4SQP AUTO restart accepted a feasible point at scaled distance %.6g\n",radius);
@@ -3004,11 +3006,11 @@ static int a4sqp_c_should_restart_with_bfgs(
 
 /* Try starting-value nominals on a mixed-scale AUTO retry. Use two decades
  * of spread as a heuristic and honor explicit variable and row scales. */
-static int a4sqp_c_set_retry_nominals(struct A4SqpCSolve *solve, const double *start){
+static int a4sqp_c_set_retry_nominals(struct A4SqpCSolve *solve, int n, const double *start){
 	struct A4SqpProblemInfo *p = solve->problem;
 	double smallest = HUGE_VAL, largest = 0.0;
-	if(!a4sqp_c_streq(p->opt.variable_scale_priority,"AUTO") || p->m <= 0 || p->x_scale || p->g_scale) return 0;
-	for(int i = 0; i < p->n; ++i){
+	if(n != p->n || p->m <= 0 || p->x_scale || p->g_scale || !a4sqp_c_streq(p->opt.variable_scale_priority,"AUTO"))return 0;
+	for(int i = 0; i < n; ++i){
 		if(!isfinite(start[i])) return 0;
 		double nominal = fmax(1.0,fabs(start[i]));
 		smallest = fmin(smallest,nominal);
@@ -3070,19 +3072,20 @@ static const char *a4sqp_c_termination_reason(const struct A4SqpCSolve *solve,
 }
 
 static int a4sqp_c_have_attempt_slots(const struct A4SqpProblemInfo *p, size_t needed){
-	return (size_t)p->attempt_count + needed <= sizeof(p->attempts)/sizeof(p->attempts[0]);
+	const size_t capacity = sizeof(p->attempts)/sizeof(p->attempts[0]);
+	return needed <= capacity && (size_t)p->attempt_count <= capacity - needed;
 }
 
 static enum A4SqpApplicationReturnStatus a4sqp_c_run_attempt(
 		struct A4SqpCSolve *solve, double *x, enum A4SqpAttemptMode mode){
 	struct A4SqpProblemInfo *p = solve->problem;
 	if(!a4sqp_c_have_attempt_slots(p,1)){
-		p->returned_attempt = 0;
+		p->returned = NULL;
 		return A4SqpInternalError;
 	}
 	enum A4SqpApplicationReturnStatus status = a4sqp_c_solve_impl(solve,x,mode);
 	struct A4SqpTermination *t = &p->attempts[p->attempt_count++];
-	p->returned_attempt = p->attempt_count;
+	p->returned = t;
 	memset(t,0,sizeof(*t));
 	t->status = status;
 	t->attempt = p->attempt_count;
@@ -3129,10 +3132,10 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_run_attempt(
 }
 
 A4SqpBool GetA4SqpTermination(A4SqpProblem p, A4SqpInt attempt, struct A4SqpTermination *record){
-	if(!p || !record || !p->attempt_count || attempt < 0 || attempt > p->attempt_count || (!attempt && !p->returned_attempt)){
-		return A4SQP_FALSE;
-	}
-	*record = p->attempts[(attempt ? attempt : p->returned_attempt) - 1];
+	if(!p || !record || attempt < 0 || attempt > p->attempt_count)return A4SQP_FALSE;
+	const struct A4SqpTermination *t = attempt ? &p->attempts[attempt-1] : p->returned;
+	if(!t)return A4SQP_FALSE;
+	*record = *t;
 	return A4SQP_TRUE;
 }
 
@@ -3322,7 +3325,7 @@ struct A4SqpEndpoint {
 	struct A4SqpSolveStats stats;
 	double *scales, *fit, *mult;
 	double maximum, sum;
-	int attempt;
+	struct A4SqpTermination *termination;
 };
 
 /* Caller-owned outputs and the original start survive individual SQP states.
@@ -3333,6 +3336,7 @@ struct A4SqpRun {
 	A4SqpUserDataPtr user;
 	double *x, *g, *obj, *mult_g;
 	double *initial;
+	int initial_n;
 	char original_hessian[32], original_scaleopt[32];
 	int exact_restart_allowed;
 	int partial_recovery;
@@ -3368,8 +3372,8 @@ static int a4sqp_c_endpoint_violation(const struct A4SqpRun *run, const struct A
 	const struct A4SqpView *v = &solve->view;
 	const double *scale = run->saved.scales;
 	if(!scale || (run->status != A4SqpMaximumIterationsExceeded && run->status != A4SqpErrorInStepComputation)
-		|| solve->callback_error || !solve->view_valid || !p->returned_attempt
-		|| !p->attempts[p->returned_attempt-1].metrics_valid || !isfinite(v->obj_value)
+		|| solve->callback_error || !solve->view_valid || !p->returned
+		|| !p->returned->metrics_valid || !isfinite(v->obj_value)
 		|| memcmp(v->var_value,run->x,(size_t)p->n*sizeof(double)))return 0;
 	*maximum = *sum = 0.0;
 	for(int j = 0; j < p->n; ++j){
@@ -3391,15 +3395,15 @@ static void a4sqp_c_save_endpoint(struct A4SqpRun *run, struct A4SqpCSolve *solv
 	struct A4SqpEndpoint *saved = &run->saved;
 	double maximum, sum;
 	if(!a4sqp_c_endpoint_violation(run,solve,&maximum,&sum)){
-		saved->attempt = 0;
+		saved->termination = NULL;
 		return;
 	}
 	double f = solve->view.obj_value;
-	if(saved->attempt && saved->view.obj_value <= f && saved->maximum <= maximum
+	if(saved->termination && saved->view.obj_value <= f && saved->maximum <= maximum
 		&& (saved->view.obj_value < f || saved->maximum < maximum))return;
 	a4sqp_c_store_result(solve,NULL,NULL,saved->mult);
 	saved->stats = run->p->stats;
-	saved->attempt = run->p->returned_attempt;
+	saved->termination = run->p->returned;
 	saved->maximum = maximum;
 	saved->sum = sum;
 	/* Transfer ownership before destroying this attempt's dense workspace. */
@@ -3430,7 +3434,7 @@ static int a4sqp_c_fit_endpoint(struct A4SqpRun *run, struct A4SqpView *v,
 static int a4sqp_c_prefer_saved(struct A4SqpRun *run, struct A4SqpCSolve *solve){
 	struct A4SqpEndpoint *saved = &run->saved;
 	double maximum, sum, old_dual, old_comp, dual, comp;
-	if(!saved->attempt || !a4sqp_c_endpoint_violation(run,solve,&maximum,&sum))return 0;
+	if(!saved->termination || !a4sqp_c_endpoint_violation(run,solve,&maximum,&sum))return 0;
 	double f = solve->view.obj_value;
 	if(saved->view.obj_value > f || saved->maximum > maximum
 		|| (saved->view.obj_value == f && saved->maximum == maximum))return 0;
@@ -3443,10 +3447,10 @@ static int a4sqp_c_prefer_saved(struct A4SqpRun *run, struct A4SqpCSolve *solve)
 }
 
 static int a4sqp_c_restart(struct A4SqpRun *run, struct A4SqpCSolve *solve){
-	if(!run->initial || !a4sqp_c_have_attempt_slots(run->p,1))return 0;
+	if(!run->initial || run->initial_n != run->p->n || !a4sqp_c_have_attempt_slots(run->p,1))return 0;
 	a4sqp_c_save_endpoint(run,solve);
 	a4sqp_c_solve_state_destroy(solve);
-	memcpy(run->x,run->initial,(size_t)run->p->n*sizeof(*run->x));
+	memcpy(run->x,run->initial,(size_t)run->initial_n*sizeof(*run->x));
 	memset(&run->p->stats,0,sizeof(run->p->stats));
 	a4sqp_c_solve_state_init(solve,run->p,run->user,run->scale_start);
 	return 1;
@@ -3471,10 +3475,11 @@ static int a4sqp_c_restore_callback(struct A4SqpRun *run){
 	double objective;
 	if(p->eval_f(p->n,run->x,A4SQP_TRUE,&objective,run->user) && isfinite(objective))return 1;
 	run->status = A4SqpInvalidNumberDetected;
-	struct A4SqpTermination *t = &p->attempts[p->returned_attempt-1];
-	t->status = run->status;
-	t->reason = "objective_value";
-	t->metrics_valid = 0;
+	if(p->returned){
+		p->returned->status = run->status;
+		p->returned->reason = "objective_value";
+		p->returned->metrics_valid = 0;
+	}
 	return 0;
 }
 
@@ -3490,15 +3495,15 @@ static void a4sqp_c_restore_endpoint(struct A4SqpRun *run){
 	}
 	if(p->opt.verbosity > 0){
 		fprintf(stderr,"A4SQP: returning the better point from attempt %d after attempt %d stopped (%s).\n",
-			saved->attempt,p->returned_attempt,p->attempts[p->returned_attempt-1].reason);
+			saved->termination->attempt,p->returned->attempt,p->returned->reason);
 	}
 	memcpy(run->x,saved->view.var_value,(size_t)p->n*sizeof(double));
 	if(run->g)memcpy(run->g,saved->view.rel_residual,(size_t)p->m*sizeof(double));
 	if(run->obj)*run->obj = saved->view.obj_value;
 	if(run->mult_g)memcpy(run->mult_g,saved->mult,(size_t)p->m*sizeof(double));
-	p->returned_attempt = saved->attempt;
+	p->returned = saved->termination;
 	p->stats = saved->stats;
-	run->status = p->attempts[saved->attempt-1].status;
+	run->status = p->returned->status;
 }
 
 static int a4sqp_c_trial(struct A4SqpRun *run, double *point, const double *scale_start,
@@ -3507,15 +3512,15 @@ static int a4sqp_c_trial(struct A4SqpRun *run, double *point, const double *scal
 	struct A4SqpCSolve trial;
 	struct A4SqpCOptions saved = p->opt;
 	struct A4SqpSolveStats incumbent = p->stats;
-	int previous = p->returned_attempt;
+	struct A4SqpTermination *previous = p->returned;
 	p->opt = *options;
 	memset(&p->stats,0,sizeof(p->stats));
 	a4sqp_c_solve_state_init(&trial,p,run->user,scale_start);
 	enum A4SqpApplicationReturnStatus res = a4sqp_c_run_attempt(&trial,point,mode);
 	if(iterations)*iterations = p->stats.iterations;
 	int keep = res == A4SqpSolveSucceeded || res == A4SqpSolvedToAcceptableLevel || res == A4SqpUserRequestedStop;
-	if(mode == A4SQP_FIXED_SCALE_BFGS && previous > 0 && p->returned_attempt > 0){
-		keep = !a4sqp_c_dominated_retry(&p->attempts[previous-1],&p->attempts[p->returned_attempt-1]);
+	if(mode == A4SQP_FIXED_SCALE_BFGS && previous && p->returned){
+		keep = !a4sqp_c_dominated_retry(previous,p->returned);
 	}
 	if(keep){
 		memcpy(run->x,point,(size_t)p->n*sizeof(*point));
@@ -3524,7 +3529,7 @@ static int a4sqp_c_trial(struct A4SqpRun *run, double *point, const double *scal
 	}else{
 		/* Keep the rejected trial in the chronological history. */
 		p->stats = incumbent;
-		p->returned_attempt = previous;
+		p->returned = previous;
 	}
 	a4sqp_c_solve_state_destroy(&trial);
 	p->opt = saved;
@@ -3598,7 +3603,7 @@ static void a4sqp_c_retry_scaling(struct A4SqpRun *run, struct A4SqpCSolve *solv
 	if(!a4sqp_c_restart(run,solve))return;
 	strcpy(p->opt.hessian,run->original_hessian);
 	int scaled_retry = a4sqp_c_streq(run->original_hessian,"BFGS_LAGRANGIAN")
-		&& a4sqp_c_set_retry_nominals(solve,run->initial);
+		&& a4sqp_c_set_retry_nominals(solve,run->initial_n,run->initial);
 	strcpy(p->opt.scaleopt,scaled_retry ? "ROW_2NORM_T5" : retry_rows);
 	if(run->partial_recovery){
 		solve->monitor_exact_progress = p->opt.kkt_convergence;
@@ -3652,7 +3657,7 @@ static int a4sqp_c_retry_bfgs(struct A4SqpRun *run, struct A4SqpCSolve *solve){
 		&& a4sqp_c_streq(run->original_scaleopt,"AUTO")
 		&& (a4sqp_c_streq(run->original_hessian,"EXACT_LAGRANGIAN") || run->partial_recovery);
 	strcpy(p->opt.hessian,(lag_retry || use_constraint_secants) ? "BFGS_LAGRANGIAN" : "BFGS");
-	if(lag_retry && a4sqp_c_set_retry_nominals(solve,run->initial)){
+	if(lag_retry && a4sqp_c_set_retry_nominals(solve,run->initial_n,run->initial)){
 		strcpy(p->opt.scaleopt,"ROW_2NORM_T5");
 	}
 	run->status = a4sqp_c_run_attempt(solve,run->x,A4SQP_ORDINARY_ATTEMPT);
@@ -3683,7 +3688,8 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 	int continue_with_secants = 0, fixed_scale_retry = 0;
 	int i;
 	if(p){
-		p->attempt_count = p->returned_attempt = 0;
+		p->attempt_count = 0;
+		p->returned = NULL;
 		p->repair_message[0] = '\0';
 	}
 	if(p == NULL || (p->n > 0 && x == NULL)){
@@ -3693,11 +3699,12 @@ enum A4SqpApplicationReturnStatus A4SqpSolve(
 	strcpy(run.original_scaleopt,p->opt.scaleopt);
 	run.exact_restart_allowed = a4sqp_c_uses_exact_hessian(p);
 	if(p->n > 0){
-		run.initial = A4SQP_NEW_ARRAY_OR_NULL(A4SqpNumber,p->n);
+		run.initial_n = p->n;
+		run.initial = A4SQP_NEW_ARRAY(A4SqpNumber,run.initial_n);
 		if(run.initial == NULL){
 			return A4SqpInsufficientMemory;
 		}
-		memcpy(run.initial,x,(size_t)p->n * sizeof(*run.initial));
+		memcpy(run.initial,x,(size_t)run.initial_n * sizeof(*run.initial));
 	}
 	run.scale_start = a4sqp_c_streq(p->opt.variable_scale_priority,"START")
 		&& !a4sqp_c_streq(run.original_scaleopt,"NONE") ? run.initial : NULL;

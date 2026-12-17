@@ -507,7 +507,7 @@ slv_system_t system_build_real_subsystem(slv_system_t parent,
 	if(!child)goto invalid;
 	slv_set_instance(child,slv_instance(parent));
 	slv_set_num_models(child,slv_get_num_models(parent));
-	struct var_variable *v = ASC_NEW_ARRAY(struct var_variable,nv);
+	struct var_variable *v = ASC_NEW_ARRAY_CLEAR(struct var_variable,nv);
 	struct rel_relation *r = ASC_NEW_ARRAY(struct rel_relation,nrows);
 	struct var_variable **vm = ASC_NEW_ARRAY_CLEAR(struct var_variable *,(size_t)nv+1);
 	struct var_variable **vs = ASC_NEW_ARRAY_CLEAR(struct var_variable *,(size_t)nv+1);

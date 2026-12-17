@@ -572,9 +572,12 @@ static void test_a4sqp_c_api_objective_only(void){
 	CU_ASSERT_STRING_EQUAL(stop.reason,"user_stop");
 	CU_ASSERT_EQUAL(stop.attempt,1);
 	CU_ASSERT(stop.metrics_valid);
+	CU_ASSERT(!termination(problem,INT_MIN,&stop));
+	CU_ASSERT(!termination(problem,INT_MAX,&stop));
 	CU_ASSERT(!termination(problem,2,&stop));
 	CU_ASSERT_EQUAL(solve(problem,NULL,NULL,NULL,NULL,NULL,NULL,NULL),A4SqpInvalidProblemDefinition);
 	CU_ASSERT(!termination(problem,0,&stop));
+	CU_ASSERT(!termination(problem,1,&stop));
 
 	free_problem(problem);
 	problem = create_problem(1,x_l,x_u,0,NULL,NULL,0,0,0,
@@ -630,7 +633,10 @@ cleanup:
 	Asc_CompilerDestroy();
 }
 
-enum balance_case { LINEAR_BALANCE, CURVED_BALANCE, INVALID_BALANCE, INFEASIBLE_BOX, RESTORATION_OFF, FEASIBILITY_ONLY };
+enum balance_case {
+	LINEAR_BALANCE, CURVED_BALANCE, INVALID_BALANCE, INVALID_BALANCE_JACOBIAN,
+	INFEASIBLE_BOX, RESTORATION_OFF, FEASIBILITY_ONLY
+};
 
 struct balance_test_data {
 	enum balance_case kind;
@@ -656,6 +662,8 @@ static A4SqpBool balance_jacobian(A4SqpIndex n, double *x, A4SqpBool new_x, A4Sq
 	struct balance_test_data *test = data;
 	(void)n; (void)m; (void)nnz;
 	CU_TEST(!new_x);
+	/* The proposed restart satisfies the balance but has no usable derivative. */
+	if(values && test->kind == INVALID_BALANCE_JACOBIAN && x[0] > 999.0)return A4SQP_FALSE;
 	if(values) values[0] = test->kind == CURVED_BALANCE ? 1.0 + 2.0*x[0] : 1.0;
 	else row[0] = col[0] = 0;
 	return A4SQP_TRUE;
@@ -957,10 +965,17 @@ struct retry_fixture {
 
 static A4SqpBool retry_value(int n, double *x, int new_x, double *f, void *data){
 	struct retry_fixture *test = data;
+	/* Only the final callback resynchronisation goes directly from the
+	 * BFGS point (0.395) back to the Newton point (0.0435). */
+	int restoring = test->last_x > 0.3 && test->last_x < 0.45 && x[0] < 0.1;
+	if(restoring){
+		CU_TEST(new_x);
+		++test->restore_calls;
+	}
 	double square = x[0]*x[0];
 	test->last_x = x[0];
 	*f = square*(test->a + test->b*square);
-	return A4SQP_TRUE;
+	return !(restoring && test->reject_restore);
 }
 
 static A4SqpBool retry_gradient(int n, double *x, int new_x, double *grad, void *data){
@@ -1022,6 +1037,20 @@ static void test_a4sqp_failed_retry(void){
 	CU_ASSERT_EQUAL(stats.objective,obj);
 	CU_ASSERT_EQUAL(stats.dual_infeasibility_inf,first.stationarity);
 
+	/* A failed callback while restoring the incumbent invalidates just
+	 * the returned attempt. The rejected retry keeps its own status. */
+	x = 0.5;
+	test.reject_restore = 1;
+	CU_ASSERT_EQUAL(solve(p,&x,NULL,NULL,NULL,NULL,NULL,&test),A4SqpInvalidNumberDetected);
+	CU_ASSERT_FATAL(termination(p,0,&returned) && termination(p,1,&first) && termination(p,2,&retry));
+	CU_ASSERT_EQUAL(returned.attempt,1);
+	CU_ASSERT_EQUAL(returned.status,A4SqpInvalidNumberDetected);
+	CU_ASSERT_EQUAL(first.status,returned.status);
+	CU_ASSERT_STRING_EQUAL(returned.reason,"objective_value");
+	CU_ASSERT(!returned.metrics_valid && retry.metrics_valid);
+	CU_ASSERT_EQUAL(retry.status,A4SqpMaximumIterationsExceeded);
+	test.reject_restore = 0;
+
 	/* Supplied row scales and START variable nominals remain fixed while
 	 * BFGS changes its trial vector. */
 	typedef A4SqpBool (*scaling_fn)(A4SqpProblem,double,double *,double *);
@@ -1079,19 +1108,6 @@ static A4SqpBool retry_rows_jacobian(int n, double *x, int new_x, int m,
 	return A4SQP_TRUE;
 }
 
-static A4SqpBool retry_checked_value(int n, double *x, int new_x, double *f, void *data){
-	struct retry_fixture *test = data;
-	/* Only the final callback resynchronisation goes directly from the
-	 * BFGS point (0.395) back to the Newton point (0.0435). */
-	int restoring = test->last_x > 0.3 && test->last_x < 0.45 && x[0] < 0.1;
-	if(restoring){
-		CU_TEST(new_x);
-		++test->restore_calls;
-	}
-	retry_value(n,x,new_x,f,data);
-	return !(restoring && test->reject_restore);
-}
-
 static void test_a4sqp_scaled_retry(void){
 	const char *lib = A4SQP_CORE_LIBRARY;
 	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
@@ -1114,7 +1130,7 @@ static void test_a4sqp_scaled_retry(void){
 	int sizes[] = {1,MANY_ROWS};
 	for(int k = 0; k < 2; ++k){
 		struct retry_fixture test = {.a=0.1, .b=0.01};
-		A4SqpProblem p = create(1,&lo,&hi,sizes[k],lower,upper,1,1,0,&retry_checked_value,
+		A4SqpProblem p = create(1,&lo,&hi,sizes[k],lower,upper,1,1,0,&retry_value,
 			&retry_rows,&retry_gradient,&retry_rows_jacobian,&retry_hessian);
 		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
 		CU_ASSERT(set_str(p,"hessian","EXACT_LAGRANGIAN"));
@@ -2432,6 +2448,18 @@ static void test_a4sqp_post(void){
 	CU_ASSERT_EQUAL(a4->view.n_rel,6);
 	CU_ASSERT(!a4->decomp.post_var[var_sindex(y)] && !a4->decomp.post_var[var_sindex(z)]);
 	CU_ASSERT(a4->decomp.post_var[var_sindex(u)] && a4->decomp.post_var[var_sindex(v)]);
+	/* The child sees z in just one of its equations. Its other incidence,
+	 * the upstream square root, belongs only to the parent. */
+	slv_system_t child = system_build_real_subsystem(sys,a4->decomp.post_rels,a4->decomp.npost);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(child);
+	struct var_variable **child_vars = slv_get_solvers_var_list(child);
+	CU_ASSERT_EQUAL(slv_get_num_solvers_vars(child),3);
+	for(int i = 0; child_vars[i]; ++i){
+		int input = var_instance(child_vars[i]) == var_instance(z);
+		CU_ASSERT_EQUAL(var_n_incidences(child_vars[i]),input ? 1 : 2);
+	}
+	system_destroy(child);
+	CU_ASSERT_EQUAL(var_n_incidences(z),2);
 	CU_ASSERT(slv_solve(sys) == 0 && a4->status.ok && a4->status.converged);
 	CU_ASSERT_DOUBLE_EQUAL(var_value(y),2.84,1e-5);
 	CU_ASSERT_DOUBLE_EQUAL(var_value(z),2.8,1e-5);
@@ -2463,8 +2491,11 @@ static void test_a4sqp_post(void){
 	CU_ASSERT_EQUAL(a4->view.n_var,2);
 	CU_ASSERT_EQUAL(a4->view.n_rel,2);
 	CU_ASSERT(!a4->decomp.post_var[var_sindex(x)]);
-	struct rel_relation *check = a4->decomp.post_rels[a4->decomp.npost];
-	rel_set_residual(check,42);
+	/* Rollback must undo the initial bound projection and restore the
+	 * correct residual for each equation and inequality. */
+	var_set_value(b,17);
+	int nrows = a4->decomp.npost + a4->decomp.npost_ineq;
+	for(int i = 0; i < nrows; ++i)rel_set_residual(a4->decomp.post_rels[i],42+i);
 	CU_ASSERT(a4sqp_solve_capture_post(sys) != 0);
 	CU_ASSERT(!a4->status.ok && !a4->status.converged && !a4->status.ready_to_solve);
 	CU_ASSERT(a4->status.calc_ok);
@@ -2474,9 +2505,12 @@ static void test_a4sqp_post(void){
 	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"inequality 'mixed_limit'"));
 	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"'QUICK'"));
 	CU_ASSERT_DOUBLE_EQUAL(var_value(x),2.5,1e-6);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(b),17,1e-10);
 	CU_ASSERT_DOUBLE_EQUAL(var_value(y),11,1e-10);
 	CU_ASSERT_DOUBLE_EQUAL(var_value(u),2,1e-10);
-	CU_ASSERT_DOUBLE_EQUAL(rel_residual(check),42,1e-10);
+	for(int i = 0; i < nrows; ++i){
+		CU_ASSERT_DOUBLE_EQUAL(rel_residual(a4->decomp.post_rels[i]),42+i,1e-10);
+	}
 
 	/* Inequalities alone must also reject the returned point. */
 	var_set_upper_bound(b,4);
@@ -2497,7 +2531,7 @@ static void test_a4sqp_post(void){
 	CU_ASSERT_DOUBLE_EQUAL(var_value(y),3.5,1e-6);
 	CU_ASSERT_DOUBLE_EQUAL(var_value(z),sqrt(8.5),1e-6);
 	CU_ASSERT_EQUAL(a4->decomp.post_blocks,5);
-	CU_ASSERT(rel_residual(check) != 42);
+	CU_ASSERT(rel_residual(a4->decomp.post_rels[a4->decomp.npost]) != 42+a4->decomp.npost);
 
 	/* QUICK enforces the original limits during SQP. */
 	var_set_upper_bound(x,1e20);

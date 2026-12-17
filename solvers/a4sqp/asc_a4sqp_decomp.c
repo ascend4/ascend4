@@ -153,7 +153,7 @@ static int uses_post_var(const struct A4SqpDecomp *d, struct rel_relation *r){
  * underdetermined part in SQP, then keep every equation needed by an
  * excess row. Only the remaining square part can be solved independently.
  * QRSlv performs the actual block triangularisation at the returned point. */
-static int partition_post(struct A4SqpSystem *sys, int32 neq, int32 nr, int check){
+static int partition_post(struct A4SqpSystem *sys, int32 neq, int32 nr, int check, int32 nopt){
 	struct A4SqpDecomp *d = &sys->decomp;
 	d->post_var = A4SQP_NEW_ARRAY_CLEAR(unsigned char,d->nfree);
 	d->post_rels = A4SQP_NEW_ARRAY(struct rel_relation *,nr);
@@ -210,7 +210,7 @@ static int partition_post(struct A4SqpSystem *sys, int32 neq, int32 nr, int chec
 	}
 	d->rels[n] = NULL;
 	n = 0;
-	for(int32 i = 0; d->vars[i]; ++i){
+	for(int32 i = 0; i < nopt; ++i){
 		int32 k = var_sindex(d->vars[i]);
 		d->column[k] = d->post_var[k] ? -1 : n;
 		if(!d->post_var[k])d->vars[n++] = d->vars[i];
@@ -228,11 +228,11 @@ done:
 /* Check every deferred limit at the same returned point, so that one
  * violation does not mask the others. Only evaluation errors set calc_ok
  * false. A limit violation alone says nothing about global feasibility. */
-static int check_post_limits(struct A4SqpSystem *sys, real64 tol){
+static int check_post_limits(struct A4SqpSystem *sys, real64 tol, int32 nfree){
 	const struct A4SqpDecomp *d = &sys->decomp;
 	struct var_variable **vars = slv_get_solvers_var_list(sys->server);
 	int violated = 0;
-	for(int32 k = 0; k < d->nfree; ++k){
+	for(int32 k = 0; k < nfree; ++k){
 		if(!d->post_var[k])continue;
 		real64 x = var_value(vars[k]), lo = var_lower_bound(vars[k]), hi = var_upper_bound(vars[k]);
 		if(isfinite(x) && lo <= x && x <= hi)continue;
@@ -263,34 +263,48 @@ static int check_post_limits(struct A4SqpSystem *sys, real64 tol){
 	return violated;
 }
 
+static void bound_start(struct var_variable *v){
+	real64 x = var_value(v), lo = var_lower_bound(v), hi = var_upper_bound(v);
+	if(lo <= hi && (x < lo || x > hi))var_set_value(v,x < lo ? lo : hi);
+}
+
+struct A4SqpPostValue {
+	struct var_variable *var;
+	real64 value;
+};
+
 int asc_a4sqp_postsolve(struct A4SqpSystem *sys){
 	struct A4SqpDecomp *d = &sys->decomp;
 	struct var_variable **vars = slv_get_solvers_var_list(sys->server);
 	real64 tol = SLV_PARAM_REAL(&sys->params,A4SQP_PARAM_FEAS_TOL);
-	int32 nr = d->npost + d->npost_ineq;
-	real64 *saved = A4SQP_NEW_ARRAY(real64,(size_t)d->npost + nr);
-	if(!saved){
+	const int32 npost = d->npost, nfree = d->nfree;
+	if(!npost)return 0;
+	const int32 nr = npost + d->npost_ineq;
+	struct A4SqpPostValue *saved = A4SQP_NEW_ARRAY(struct A4SqpPostValue,npost);
+	real64 *residuals = A4SQP_NEW_ARRAY(real64,nr);
+	int failed = 1;
+	if(!saved || !residuals){
 		ERROR_REPORTER_NOLINE(ASC_PROG_ERR,"A4SQP could not save the POST values.");
-		return 1;
+		goto done;
 	}
+	/* Pair each saved value with its variable before changing any starts.
+	 * Rollback then needs neither the current POST mask nor a packed offset. */
 	int32 n = 0;
-	for(int32 k = 0; k < d->nfree; ++k){
+	for(int32 k = 0; k < nfree; ++k){
 		if(!d->post_var[k])continue;
-		real64 x = var_value(vars[k]), lo = var_lower_bound(vars[k]), hi = var_upper_bound(vars[k]);
-		saved[n++] = x;
-		/* QRSlv checks the starting point even with ignorebounds enabled. */
-		if(lo <= hi && (x < lo || x > hi))var_set_value(vars[k],x < lo ? lo : hi);
+		if(n == npost)goto inconsistent;
+		saved[n++] = (struct A4SqpPostValue){vars[k],var_value(vars[k])};
 	}
-	for(int32 i = 0; i < nr; ++i)saved[n++] = rel_residual(d->post_rels[i]);
-	int failed = solve_equations(sys->server,d->post_rels,d->npost,tol,&d->post_blocks,d);
+	if(n != npost)goto inconsistent;
+	for(int32 i = 0; i < nr; ++i)residuals[i] = rel_residual(d->post_rels[i]);
+	/* QRSlv checks the starting point even with ignorebounds enabled. */
+	for(int32 i = 0; i < npost; ++i)bound_start(saved[i].var);
+	failed = solve_equations(sys->server,d->post_rels,npost,tol,&d->post_blocks,d);
 	if(failed)sys->status.calc_ok = FALSE;
-	else if(!slv_get_solver_interrupt())failed = check_post_limits(sys,tol);
+	else if(!slv_get_solver_interrupt())failed = check_post_limits(sys,tol,nfree);
 	if(failed || slv_get_solver_interrupt()){
-		n = 0;
-		for(int32 k = 0; k < d->nfree; ++k){
-			if(d->post_var[k])var_set_value(vars[k],saved[n++]);
-		}
-		for(int32 i = 0; i < nr; ++i)rel_set_residual(d->post_rels[i],saved[n++]);
+		for(int32 i = 0; i < npost; ++i)var_set_value(saved[i].var,saved[i].value);
+		for(int32 i = 0; i < nr; ++i)rel_set_residual(d->post_rels[i],residuals[i]);
 		if(!slv_get_solver_interrupt()){
 			ERROR_REPORTER_NOLINE(ASC_USER_ERROR,
 				"A4SQP %s failed the POST check and restored the deferred outputs. %s",
@@ -304,6 +318,11 @@ int asc_a4sqp_postsolve(struct A4SqpSystem *sys){
 		snprintf(message,sizeof(message),"decomp post=%d post_blocks=%d post_ineq=%d",d->npost,d->post_blocks,d->npost_ineq);
 		a4sqp_report_progress(&sys->params,message);
 	}
+	goto done;
+inconsistent:
+	ERROR_REPORTER_NOLINE(ASC_PROG_ERR,"A4SQP POST variable count does not match the partition.");
+done:
+	A4SQP_FREE(residuals);
 	A4SQP_FREE(saved);
 	return failed;
 }
@@ -372,7 +391,7 @@ int asc_a4sqp_decompose(struct A4SqpSystem *sys, int32 neq, int32 nfree){
 	}
 	d->rels[nr] = NULL;
 	/* No reduction for structurally deficient systems. */
-	if(np != d->npre)goto discard;
+	if(np != d->npre || nr < neq - np)goto discard;
 	for(int32 k = 0; k < nfree; ++k){
 		if(d->column[k] < 0 && var_lower_bound(vars[k]) > var_upper_bound(vars[k]))goto discard;
 	}
@@ -393,7 +412,7 @@ int asc_a4sqp_decompose(struct A4SqpSystem *sys, int32 neq, int32 nfree){
 			"A4SQP could not verify the QRSlv PRE solution. Restoring the full problem.");
 		goto discard;
 	}
-	if(post && neq > np && partition_post(sys,neq-np,nr,check)){
+	if(post && neq > np && partition_post(sys,neq-np,nr,check,nopt)){
 		result = 1;
 		goto discard;
 	}
