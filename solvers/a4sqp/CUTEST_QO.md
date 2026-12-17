@@ -37,6 +37,9 @@ These results justify taking the bound handling forward as a general change to t
 - **FLETCHER needs a way out of a singular infeasible start.** Its nonlinear equality can be written as 1 − (x₁x₄ − x₂x₃)²/(x₁² + x₂²) = 0. At the all-ones start its residual is one and its entire gradient is zero. The solver moves toward (2, 2, 1, 1), where the same degeneracy persists. A first-order restoration step has no direction from this row. Of twelve single-coordinate perturbations (x₁ or x₃, both signs, magnitudes 1e-4, 0.01 and 0.1), only starting x₁ at 0.9 gave verified exact-profile convergence in either build. The current solver reached objective 11.656854 in 15 iterations there. At the stalled point, adding 0.1 to either x₁ or x₂ gave the same decrease in squared violation (1 to 0.9976). Restarting from the x₂ trial reached a verified solution, while the x₁ trial stalled. A curvature-based restoration step is worth testing, with both branches considered when the feasibility model cannot distinguish them. None of the perturbed starts is counted in the category result.
 - **BURKEHAN is infeasible by construction.** Its row requires x² ≤ −1, so its violation is at least one for every real x. A useful improvement here would be a diagnosis of infeasibility. A successful optimization is impossible for the supplied SIF.
 
+See the [FLETCHER study](CUTEST_FLETCHER.md) for the native triangle,
+independent controls, IPOPT comparisons and experimental recovery.
+
 ## Reproduction
 
 The prototype was built separately against commit `0a4236f8` and HiGHS 1.15.1. All broad comparisons used published starts, AUTO scaling, restoration, fallback reduced-gradient polish, 200 iterations per attempt, 2,000 per QP, and a 30-second guard per prebuilt problem. Strict and acceptable tolerances were 1e-7 and 1e-5 with five acceptable iterations. The three profiles were rerun with both libraries on the same 160 decoded problems.

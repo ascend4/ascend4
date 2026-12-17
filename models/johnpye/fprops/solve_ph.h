@@ -25,6 +25,12 @@ int fprops_region_ph(double p, double h, const PureFluid *fluid, FpropsError *er
 /**
 	Function to solve fluid state for given (p,h). Check the performance of this function
 	for your fluid of interest using the script python/solve_ph_array.py.
+
+	Incompressible models use a temperature search interval of 200 to 2000 K.
+	Enthalpies outside the range bracketed by those endpoints return a NaN
+	state and FPROPS_RANGE_ERROR. This numerical interval does not establish
+	the physical validity range of the fluid correlation.
+
 	NOTE: a previous version of this function had a 'use_guess' flag, which had not
 	been fully implemented.
 */

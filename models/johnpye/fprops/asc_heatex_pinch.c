@@ -43,6 +43,11 @@
 #include "helmholtz.h"
 #include "sat.h"
 #include "solve_ph.h"
+#include "derivs.h"
+#include <float.h>
+#include <string.h>
+#include <limits.h>
+#include <math.h>
 
 /* for the moment, species data are defined in C code, we'll implement something
 better later on, hopefully. */
@@ -55,6 +60,10 @@ better later on, hopefully. */
 typedef struct{
 	const PureFluid *comp[2];/* 0 = cold, 1 = hot */
 	int n;
+	/* Keep only the limiting states from a successful value evaluation. */
+	int valid, slice;
+	double inputs[7];
+	FluidState2 state[2];
 } HeatExData;
 
 typedef struct{
@@ -67,6 +76,16 @@ typedef struct{
 
 ExtBBoxInitFunc heatex_prepare;
 ExtBBoxFunc heatex_calc;
+
+static void heatex_final(struct BBoxInterp *bbox){
+	HeatExData *data = bbox->user_data;
+	if(!data)return;
+	for(int i=0; i<2; ++i){
+		if(data->comp[i])fprops_fluid_destroy((PureFluid *)data->comp[i]);
+	}
+	ASC_FREE(data);
+	bbox->user_data = NULL;
+}
 
 /*------------------------------------------------------------------------------
   GLOBALS
@@ -99,9 +118,9 @@ ASC_EXPORT int heatex_pinch_register(){
 	result += CreateUserFunctionBlackBox("heatex_DT_phmphmQ"
 		,heatex_prepare
 		,heatex_calc
-		,(ExtBBoxFunc*)NULL /* no derivatives yet */
+		,heatex_calc
 		,(ExtBBoxFunc*)NULL /* hessian not provided yet */ \
-		,(ExtBBoxFinalFunc*)NULL /* finalisation not implemented */ \
+		,heatex_final \
 		,7, 1 /* inputs, outputs */
 		,heatex_help
 		,0.0
@@ -123,7 +142,7 @@ int heatex_prepare(struct BBoxInterp *bbox,
 	   struct Instance *data,
 	   struct gl_list_t *arglist
 ){
-	HeatExData *hxd = ASC_NEW(HeatExData);
+	HeatExData *hxd = ASC_NEW_CLEAR(HeatExData);
 	if(!hxd)goto fail;
 
 	struct Instance *compinst[2], *ninst;
@@ -141,8 +160,8 @@ int heatex_prepare(struct BBoxInterp *bbox,
 		);
 		goto fail;
 	}
-	if(InstanceKind(ninst)!=INTEGER_CONSTANT_INST){
-		ERROR_REPORTER_HERE(ASC_USER_ERROR,"DATA member '%s' must be a symbol_constant",SCP(N_SYM));
+	if(InstanceKind(ninst)!=INTEGER_CONSTANT_INST || IC_INST(ninst)->value < 1 || IC_INST(ninst)->value >= INT_MAX){
+		ERROR_REPORTER_HERE(ASC_USER_ERROR,"DATA member '%s' must be a positive integer_constant",SCP(N_SYM));
 		goto fail;
 	}
 	hxd->n = IC_INST(ninst)->value;
@@ -163,7 +182,6 @@ int heatex_prepare(struct BBoxInterp *bbox,
 			goto fail;
 		}
 		comp[i] = SCP(SYMC_INST(compinst[i])->value);
-		CONSOLE_DEBUG("%s: %s",SCP(heatex_symbols[i]),comp[i]);
 		if(comp[i]==NULL || strlen(comp[i])==0){
 			ERROR_REPORTER_HERE(ASC_USER_ERROR,"'%s' is NULL or empty",heatex_symbols[i]);
 			goto fail;
@@ -176,17 +194,12 @@ int heatex_prepare(struct BBoxInterp *bbox,
 		}
 	}
 
-	bbox->user_data = (void *)hxd;
-	ERROR_REPORTER_HERE(ASC_PROG_NOTE,"Heat exchanger data structure OK.\n",comp);
+	bbox->user_data = hxd;
 	return 0;
 
 fail:
-	if(hxd){
-		/* TODO FIXME implement FPROPS freeing, will be important with fprops2 */
-		//if(hxd->comp[0])ASC_FREE(hxd->comp[0]);
-		//if(hxd->comp[1])ASC_FREE(hxd->comp[1]);
-		ASC_FREE(hxd);
-	}
+	bbox->user_data = hxd;
+	heatex_final(bbox);
 	return 1;
 }
 
@@ -204,56 +217,75 @@ fail:
 	\
 	/* the 'user_data' in the black box object will contain the */\
 	/* coefficients required for this fluid; cast it to the required form: */\
-	const HeatExData *heatex_data = (const HeatExData *)bbox->user_data
+	HeatExData *heatex_data = bbox->user_data
 
-/**
-	Evaluation function for 'helmholtz_phsx_vT'
-	@return 0 on success
-*/
-int heatex_calc(struct BBoxInterp *bbox,
-		int ninputs, int noutputs,
-		double *inputs, double *outputs,
-		double *jacobian
-){
-	CALCPREPARE(7,1);
+/* A missing slice could hide the limiting temperature difference. Reject
+ * the whole trial before publishing any partial minimum. */
+static int stream_temperature(const PureFluid *fluid, double p, double h, FluidState2 *state, double *T){
+	if(!isfinite(h))return 1;
+	FpropsError err = FPROPS_NO_ERROR;
+	*state = fprops_solve_ph(p,h,fluid,&err);
+	if(err)return 1;
+	*T = fprops_T(*state,&err);
+	return err || !isfinite(*T);
+}
 
-	StreamData cold = {inputs[0],inputs[1],inputs[2]};
-	StreamData hot = {inputs[3],inputs[4],inputs[5]};
-	double Q = inputs[6];
-	double DT_min = DBL_MAX;
-	int i, n = heatex_data->n;
-
-	//CONSOLE_DEBUG("hot: p = %f bar, h = %f kJ/kg, mdot = %f kg/s",hot.p/1e5, hot.h/1e3, hot.mdot);
-	//CONSOLE_DEBUG("cold: p = %f bar, h = %f kJ/kg, mdot = %f kg/s",cold.p/1e5, cold.h/1e3, cold.mdot);
-
-	double Th,Tc;
-	// double rhoh,rhoc;
-	/* loop from i=0 (cold inlet) to i=n (cold outlet) */
-	for(i=0;i<=n;++i){
-		double hh = hot.h - Q/hot.mdot*(n-i)/n;
-		double hc = cold.h + Q/cold.mdot*i/n;
+static int pinch_derivatives(const HeatExData *data, const double *x, double *jac){
+	if(!jac)return -7;
+	if(!data->valid || memcmp(data->inputs,x,sizeof(data->inputs)))return ASC_BBOX_DERIV_FD;
+	double J[2][8];
+	for(int k = 0; k < 2; ++k){
 		FpropsError err = FPROPS_NO_ERROR;
-		/* FIXME make use of guess values? */
-		FluidState2 Sh = fprops_solve_ph(hot.p, hh, heatex_data->comp[1], &err);
-		Th = fprops_T(Sh,&err);
-		/* rhoh = */(void)fprops_h(Sh,&err);
-		if(err){
-			/* error solving (p,h) hotside */
-		}
-		FluidState2 Sc = fprops_solve_ph(cold.p, hc, heatex_data->comp[0], &err);
-		Tc = fprops_T(Sc,&err);
-		/* rhoc = */(void) fprops_rho(Sc,&err);
-		if(err){
-			/* error solving (p,h) coldside */
-		}
-		double DT = Th - Tc;
-		if(DT<DT_min)DT_min = DT;
+		double T = fprops_T(data->state[k],&err);
+		double rho = fprops_rho(data->state[k],&err);
+		if(err || !(rho > 0) || fprops_Tvsx_ph_jacobian(data->comp[k],T,1./rho,J[k]))
+			return ASC_BBOX_DERIV_FD;
 	}
-
-	//CONSOLE_DEBUG("DT = %f K",DT_min);
-
-	/* non-saturated */
-	outputs[0] = DT_min;
+	/* Differentiate Th - Tc at the unique minimum of the sampled profile.
+	 * Keep both mass-flow columns. ASCEND sums them for aliased inputs. */
+	double a = (double)data->slice/data->n;
+	double cold = J[0][1]*a/x[2], hot = J[1][1]*(1.-a)/x[5];
+	jac[0] = -J[0][0];
+	jac[1] = -J[0][1];
+	jac[2] = cold*x[6]/x[2];
+	jac[3] = J[1][0];
+	jac[4] = J[1][1];
+	jac[5] = hot*x[6]/x[5];
+	jac[6] = -cold-hot;
 	return 0;
 }
 
+int heatex_calc(struct BBoxInterp *bbox, int ninputs, int noutputs,
+		double *inputs, double *outputs, double *jacobian){
+	CALCPREPARE(7,1);
+	if(!heatex_data || heatex_data->n < 1)return -6;
+	if(bbox->task == bb_deriv_eval)return pinch_derivatives(heatex_data,inputs,jacobian);
+	heatex_data->valid = 0;
+	for(int i = 0; i < ninputs; ++i)if(!isfinite(inputs[i]))return 1;
+	StreamData cold = {inputs[0],inputs[1],inputs[2]};
+	StreamData hot = {inputs[3],inputs[4],inputs[5]};
+	if(cold.mdot <= 0 || hot.mdot <= 0 || cold.p <= 0 || hot.p <= 0)return 1;
+	double Q = inputs[6], DT_min = DBL_MAX, second = DBL_MAX;
+	int n = heatex_data->n;
+	for(int i = 0; i <= n; ++i){
+		double hh = hot.h - Q/hot.mdot*(n-i)/n;
+		double hc = cold.h + Q/cold.mdot*i/n;
+		double Th,Tc;
+		FluidState2 sh,sc;
+		if(stream_temperature(heatex_data->comp[1],hot.p,hh,&sh,&Th))return 2;
+		if(stream_temperature(heatex_data->comp[0],cold.p,hc,&sc,&Tc))return 3;
+		double DT = Th - Tc;
+		if(!isfinite(DT))return 1;
+		if(DT < DT_min){
+			second = DT_min;
+			DT_min = DT;
+			heatex_data->slice = i;
+			heatex_data->state[0] = sc;
+			heatex_data->state[1] = sh;
+		}else if(DT < second)second = DT;
+	}
+	memcpy(heatex_data->inputs,inputs,sizeof(heatex_data->inputs));
+	heatex_data->valid = second-DT_min > 1e-8*fmax(1.,fabs(DT_min));
+	outputs[0] = DT_min;
+	return 0;
+}

@@ -173,6 +173,19 @@ typedef A4SqpBool (*A4SqpIntermediateCB)(
 
 `alg_mod` is `A4SqpRegularMode` or `A4SqpRestorationPhaseMode`.
 
+During line search the first value callback at a trial point receives
+`new_x = A4SQP_TRUE`. Further requests for that trial use `A4SQP_FALSE`, so
+callbacks can reuse expensive model calculations in `user_data`. The solver
+can move on after requesting only the objective and constraint values.
+Do not rely on a particular callback order or a derivative request at every
+point.
+
+With fixed row scales the usual merit test needs only values. Automatic row
+norm scaling needs the trial Jacobian. A second-order correction or a check
+for objective roundoff can also require derivatives before the decision.
+The solver checks the required derivatives before accepting a step. If they
+fail, the line search can backtrack without committing the step.
+
 There are no frontend callbacks for "request restoration", "shrink trust
 region", "reset BFGS", or "accept step". Those are core solver decisions.
 
@@ -414,17 +427,16 @@ liba4sqp_ascend.so
 `liba4sqp_ascend.so` does not link directly to HiGHS. `liba4sqp.so` does not
 link to ASCEND.
 
-The ASCEND adapter now calls the same public C API used by CUTEst. Its callback
-implementation:
+The ASCEND adapter calls the same public C API used by CUTEst. It pushes
+candidate `x` values into ASCEND variables and captures the objective and
+relation residuals once for the trial. On the first request for derivatives
+it computes the gradient and Jacobian. It sizes the Jacobian from filtered
+variable incidences so each row needs only one reverse differentiation pass.
 
-- pushes candidate `x` values into ASCEND variables;
-- rebuilds the ASCEND-backed numeric view;
-- returns objective values, objective gradients, relation residuals, and
-  Jacobian values to the C API;
-- supplies Hessian-of-Lagrangian values by evaluating ASCEND relation/objective
-  second derivatives and passing entries to core Hessian packing helpers;
-- maps `A4SqpSolve` status and `A4SqpSolveStats` back to `slv_status_t` and
-  progress output.
+For the Hessian of the Lagrangian, the adapter evaluates second derivatives
+of the objective and relations and passes the entries to the core packing
+helpers. It maps `A4SqpSolve` status and `A4SqpSolveStats` back to
+`slv_status_t` and progress output.
 
 The CUTEst adapter under `solvers/a4sqp/cutest` implements the same callback
 surface using CUTEst/SIFDecode routines and records benchmark JSONL.

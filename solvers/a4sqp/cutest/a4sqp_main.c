@@ -121,17 +121,19 @@ static void a4sqp_cutest_print_termination(A4SqpProblem p, int used_lsq,
 		enum A4SqpApplicationReturnStatus status){
 	struct A4SqpTermination t;
 	const char *reason = NULL;
+	int returned_attempt = 0;
 	const char *repair = GetA4SqpFeasibilityStartMessage(p);
 	if(repair)fprintf(stderr,"A4SQP-CUTEst info: %s\n",repair);
 	if(GetA4SqpTermination(p,0,&t)){
 		reason = t.reason;
+		returned_attempt = t.attempt;
 	}else if(used_lsq){
 		reason = status == A4SqpMaximumIterationsExceeded ? "lsq_iteration_limit" : "lsq_convergence";
 	}
 	printf("\"termination_reason\":");
 	if(reason) a4sqp_cutest_json_string(reason);
 	else printf("null");
-	printf(",\"sqp_attempts\":[");
+	printf(",\"returned_attempt\":%d,\"sqp_attempts\":[",returned_attempt);
 	for(int i=1; GetA4SqpTermination(p,i,&t); ++i){
 		if(i > 1) putchar(',');
 		printf("{\"status\":%d,\"reason\":\"%s\",\"hessian\":\"%s\",\"row_scaling\":\"%s\",\"iterations\":%d",

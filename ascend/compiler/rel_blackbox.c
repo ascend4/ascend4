@@ -36,6 +36,7 @@
 #include "dimen_io.h"
 #include "find.h"
 #include "atomvalue.h"
+#include "parentchild.h"
 #include "instance_name.h"
 #include "relation.h"
 #include "relation_util.h"
@@ -48,8 +49,6 @@
 #include "packages.h" /* for init slv interp */
 #include "name.h" /* for copy/destroy name */
 
-//#define WARNEXPT // warn user that blackbox evaluation is experimental
-
 #define WITH_BLACKBOX_DSOLVE
 
 /* #define BLACKBOX_DEBUG */
@@ -61,12 +60,11 @@
 
 #define BBDEBUG 0 /* set 0 if not wanting spew, but don't remove this */
 
-static int32 ArgsDifferent(double new, double old, double tol){
-	if (fabs(new - old) > fabs(tol)) {
-		return 1;
-	} else {
-		return 0;
+static int BlackBoxFinite(const double *values, int32 len){
+	for(int32 i = 0; i < len; ++i){
+		if(!isfinite(values[i]))return 0;
 	}
+	return 1;
 }
 
 static int BlackBoxNeedsCurrentOutputSeed(struct ExternalFunc *efunc){
@@ -74,14 +72,14 @@ static int BlackBoxNeedsCurrentOutputSeed(struct ExternalFunc *efunc){
 	return name && 0 == strcmp(name, "fprops_rxn_eqm_TPn");
 }
 
-static void BlackBoxCacheLoadCurrentOutputs(struct BlackBoxCache *common){
+static void BlackBoxCacheLoadCurrentOutputs(struct BlackBoxCache *common, double *outputs){
 	int32 i;
-	if(!common || !common->outputs || !common->outputVars){
+	if(!common || !outputs || !common->outputVars){
 		return;
 	}
 	for(i = 0; i < common->outputsLen; ++i){
 		if(common->outputVars[i]){
-			common->outputs[i] = RealAtomValue(common->outputVars[i]);
+			outputs[i] = RealAtomValue(common->outputVars[i]);
 		}
 	}
 }
@@ -156,255 +154,108 @@ real64 *blackbox_dsolve(struct Instance *ri, struct Instance *v
 	is y-yhat. The gradient is I - dyhat/dx, where dyhat/dx
 	is the reduced jacobian of the blackbox.
 */
-int BlackBoxCalcResidGrad(struct Instance *i, double *res
-	, double *gradient, struct relation *r
-){
-	int residErr = 0;
-	int gradErr = 0;
+static int blackbox_fdiff(struct relation *r, struct BlackBoxCache *common);
 
-	residErr = BlackBoxCalcResidual(i, res, r);
-	gradErr = BlackBoxCalcGradient(i, gradient, r);
-	return abs(residErr) + abs(gradErr);
+/* A single EXTERNAL statement shares one value and Jacobian across its
+ * output rows. Both must refer to the same base point, even with a nonzero
+ * input tolerance. A failed call can overwrite any part of its buffers. */
+static int BlackBoxUpdateValues(struct relation *r, struct BlackBoxCache *common){
+	struct ExternalFunc *efunc = common->efunc;
+	unsigned long *args = RBBOX(r).inputArgs;
+	double tolerance = fabs(GetValueFuncTolerance(efunc));
+	if(common->valuesValid){
+		int32 c;
+		for(c = 0; c < common->inputsLen; ++c){
+			double x = RealAtomValue(RelationVariable(r,args[c]));
+			if(!isfinite(x) || fabs(x - common->inputs[c]) > tolerance)break;
+		}
+		if(c == common->inputsLen)return 0;
+	}
+
+	common->valuesValid = common->jacobianValid = 0;
+	for(int32 c = 0; c < common->inputsLen; ++c){
+		common->inputs[c] = RealAtomValue(RelationVariable(r,args[c]));
+		if(!isfinite(common->inputs[c]))return 1;
+	}
+	if(BlackBoxNeedsCurrentOutputSeed(efunc)){
+		BlackBoxCacheLoadCurrentOutputs(common,common->outputs);
+	}
+	enum Request_type task = common->interp.task;
+	common->interp.task = bb_func_eval;
+	int error = GetValueFunc(efunc)(&common->interp,common->inputsLen,common->outputsLen,
+		common->inputs,common->outputs,common->jacobian);
+	common->interp.task = task;
+	if(error)return error;
+	if(!BlackBoxFinite(common->outputs,common->outputsLen))return 1;
+	common->valuesValid = 1;
+	++common->residCount;
+	return 0;
 }
 
-
-/*
-	Note:
-	Assume a function in c/fortran that computes yhat(x),
-	aka func(inputs_x, outputs_yhat);.
-	This is fit into the ascend world by associating
-	inputs_x directly to ascend variables and defining
-	the ascend variables y in the outer model.
-	The residual of the blackbox equations in the ascend model
-	is y-yhat. The gradient is I - dyhat/dx, where dyhat/dx
-	is the reduced jacobian of the blackbox.
-*/
 int BlackBoxCalcResidual(struct Instance *i, double *res, struct relation *r){
-/* decls */
-	unsigned long *argToVar;
-	unsigned long c;
-	unsigned long argToVarLen;
-	struct BlackBoxCache *common;
-	struct ExternalFunc *efunc;
-	ExtBBoxFunc *evalFunc;
-	int lhsVar;
-	int outputIndex;
-	struct Instance *arg;
-	double value;
-	double inputTolerance;
-	int updateNeeded;
-	int nok = 0;
-
-#ifdef WARNEXPT
-	static int warnexpt;
-	if(!warnexpt){
-		ERROR_REPORTER_HERE(ASC_PROG_WARNING,"Blackbox evaluation is experimental (%s)",__FUNCTION__);
-		warnexpt = 1;
-	}
-#endif
-
 	(void)i;
-	efunc = RelationBlackBoxExtFunc(r);
-	common = RelationBlackBoxCache(r);
-	assert(efunc && common);
-	argToVarLen = common->inputsLen;
-	argToVar = RBBOX(r).inputArgs;
-	lhsVar = RBBOX(r).lhsvar;
-	outputIndex = RBBOX(r).lhsindex;
-	evalFunc = GetValueFunc(efunc);
-	inputTolerance = GetValueFuncTolerance(efunc);
-	updateNeeded = 0;
-
-/* impl:
-	check input values changed.
-	if changed, recompute output values.
-	compute y - yhat for lhsvar.
-*/
-	/* check: */
-	if (common->residCount < 1) {
-		updateNeeded = 1;
-	} else {
-		for (c=0; c < argToVarLen ; c++) {
-			arg = RelationVariable(r,argToVar[c]);
-			value = RealAtomValue(arg);
-			if (ArgsDifferent(value, common->inputs[c], inputTolerance)) {
-				updateNeeded = 1;
-				break;
-			}
-		}
+	struct BlackBoxCache *common = RelationBlackBoxCache(r);
+	int error = BlackBoxUpdateValues(r,common);
+	if(!error){
+		/* The output variable can move even when the inputs are unchanged. */
+		*res = RealAtomValue(RelationVariable(r,RBBOX(r).lhsvar)) - common->outputs[RBBOX(r).lhsindex];
+		if(isfinite(*res))return 0;
 	}
-	/* recompute */
-	if (updateNeeded) {
-		for (c=0; c < argToVarLen ;c++) {
-			arg = RelationVariable(r,argToVar[c]);
-			value = RealAtomValue(arg);
-			common->inputs[c] = value;
-		}
-		if(BlackBoxNeedsCurrentOutputSeed(efunc)){
-			BlackBoxCacheLoadCurrentOutputs(common);
-		}
-		common->interp.task = bb_func_eval;
-
-		nok = (*evalFunc)(&(common->interp),
-				common->inputsLen,
-				common->outputsLen,
-				common->inputs,
-				common->outputs,
-				common->jacobian);
-		if(nok)CONSOLE_DEBUG("Error '%d' returned by external relation '%s' eval.",nok,ExternalFuncName(efunc));
-		if(!nok){
-			common->residCount++;
-		}
-	}
-	if(nok){
-		/* On evaluation failure, do not read cached/stale outputs. */
-		*res = 1.0e8;
-		return nok;
-	}
-	value = common->outputs[outputIndex];
-
-	/* return lhsval - value */
-	arg = RelationVariable(r,lhsVar);
-	*res = RealAtomValue(arg) - value;
-	return nok;
-
+	*res = 1.0e8;
+	return error ? error : 1;
 }
 
-
-/**
-	Calculate the gradient (slice of the overall jacobian) for the blackbox.
-
-	The tricky bit in this is that if input or output args are merged,
-	their partial derivatives get summed and the solver at least gets
-	what it deserves, which may or may not be sane in a modeling sense.
-
-	Implementation:
-		# check input values changed.
-		# if changed, recompute gradient in bbox.
-		# compute gradient per varlist from bbox row.
-*/
-int blackbox_fdiff(ExtBBoxFunc *resfn, struct BBoxInterp *interp
-	, int ninputs, int noutputs
-	, double *inputs, double *outputs, double *jac
-);
-
-int BlackBoxCalcGradient(struct Instance *i, double *gradient
-		, struct relation *r
-){
-/* decls */
-	unsigned long *argToVar;
-	unsigned long c, varlistLen;
-	unsigned long argToVarLen;
-	struct BlackBoxCache *common;
-	struct ExternalFunc *efunc;
-	ExtBBoxFunc *derivFunc;
-	int lhsVar;
-	int outputIndex;
-	struct Instance *arg;
-	double value;
-	double inputTolerance;
-	double *bboxRow;
-	int updateNeeded, offset;
-	unsigned int k;
-	int nok = 0;
-
-#ifdef WARNEXPT
-    static int warnexpt, warnfdiff;
-	if(!warnexpt){
-		ERROR_REPORTER_HERE(ASC_PROG_WARNING,"Blackbox gradient is experimental (%s)",__FUNCTION__);
-		warnexpt = 1;
-	}
-#endif
-
- 	/* prepare */
-	(void)i;
-	efunc = RelationBlackBoxExtFunc(r);
-	common = RelationBlackBoxCache(r);
-	argToVarLen = common->inputsLen;
-	argToVar = RBBOX(r).inputArgs;
-	lhsVar = RBBOX(r).lhsvar;
-	outputIndex = RBBOX(r).lhsindex;
-	derivFunc = GetDerivFunc(efunc);
-	inputTolerance = GetValueFuncTolerance(efunc);
-	updateNeeded = 0;
-	varlistLen = NumberVariables(r);
-
-	/* do we need to calculate? */
-	if(common->gradCount < 1){
-		updateNeeded = 1;
-	}else{
-		for(c=0; c<argToVarLen; c++){
-			arg = RelationVariable(r,argToVar[c]);
-			value = RealAtomValue(arg);
-			if (ArgsDifferent(value, common->inputsJac[c], inputTolerance)) {
-				updateNeeded = 1;
-				break;
-			}
-		}
-	}
-
-	/* if inputs have changed more than allowed, or it's first time: evaluate */
-	if (updateNeeded) {
-		for (c=0; c < argToVarLen ;c++) {
-			arg = RelationVariable(r,argToVar[c]);
-			value = RealAtomValue(arg);
-			common->inputsJac[c] = value;
-		}
-		if(BlackBoxNeedsCurrentOutputSeed(efunc)){
-			BlackBoxCacheLoadCurrentOutputs(common);
+static int BlackBoxUpdateJacobian(struct relation *r, struct BlackBoxCache *common){
+	if(common->jacobianValid)return 0;
+	ExtBBoxFunc *deriv = GetDerivFunc(common->efunc);
+	enum Request_type task = common->interp.task;
+	int error = ASC_BBOX_DERIV_FD;
+	if(deriv){
+		memcpy(common->inputsJac,common->inputs,common->inputsLen * sizeof(double));
+		/* Some callbacks use outputs as a seed or overwrite them. */
+		memcpy(common->outputsJac,common->outputs,common->outputsLen * sizeof(double));
+		if(BlackBoxNeedsCurrentOutputSeed(common->efunc)){
+			BlackBoxCacheLoadCurrentOutputs(common,common->outputsJac);
 		}
 		common->interp.task = bb_deriv_eval;
-
-		if(derivFunc){
-			nok = (*derivFunc)(
-				&(common->interp)
-				, common->inputsLen, common->outputsLen
-				, common->inputsJac, common->outputs, common->jacobian
-			);
-			if(nok)CONSOLE_DEBUG("Error '%d' returned for external relation gradient for '%s'.",nok,ExternalFuncName(efunc));		
-		}else{
-#ifdef WARNEXPT
-			if(!warnfdiff){
-				ERROR_REPORTER_HERE(ASC_PROG_WARNING,"Using finite-difference "
-					" to compute derivatives for one or more black boxes in"
-					" this model."
-				);
-				warnfdiff = 1;
-			}
-#endif
-
-			nok = blackbox_fdiff(GetValueFunc(efunc), &(common->interp)
-				, common->inputsLen, common->outputsLen
-				, common->inputsJac, common->outputs, common->jacobian
-			);
-			if(nok)CONSOLE_DEBUG("Error '%d' returned for finite difference gradient for '%s'.",nok,ExternalFuncName(efunc));		
-		}
-		if(!nok){
-			common->gradCount++;
-		}
+		error = deriv(&common->interp,common->inputsLen,common->outputsLen,
+			common->inputsJac,common->outputsJac,common->jacobian);
 	}
-
-	for (k = 0; k < varlistLen; k++) {
-		gradient[k] = 0.0;
+	if(error == ASC_BBOX_DERIV_FD){
+		/* A callback requesting differences may have used the scratch inputs. */
+		memcpy(common->inputsJac,common->inputs,common->inputsLen * sizeof(double));
+		common->interp.task = bb_func_eval;
+		error = blackbox_fdiff(r,common);
 	}
-	if(nok){
-		/* Keep the row finite if caller inspects it despite the error. */
-		k = lhsVar - 1;
-		gradient[k] = 1.0;
-		return nok;
-	}
+	common->interp.task = task;
+	if(error)return error;
+	if(!BlackBoxFinite(common->jacobian,common->jacobianLen))return 1;
+	common->jacobianValid = 1;
+	++common->gradCount;
+	return 0;
+}
 
-	/* now compute d(y-yhat)/dx for this row as ( I - dyhat/dx ) */
-	k = lhsVar-1;
-	gradient[k] = 1.0; /* I */
-	offset = common->inputsLen * outputIndex; /* offset to row needed. */
-	bboxRow = common->jacobian + offset; /* pointer to row by ptr arithmetic */
-	for (c=0; c < argToVarLen; c++) {
-		k = ((int)(argToVar[c])) - 1; /* varnum is 1..n, not 0 .*/
-		gradient[k] -= bboxRow[c];
-	}
+int BlackBoxCalcResidGrad(struct Instance *i, double *res, double *gradient, struct relation *r){
+	struct BlackBoxCache *common = RelationBlackBoxCache(r);
+	/* Leave a finite row for callers inspecting the result after an error. */
+	memset(gradient,0,NumberVariables(r) * sizeof(double));
+	gradient[RBBOX(r).lhsvar - 1] = 1.0;
+	int error = BlackBoxCalcResidual(i,res,r);
+	if(error)return error;
+	error = BlackBoxUpdateJacobian(r,common);
+	if(error)return error;
 
-	return nok;
+	/* Merged arguments can contribute more than once to the same variable. */
+	const double *row = common->jacobian + common->inputsLen * RBBOX(r).lhsindex;
+	for(int32 c = 0; c < common->inputsLen; ++c){
+		gradient[RBBOX(r).inputArgs[c] - 1] -= row[c];
+	}
+	return 0;
+}
+
+int BlackBoxCalcGradient(struct Instance *i, double *gradient, struct relation *r){
+	double residual;
+	return BlackBoxCalcResidGrad(i,&residual,gradient,r);
 }
 
 struct Instance *BlackBoxGetOutputVar(CONST struct relation *r){
@@ -490,70 +341,67 @@ void DestroyBlackBoxData(struct relation *rel, struct BlackBoxData *b){
   BLACKBOX GRADIENT BY FINITE-DIFFERENCE
 */
 
-/**
-	This function works out what the peturbed value for a variable should be.
-
-	@TODO add some awareness of boundaries in this, hopefully.
-*/
-static double blackbox_peturbation(double varvalue){
-  return 1.0e-05;
+/* Real inputs need not be solver variables. Read optional scaling and
+ * bounds directly from the atom without a dependency on the solver layer. */
+static double blackbox_field(struct Instance *arg, const char *name, double fallback){
+	if(InstanceKind(arg) != REAL_ATOM_INST)return fallback;
+	struct Instance *field = ChildByChar(arg,AddSymbol(name));
+	if(!field || InstanceKind(field) != REAL_INST)return fallback;
+	double value = RealAtomValue(field);
+	return isfinite(value) ? value : fallback;
 }
 
-
-/**
-	Blackbox derivatives estimated by finite difference (by evaluation at
-	peturbed value of each input in turn)
-
-	Call signature as for ExtBBoxFunc (except for addition leading 'resfn' parameter)
-*/
-int blackbox_fdiff(ExtBBoxFunc *resfn, struct BBoxInterp *interp
-	, int ninputs, int noutputs
-	, double *inputs, double *outputs, double *jac
-){
-  long c,r;
-  int nok = 0;
-  double *tmp_outputs;
-  double *ptr;
-  double old_x,deltax,value;
-  enum Request_type old_task = interp->task;
-
-  MSG("NUMERICAL DERIVATIVE...");
-  interp->task = bb_func_eval;
-
-  tmp_outputs = ASC_NEW_ARRAY_CLEAR(double,noutputs);
-
-  for (c=0;c<ninputs;c++){
-    /* perturb each input in turn */
-    old_x = inputs[c];
-	deltax = blackbox_peturbation(old_x);
-    inputs[c] = old_x + deltax;
-	MSG("PETURBATED VALUE of input[%ld] = %f",c,inputs[c]);
-
-	/* call routine. note that the 'jac' parameter is just along for the ride */
-    nok = (*resfn)(interp, ninputs, noutputs, inputs, tmp_outputs, jac);
-    if(nok){
-	    MSG("External evaluation error (%d) for peturbed value %ld",nok,c);
-		break;
+/* One call per column in the usual case. Prefer a full step inside the
+ * bounds, then try the other side if the callback rejects the first. */
+static int blackbox_fdiff(struct relation *r, struct BlackBoxCache *common){
+	ExtBBoxFunc *value = GetValueFunc(common->efunc);
+	int32 n = common->inputsLen, m = common->outputsLen;
+	/* A value callback may write its Jacobian argument too. Keep it
+	 * separate from the columns accumulated at the base point. */
+	double *scratch = ASC_NEW_ARRAY_CLEAR(double,common->jacobianLen);
+	if(!scratch && common->jacobianLen)return 1;
+	int error = 0;
+	for(int32 c = 0; c < n; ++c){
+		struct Instance *arg = RelationVariable(r,RBBOX(r).inputArgs[c]);
+		double x = common->inputs[c];
+		double nominal = fabs(blackbox_field(arg,"nominal",0.0));
+		double scale = fmax(fabs(x),nominal);
+		double h = 1e-6 * (scale > 0.0 ? scale : 1.0);
+		double lower = blackbox_field(arg,"lower_bound",-HUGE_VAL);
+		double upper = blackbox_field(arg,"upper_bound",HUGE_VAL);
+		double points[2] = {x + h, x - h};
+		if(lower < upper && lower <= x && x <= upper){
+			points[0] = fmin(points[0],upper);
+			points[1] = fmax(points[1],lower);
+			if(x + h > upper && x - points[1] > points[0] - x){
+				double tmp = points[0];
+				points[0] = points[1];
+				points[1] = tmp;
+			}
+		}
+		error = 1;
+		for(int side = 0; side < 2; ++side){
+			double dx = points[side] - x;
+			if(!isfinite(dx) || dx == 0.0)continue;
+			common->inputsJac[c] = points[side];
+			memcpy(common->outputsJac,common->outputs,m * sizeof(double));
+			error = value(&common->interp,n,m,common->inputsJac,common->outputsJac,scratch);
+			common->inputsJac[c] = x;
+			if(error)continue;
+			for(int32 j = 0; j < m; ++j){
+				double d = (common->outputsJac[j] - common->outputs[j]) / dx;
+				if(!isfinite(d)){
+					error = 1;
+					break;
+				}
+				common->jacobian[j*n + c] = d;
+			}
+			if(!error)break;
+		}
+		if(error)break;
 	}
-
-	/* fill load jacobian */
-    ptr = &jac[c];
-    for(r=0;r<noutputs;r++){
-      value = (tmp_outputs[r] - outputs[r]) / deltax;
-	  /* CONSOLE_DEBUG("output[%ld]: value = %f, gradient = %f",r,tmp_outputs[r],value); */
-      *ptr = value;
-      ptr += ninputs;
-    }
-
-	/* now return this input to its old value */
-    inputs[c] = old_x;
-  }
-  ASC_FREE(tmp_outputs);
-  if(nok){
-    MSG("External evaluation error");
-  }
-  interp->task = old_task;
-  return nok;
+	ASC_FREE(scratch);
+	return error;
 }
 
 /*------------------------------------------------------------------------------
@@ -595,6 +443,8 @@ struct BlackBoxCache *CreateBlackBoxCache(
 	b->inputs = (double *)ascmalloc(inputsLen*sizeof(double));
 	b->inputsJac = (double *)ascmalloc(inputsLen*sizeof(double));
 	b->outputs = (double *)ascmalloc(outputsLen*sizeof(double));
+	b->outputsJac = ASC_NEW_ARRAY(double,outputsLen);
+	b->valuesValid = b->jacobianValid = 0;
 	b->outputVars = outputsLen > 0 ? (struct Instance **)ascmalloc(outputsLen*sizeof(struct Instance *)) : NULL;
 	b->jacobian = (double*)ascmalloc(outputsLen*inputsLen*sizeof(double)+sizeof(double));
 	b->jacobian[outputsLen*inputsLen] = JACMAGIC;
@@ -657,7 +507,8 @@ void InitBBox(struct Instance *context, struct BlackBoxCache *b){
 		}
 	}
 
-	/* now do the init */
+	/* The callback's DATA may have changed since the previous init. */
+	b->valuesValid = b->jacobianValid = 0;
 	init = GetInitFunc(b->efunc);
 	b->interp.task = bb_first_call;
 	(*init)( &(b->interp), data, arglist);
@@ -697,6 +548,7 @@ static void DestroyBlackBoxCache(struct relation *rel, struct BlackBoxCache *b){
 	ascfree(b->inputs);
 	ascfree(b->inputsJac);
 	ascfree(b->outputs);
+	ascfree(b->outputsJac);
 	ascfree(b->outputVars);
 	ascfree(b->jacobian);
 	DeepDestroySpecialList(b->argListNames,(DestroyFunc)DestroyName);
@@ -710,6 +562,7 @@ static void DestroyBlackBoxCache(struct relation *rel, struct BlackBoxCache *b){
 	b->inputs = NULL;
 	b->inputsJac = NULL;
 	b->outputs = NULL;
+	b->outputsJac = NULL;
 	b->outputVars = NULL;
 	b->jacobian = NULL;
 	b->hessian = NULL;

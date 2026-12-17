@@ -2,9 +2,13 @@
 
 A4SQP verifies **150/160 with the exact objective Hessian**, **148/160 with the exact Lagrangian Hessian** and **132/160 with Lagrangian BFGS**. The exact-objective profile now covers all 150 problems verified by any of the three profiles. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
 
-CRESC4, CRESC50 and CRESC100 now reach verified strict success in all three A4SQP profiles. The default feasibility fallback activates after the first line search fails at an infeasible start. Every previously verified case still passes in its respective profile. [Crescent recovery results](CUTEST_QO_OO.md#restricted-feasibility-recovery-after-a-failed-first-line-search) · [Per-case audit results](cutest/results/current_160.tsv)
+At `4ec9d041` the sets of classified and verified passes were unchanged in all three profiles. Six cells reflect the earlier change in `162e60c1` to return a better point after unsuccessful retries. In both Lagrangian profiles, ERRINBAR now reports an iteration limit with a stationarity residual above tolerance. SPANHYD with Lagrangian BFGS now reports a line-search failure. The `P` markers for AVION2, DNIEPER and ERRINBAR reflect polishing in the returned attempt. [How A4SQP selects a point](TERMINATION_DIAGNOSTICS.md#returning-an-earlier-point-after-unsuccessful-retries)
+
+CRESC4, CRESC50 and CRESC100 reach verified strict success in all three A4SQP profiles. The default feasibility fallback activates after the first line search fails at an infeasible start. [Crescent recovery results](CUTEST_QO_OO.md#restricted-feasibility-recovery-after-a-failed-first-line-search) · [Per-case audit results](cutest/results/current_160.tsv)
 
 ## What derivative information does the solver use?
+
+Deferring trial derivatives in `4ec9d041` reduced CUTEst's reported objective gradient evaluations by 47.6% and constraint Jacobian evaluations by 17.8% across 464 paired runs against `162e60c1`. Each pair returned the same status, primal vector, objective and iteration count. The comparison covers all 160 Lagrangian BFGS runs and the 152 non-diffraction runs in each exact profile. The full replay also includes 16 exact-profile diffraction runs. Fourteen returned directly from least squares and both DMN37143LS runs timed out at 30 seconds.
 
 All three A4SQP columns use analytical first derivatives and the same automatic least-squares policy (`--try-lsq AUTO`) on every problem. The columns differ in access to second derivatives. Both exact profiles can discover affine variables in eligible least-squares fits. The first-derivative profile can use the residual Jacobian and runs Levenberg–Marquardt without a Hessian probe. [CUTEst driver](cutest/a4sqp_main.c) · [Automatic discovery](CUTEST_DIAMON.md#blind-cutest-fallback-and-memory-limits)
 
@@ -151,7 +155,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | [ANTWERP](https://github.com/ralna/SIF/blob/master/ANTWERP.SIF) | SL | SLR2-RN-27-8 | 27 | 10 | 🟢2 | 🟢2 | 🟢2 | 🟠3 | 🟢2 | 🔴20 | 🔴11 |
 | [BT3](https://github.com/ralna/SIF/blob/master/BT3.SIF) | SL | SLR2-AY-5-3 | 5 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [FCCU](https://github.com/ralna/SIF/blob/master/FCCU.SIF) | SL | SLR2-MN-19-8 | 19 | 8 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
-| [AVION2](https://github.com/ralna/SIF/blob/master/AVION2.SIF) | OL | OLR2-RN-49-15 | 49 | 15 | 🔴7 | 🔴7 | 🔴7 | 🟠3 | 🟠3 | 🔴21 | 🔴8 |
+| [AVION2](https://github.com/ralna/SIF/blob/master/AVION2.SIF) | OL | OLR2-RN-49-15 | 49 | 15 | 🔴7 | 🔴7P | 🔴7P | 🟠3 | 🟠3 | 🔴21 | 🔴8 |
 | [EQC](https://github.com/ralna/SIF/blob/master/EQC.SIF) | OL | OLR2-MY-9-3 | 9 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🔴15 | 🔴20 | 🟢1 |
 | [EXPFITA](https://github.com/ralna/SIF/blob/master/EXPFITA.SIF) | OL | OLR2-AN-5-22 | 5 | 22 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴7 |
 | [EXPFITB](https://github.com/ralna/SIF/blob/master/EXPFITB.SIF) | OL | OLR2-AN-5-102 | 5 | 102 | 🟢1P | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴7 |
@@ -190,7 +194,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | [DALLASM](https://github.com/ralna/SIF/blob/master/DALLASM.SIF) | ON | ONR2-MN-196-151 | 196 | 151 | 🔴7 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🔴21 | 🔴11 |
 | [DALLASS](https://github.com/ralna/SIF/blob/master/DALLASS.SIF) [(a4c)](../../models/test/a4sqp/dallass.a4c) | ON | ONR2-MN-46-31 | 46 | 31 | 🟢1 | 🟢1 | 🟢1 | 🟠3 | 🟢1 | 🟢1 | 🔴8 |
 | [LSNNODOC](https://github.com/ralna/SIF/blob/master/LSNNODOC.SIF) [(a4c)](../../models/test/a4sqp/lsnnodoc.a4c) | ON | ONR2-AY-5-4 | 5 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴18 | 🔴11 |
-| [SPANHYD](https://github.com/ralna/SIF/blob/master/SPANHYD.SIF) | ON | ONR2-RN-97-33 | 97 | 33 | 🔴8 | 🟢2 | 🟢2 | 🟢2 | 🟢2 | 🟢1 | 🟢1 |
+| [SPANHYD](https://github.com/ralna/SIF/blob/master/SPANHYD.SIF) | ON | ONR2-RN-97-33 | 97 | 33 | 🔴9 | 🟢2 | 🟢2 | 🟢2 | 🟢2 | 🟢1 | 🟢1 |
 | [WATER](https://github.com/ralna/SIF/blob/master/WATER.SIF) | ON | ONR2-MN-31-10 | 31 | 10 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
 | [LINSPANH](https://github.com/ralna/SIF/blob/master/LINSPANH.SIF) | LN | LNR2-MN-97-33 | 97 | 33 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [DIXCHLNG](https://github.com/ralna/SIF/blob/master/DIXCHLNG.SIF) | SO | SOR2-AN-10-5 | 10 | 5 | 🔴9 | 🟢2P | 🔴9 | 🟢1 | 🟢1 | 🔴16 | 🟢1 |
@@ -211,7 +215,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | [ACOPR30](https://github.com/ralna/SIF/blob/master/ACOPR30.SIF) | QO | QOR2-AN-72-172 | 72 | 172 | 🟢2P | 🟢2P | 🟢2P | 🔴15 | 🔴8 | 🟢1 | 🔴11 |
 | [BURKEHAN](https://github.com/ralna/SIF/blob/master/BURKEHAN.SIF) | QO | QOR2-AN-1-1 | 1 | 1 | 🔴9 | 🔴9 | 🔴9 | 🔴15 | 🔴15 | 🔴21 | 🔴11 |
 | [DEMBO7](https://github.com/ralna/SIF/blob/master/DEMBO7.SIF) [(a4c)](../../models/test/a4sqp/dembo7.a4c) | QO | QOR2-MN-16-20 | 16 | 20 | 🟢1P | 🟢1P | 🟢1P | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
-| [DNIEPER](https://github.com/ralna/SIF/blob/master/DNIEPER.SIF) | QO | QOR2-MN-61-24 | 61 | 24 | 🔴7 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
+| [DNIEPER](https://github.com/ralna/SIF/blob/master/DNIEPER.SIF) | QO | QOR2-MN-61-24 | 61 | 24 | 🔴7P | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
 | [FLETCHER](https://github.com/ralna/SIF/blob/master/FLETCHER.SIF) | QO | QOR2-AN-4-4 | 4 | 4 | 🔴9 | 🔴9 | 🔴9 | 🟢1 | 🟢1 | 🔴18 | 🔴11 |
 | [FLT](https://github.com/ralna/SIF/blob/master/FLT.SIF) | QO | QOR2-AN-2-2 | 2 | 2 | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴21 | 🔴11 |
 | [BT10](https://github.com/ralna/SIF/blob/master/BT10.SIF) [(a4c)](../../models/test/a4sqp/bt10.a4c) | LO | LOR2-AN-2-2 | 2 | 2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
@@ -224,7 +228,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | [CSFI1](https://github.com/ralna/SIF/blob/master/CSFI1.SIF) | LO | LOR2-RN-5-4 | 5 | 4 | 🔴7 | 🟢1 | 🔴7 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [CSFI2](https://github.com/ralna/SIF/blob/master/CSFI2.SIF) | LO | LOR2-RN-5-4 | 5 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
 | [ELATTAR](https://github.com/ralna/SIF/blob/master/ELATTAR.SIF) | LO | LOR2-AN-7-102 | 7 | 102 | 🔴9 | 🟢1 | 🔴9 | 🟢1 | 🔴8 | 🟢1 | 🟢1 |
-| [ERRINBAR](https://github.com/ralna/SIF/blob/master/ERRINBAR.SIF) [(a4c)](../../models/test/a4sqp/errinbar.a4c) | LO | LOR2-MY-18-9 | 18 | 9 | 🔴8 | 🔴7P | 🔴8 | 🟢1 | 🟢1 | 🔴16 | 🔴8 |
+| [ERRINBAR](https://github.com/ralna/SIF/blob/master/ERRINBAR.SIF) [(a4c)](../../models/test/a4sqp/errinbar.a4c) | LO | LOR2-MY-18-9 | 18 | 9 | 🔴7P | 🔴7P | 🔴7P | 🟢1 | 🟢1 | 🔴16 | 🔴8 |
 | [FEEDLOC](https://github.com/ralna/SIF/blob/master/FEEDLOC.SIF) | LO | LOR2-AN-90-259 | 90 | 259 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [GIGOMEZ2](https://github.com/ralna/SIF/blob/master/GIGOMEZ2.SIF) | LO | LOR2-AY-3-3 | 3 | 3 | 🟢1P | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [GIGOMEZ3](https://github.com/ralna/SIF/blob/master/GIGOMEZ3.SIF) | LO | LOR2-AY-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |

@@ -3929,6 +3929,15 @@ static int qrslv_iterate(slv_system_t server, SlvClientToken asys){
       if(SLV_PARAM_BOOL(&(sys->p),SHOW_LESS_IMPT)) {
         ERROR_REPORTER_HERE(ASC_PROG_NOTE,"Unable to directly solve symbolically.\n");
       }
+      /* A blackbox can directly solve only for its output. If the unknown
+       * is an input and the initial residual already meets tolerance, a
+       * Newton step can be too small to register any progress. */
+      if(rel_blackbox(rel) && block_feasible(sys)){
+        iteration_ends(sys);
+        find_next_unconverged_block(sys);
+        update_status(sys);
+        return 0;
+      }
       break;
     case 1:
       if(SLV_PARAM_BOOL(&(sys->p),SHOW_LESS_IMPT) && SLV_PARAM_BOOL(&(sys->p),LIFDS)) {

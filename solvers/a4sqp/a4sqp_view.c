@@ -97,6 +97,16 @@ void a4sqp_view_destroy(struct A4SqpView *view){
 	a4sqp_view_init(view);
 }
 
+/* Array payload owned by a non-native view after both prepare calls.
+ * Count in 64 bits before deciding whether to retain it across a restart. */
+uint64_t a4sqp_view_callback_bytes(int32 n, int32 m, int32 nnz){
+	uint64_t entries = m && !nnz ? 1 : nnz;
+	return (uint64_t)n * (10*sizeof(real64) + sizeof(uint32))
+		+ (uint64_t)m * (8*sizeof(real64) + sizeof(enum A4SqpRelKind))
+		+ (m ? ((uint64_t)m + 1)*sizeof(int32) : 0)
+		+ entries * (2*sizeof(real64) + sizeof(int32));
+}
+
 static int a4sqp_view_alloc(struct A4SqpView *view){
 	if(view->n_var > 0){
 		view->var_value = A4SQP_NEW_ARRAY_OR_NULL(double,view->n_var);

@@ -76,6 +76,15 @@ ASC_DLLSPEC slv_system_t system_build(SlvBackendToken inst);
 	need to be re-called if the a new solver is selected. -- JP
 */
 
+struct rel_relation;
+/** Build an equation-only system for a subset of the parent's real equations.
+ * Solver variables and equations have private lists, incidence, flags and
+ * permutations. Other real inputs are borrowed read-only. The underlying
+ * model instances (including variable values) are shared. Destroy the child
+ * with system_destroy before destroying or reanalysing the parent. */
+ASC_DLLSPEC slv_system_t system_build_real_subsystem(slv_system_t parent,
+		struct rel_relation *const *rows, int nrows);
+
 ASC_DLLSPEC int system_debug_precheck_dae(SlvBackendToken inst, FILE *fp);
 /**<
 	Builds a temporary solver system up to the point just before final

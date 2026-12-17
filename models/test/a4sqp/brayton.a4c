@@ -1,0 +1,18 @@
+REQUIRE "johnpye/fprops/brayton_fprops.a4c";
+
+(* Solve the inherited 50 MPa, 10 K specification with QRSlv before
+   releasing exactly one design variable. *)
+MODEL a4sqp_brayton REFINES brayton_regen;
+	target: MAXIMIZE eta;
+METHODS
+METHOD pressure;
+	FREE PU.outlet.p;
+	PU.outlet.p.lower_bound := 10 {MPa};
+	PU.outlet.p.upper_bound := 60 {MPa};
+END pressure;
+METHOD pinch;
+	FREE DT_RE;
+	DT_RE.lower_bound := 5 {K};
+	DT_RE.upper_bound := 50 {K};
+END pinch;
+END a4sqp_brayton;

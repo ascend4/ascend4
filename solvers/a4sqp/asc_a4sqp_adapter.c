@@ -12,11 +12,13 @@
 #include <string.h>
 
 int asc_a4sqp_build_view(struct A4SqpSystem *sys, slv_system_t server){
-	if(sys == NULL){
-		return 1;
-	}
+	if(!sys || a4sqp_view_capture_values(sys,server,SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_SAFE_CALC)))return 1;
+	return asc_a4sqp_complete_view(sys);
+}
+
+int asc_a4sqp_complete_view(struct A4SqpSystem *sys){
 	struct A4SqpView *view = &sys->view;
-	if(a4sqp_view_capture(sys,server,SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_SAFE_CALC))){
+	if(a4sqp_view_capture_derivatives(sys,SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_SAFE_CALC))){
 		return 1;
 	}
 	const char *scaleopt = SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_SCALEOPT);

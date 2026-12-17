@@ -337,7 +337,7 @@ int a4sqp_core_lagrangian_gradient(
 	return a4sqp_core_lagrangian_gradient_for_view(&core,row_dual,row_sign,lag_grad);
 }
 
-static real64 a4sqp_core_kkt_complementarity_inf(
+real64 a4sqp_core_kkt_complementarity_inf(
 	const struct A4SqpCoreView *view,
 	const real64 *row_dual,
 	real64 active_tol
@@ -1811,7 +1811,7 @@ retry_line_search:
 		for(i = 0; i < n; ++i){
 			x[i] = old_x[i] + alpha * physical_step[i];
 		}
-		if(ops->evaluate(ctx,x,view)){
+		if(ops->evaluate(ctx,x,view,A4SQP_VIEW_TRIAL)){
 			alpha *= 0.5;
 			continue;
 		}
@@ -1820,8 +1820,12 @@ retry_line_search:
 		current.has_objective = core.has_objective;
 		struct A4SqpTrialMetrics metrics = a4sqp_core_measure_trial(&current,options,alpha,result);
 		if(alpha == 1.0 && roundoff > 0.0 && fabs(metrics.decrease) <= roundoff){
+			if(ops->evaluate(ctx,x,view,A4SQP_VIEW_COMPLETE)){
+				alpha *= 0.5;
+				continue;
+			}
 			real64 estimate = a4sqp_core_gradient_decrease(old_scaled_grad,
-				current.scaled_obj_gradient,qp->col_value,n);
+				view->scaled_obj_gradient,qp->col_value,n);
 			if(isfinite(estimate) && estimate > 0.0){
 				metrics.decrease = estimate;
 				metrics.ratio = estimate / result->predicted_reduction;
@@ -1843,6 +1847,9 @@ retry_line_search:
 			accepted = a4sqp_core_accept_trial(options,&metrics,view->n_rel > 0,
 				violation_before,max_violation_before,1);
 		}
+		/* A derivative error still rejects the trial, before committing any
+		 * updates to the Hessian or reporting the point as accepted. */
+		if(accepted && ops->evaluate(ctx,x,view,A4SQP_VIEW_COMPLETE))accepted = 0;
 		if(accepted){
 			if(ops->accepted != NULL){
 				ops->accepted(ctx,old_scaled_x,old_scaled_grad,options->restoration);
@@ -1867,13 +1874,9 @@ retry_line_search:
 		alpha *= 0.5;
 	}
 	if(!accepted){
+		memcpy(x,old_x,(size_t)n * sizeof(*x));
+		if(ops->evaluate(ctx,x,view,A4SQP_VIEW_FULL))goto cleanup;
 		if(!using_fallback_direction){
-			for(i = 0; i < n; ++i){
-				x[i] = old_x[i];
-			}
-			if(ops->evaluate(ctx,x,view)){
-				goto cleanup;
-			}
 			a4sqp_view_get_core(view,&core);
 			/* The fallback reuses the original n-element step buffer. */
 			if(core.n_var != n)goto cleanup;
@@ -1892,10 +1895,6 @@ retry_line_search:
 				goto retry_line_search;
 			}
 		}
-		for(i = 0; i < n; ++i){
-			x[i] = old_x[i];
-		}
-		(void)ops->evaluate(ctx,x,view);
 	}
 
 cleanup:
@@ -2288,13 +2287,15 @@ static int a4sqp_core_try_second_order_correction(
 		return 1;
 	}
 	a4sqp_view_get_core(view,&core);
-	if(core.n_var <= 0 || core.n_rel <= 0 || core.jac_row_start == NULL || core.jac_col_index == NULL || core.scaled_jac_value == NULL){
+	if(core.n_var <= 0 || core.n_rel <= 0){
 		return 1;
 	}
 	phi_current = a4sqp_core_violation_squares_unscaled(&core,&max_current);
 	if(phi_current <= 0.0 || max_current <= options->feas_tol || !isfinite(phi_current)){
 		return 1;
 	}
+	/* Only an infeasible trial needs the row layout and scales for a correction. */
+	if(ops->evaluate(ctx,x,view,A4SQP_VIEW_COMPLETE))return 1;
 	const int32 n = core.n_var;
 	base_x = A4SQP_NEW_ARRAY(real64,n);
 	scaled_step = A4SQP_NEW_ARRAY(real64,n);
@@ -2361,7 +2362,7 @@ static int a4sqp_core_try_second_order_correction(
 			for(j = 0; j < core.n_var; ++j){
 				x[j] = base_x[j] + alpha * physical_step[j];
 			}
-			if(ops->evaluate(ctx,x,view)){
+			if(ops->evaluate(ctx,x,view,A4SQP_VIEW_VIOLATION)){
 				continue;
 			}
 			a4sqp_view_get_core(view,&trial_core);
@@ -2374,6 +2375,7 @@ static int a4sqp_core_try_second_order_correction(
 					|| phi_after <= (1.0 - options->restoration_margin) * phi_current
 					|| max_after <= (1.0 - options->restoration_margin) * max_current
 				)
+				&& !ops->evaluate(ctx,x,view,A4SQP_VIEW_COMPLETE)
 			){
 				for(j = 0; j < core.n_var; ++j){
 					base_x[j] = x[j];
@@ -2389,7 +2391,7 @@ static int a4sqp_core_try_second_order_correction(
 			/* Discard the failed sweep. The caller uses both x and the
 			 * evaluated view when it checks the corrected step's merit. */
 			memcpy(x,base_x,(size_t)core.n_var * sizeof(*x));
-			if(ops->evaluate(ctx,x,view) || view->n_var != n) accepted = 0;
+			if(ops->evaluate(ctx,x,view,A4SQP_VIEW_FULL) || view->n_var != n) accepted = 0;
 			break;
 		}
 		if(max_current <= options->feas_tol){
@@ -2531,7 +2533,7 @@ int a4sqp_core_nonlinear_restoration_step(
 				x[k] = base_x[k] + alpha * physical_step[k];
 			}
 			++total_trials;
-			if(line_ops->evaluate(ctx,x,view)){
+			if(line_ops->evaluate(ctx,x,view,A4SQP_VIEW_VIOLATION)){
 				continue;
 			}
 			a4sqp_view_get_core(view,&trial_core);
@@ -2543,6 +2545,7 @@ int a4sqp_core_nonlinear_restoration_step(
 					phi_after <= (1.0 - line_options->restoration_margin) * phi_current
 					|| max_after <= (1.0 - line_options->restoration_margin) * max_current
 				)
+				&& !line_ops->evaluate(ctx,x,view,A4SQP_VIEW_COMPLETE)
 			){
 				int32 k2;
 				for(k2 = 0; k2 < core.n_var; ++k2){
@@ -2557,10 +2560,10 @@ int a4sqp_core_nonlinear_restoration_step(
 			}
 		}
 		if(!inner_accepted){
-			for(j = 0; j < core.n_var; ++j){
-				x[j] = base_x[j];
-			}
-			if(line_ops->evaluate(ctx,x,view) || view->n_var != n){
+			/* With no improvement, cleanup restores the starting point. */
+			if(!accepted)break;
+			memcpy(x,base_x,(size_t)n * sizeof(*x));
+			if(line_ops->evaluate(ctx,x,view,A4SQP_VIEW_FULL) || view->n_var != n){
 				accepted = 0;
 			}
 			break;
@@ -2572,7 +2575,7 @@ cleanup:
 		for(i = 0; i < n; ++i){
 			x[i] = start_x[i];
 		}
-		restore_failed = line_ops->evaluate(ctx,x,view) || view->n_var != n;
+		restore_failed = line_ops->evaluate(ctx,x,view,A4SQP_VIEW_FULL) || view->n_var != n;
 	}else if(accepted){
 		a4sqp_view_get_core(view,&core);
 		for(i = 0; i < n; ++i){

@@ -54,6 +54,7 @@
 #include "fprops.h"
 #include "sat.h"
 #include "solve_ph.h"
+#include "derivs.h"
 #include "thcond.h"
 #include "visc.h"
 #include "eqm.h"
@@ -580,9 +581,9 @@ ASC_EXPORT int fprops_register(){
 	CALCFN(fprops_mu_T_incomp,1,1);
 	CALCFN(fprops_lam_T_incomp,1,1);
 	CALCFN(fprops_cp_T_incomp,1,1);
-	CALCFN(fprops_phsx_vT,2,4);
-	CALCFN(fprops_Tvsx_ph,2,4);
-	CALCFN(fprops_Tvsx_h_incomp,2,4);
+	CALCFNDERIV(fprops_phsx_vT,2,4);
+	CALCFNDERIV(fprops_Tvsx_ph,2,4);
+	CALCFNDERIV(fprops_Tvsx_h_incomp,1,4);
 	result += CreateUserFunctionBlackBox("fprops_rxn_h_TPn"
 		, asc_fprops_rxn_prepare
 		, fprops_rxn_h_TPn_calc
@@ -1366,19 +1367,19 @@ int fprops_p_Trho_calc(struct BBoxInterp *bbox,
 ){
 	CALCPREPARE(2,1);
 
-	/* first input is temperature, second is density */
-	if(bbox->task == bb_func_eval){
-		FluidState2 S = fprops_set_Trho(inputs[0],inputs[1], FLUID, &err);
-		outputs[0] = fprops_p(S, &err);
-	}else{
-		//MSG("JACOBIAN CALCULATION FOR P!\n");
-		FluidState2 S = fprops_set_Trho(inputs[0],inputs[1], FLUID, &err);
-		jacobian[0*1+0] = fprops_dpdT_rho(S, &err);
-		jacobian[0*1+1] = fprops_dpdrho_T(S, &err);
+	if(bbox->task == bb_deriv_eval){
+		if(!jacobian)return -7;
+		if(!(inputs[1] > 0))return -8;
+		double J[8], v = 1./inputs[1];
+		if(fprops_phsx_vT_jacobian(FLUID,v,inputs[0],J))return ASC_BBOX_DERIV_FD;
+		jacobian[0] = J[1];
+		jacobian[1] = -v*v*J[0];
+		return 0;
 	}
-
-	/* no need to worry about error states etc. */
-	return 0;
+	FluidState2 S = fprops_set_Trho(inputs[0],inputs[1], FLUID, &err);
+	if(err)return err;
+	outputs[0] = fprops_p(S, &err);
+	return err;
 }
 
 
@@ -1684,6 +1685,11 @@ int fprops_phsx_vT_calc(struct BBoxInterp *bbox,
 		double *jacobian
 ){
 	CALCPREPARE(2,4);
+	if(bbox->task == bb_deriv_eval){
+		if(!jacobian)return -7;
+		if(outputs[3] != 0 && outputs[3] != 1)return ASC_BBOX_DERIV_FD;
+		return fprops_phsx_vT_jacobian(FLUID,inputs[0],inputs[1],jacobian) ? ASC_BBOX_DERIV_FD : 0;
+	}
 
 	/*
 		TODO unclear why we don't put this code into the main fprops.c routines...?
@@ -1691,12 +1697,14 @@ int fprops_phsx_vT_calc(struct BBoxInterp *bbox,
 		by making direct calls to s_fn and h_fn. FIXME A better solution would be to move 
 		all of this code into solve_ph.c or similar.
 	*/
+	if(!(inputs[0] > 0) || !(inputs[1] > 0))return -8;
 	double rho = 1./inputs[0];
 	double T = inputs[1];
 	double p_sat, rho_f, rho_g;
 
 	if(T < TCRIT(FLUID)){
 		fprops_sat_T(T, &p_sat, &rho_f, &rho_g, FLUID, &err);
+		if(err)return err;
 
 		if(rho < rho_f && rho > rho_g){
 			/* saturated */
@@ -1721,9 +1729,28 @@ int fprops_phsx_vT_calc(struct BBoxInterp *bbox,
 	outputs[1] = FLUID->h_fn(FSU_TRHO(T,rho), FLUID->data, &err);
 	outputs[2] = FLUID->s_fn(FSU_TRHO(T,rho), FLUID->data, &err);
 	outputs[3] = rho < RHOCRIT(FLUID) ? 1 : 0;
-	return 0;
+	return err;
 }
 
+
+/* Both incompressible interfaces use the same inversion and error checks. */
+static int incomp_Tvsx(const PureFluid *fluid, double p, double h, double *outputs, FpropsError *err){
+	FluidState2 state = fprops_solve_ph(p,h,fluid,err);
+	if(!*err){
+		double rho = fprops_rho(state,err);
+		double T = fprops_T(state,err);
+		double s = fprops_s(state,err);
+		if(!*err){
+			outputs[0] = T;
+			outputs[1] = 1./rho;
+			outputs[2] = s;
+			outputs[3] = 0;
+			return 0;
+		}
+	}
+	ERRMSGP("Failed to solve (p,h) for %s at h = %g kJ/kg. %s",fluid->name,h/1e3,fprops_error(*err));
+	return 9;
+}
 
 /**
 	Evaluation function for 'fprops_Tvsx_ph'
@@ -1735,19 +1762,14 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 		double *jacobian
 ){
 	CALCPREPARE(2,4);
-
-	static const PureFluid *last = NULL;
-	static double p,h,T,v,s,x;
-	if(last == FLUID && p == inputs[0] && h == inputs[1]){
-		outputs[0] = T;
-		outputs[1] = v;
-		outputs[2] = s;
-		outputs[3] = x;
-		return 0;
+	if(bbox->task == bb_deriv_eval){
+		if(!jacobian)return -7;
+		if(outputs[3] != 0 && outputs[3] != 1)return ASC_BBOX_DERIV_FD;
+		return fprops_Tvsx_ph_jacobian(FLUID,outputs[0],outputs[1],jacobian) ? ASC_BBOX_DERIV_FD : 0;
 	}
 
-	p = inputs[0];
-	h = inputs[1];
+	/* ASCEND caches all four outputs together after a successful call. */
+	double p = inputs[0], h = inputs[1], T, v, s, x;
 	switch(FLUID->type){
 	case FPROPS_HELMHOLTZ:
 	case FPROPS_PENGROB:
@@ -1761,6 +1783,7 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 		return 5;
 	}
 			hft = FLUID->h_fn(FSU_TRHO(TTRIP(FLUID),rhoft),FLUID->data,&err);
+			if(err)return 5;
 	if(h < hft){
 				ERRMSGP("Input enthalpy %f kJ/kg is below triple point liquid enthalpy %f kJ/kg"
 			,h/1e3,hft/1e3
@@ -1796,6 +1819,7 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 		
 				double hf = FLUID->h_fn(FSU_TRHO(T_sat, rho_f),FLUID->data,&err);
 				double hg = FLUID->h_fn(FSU_TRHO(T_sat, rho_g),FLUID->data,&err);
+				if(err)return 8;
 
 		if(hf < h && h < hg){
 			/* saturated */
@@ -1803,11 +1827,11 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 			double vg = 1./rho_g;
 					double sf = FLUID->s_fn(FSU_TRHO(T_sat, rho_f),FLUID->data,&err);
 					double sg = FLUID->s_fn(FSU_TRHO(T_sat, rho_g),FLUID->data,&err);
+					if(err)return 8;
 			T = T_sat;
 			x = (h - hf)  /(hg - hf);
 			v = vf + x * (vg-vf);
 			s = sf + x * (sg-sf);
-			last = FLUID;
 			outputs[0] = T;
 			outputs[1] = v;
 			outputs[2] = s;
@@ -1818,17 +1842,15 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 	}
 
 			FluidState2 S = fprops_solve_ph(p,h, FLUID, &err); // prev code was use_guess=0
-			double rho = S.vals.Trho.rho;
-			T = S.vals.Trho.T;
-	if(err){
+			if(err){
 				ERRMSGP("Failed to solve for (p,h): %s",fprops_error(err));
-		return 9;
-	}
-	/* non-saturated */
-	v = 1./rho;
+				return 9;
+			}
+			T = S.vals.Trho.T;
+			v = 1./S.vals.Trho.rho;
 			s = FLUID->s_fn(S.vals, FLUID->data, &err); // straight to EOS, no sat test req.
+			if(err)return 9;
 	x = (v > 1./RHOCRIT(FLUID)) ? 1 : 0;
-	last = FLUID;
 	outputs[0] = T;
 	outputs[1] = v;
 	outputs[2] = s;
@@ -1837,27 +1859,7 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 	return 0;
 }
 	case FPROPS_INCOMP:
-		{
-			MSG("Solving for p=%f bar, h=%f kJ/kg.",p/1e5, h/1e3);
-			FluidState2 S;
-			S = fprops_solve_ph(p,h,FLUID,&err);
-			double rho = fprops_rho(S,&err);
-			T = fprops_T(S,&err);
-			s = fprops_s(S,&err);
-			v = 1./rho;
-			x = 0;
-			MSG("Got T = %f, rho = %f, s = %f",T,rho,s);
-			if(err){
-				ERRMSGP("Failed to solve (p,h): %s (fluid '%s')",fprops_error(err),FLUID->name);
-				return 9;
-			}
-			last = FLUID;
-			outputs[0] = T;
-			outputs[1] = v;
-			outputs[2] = s;
-			outputs[3] = x;
-			return 0;
-		}
+		return incomp_Tvsx(FLUID,p,h,outputs,&err);
 	default:
 		ERRMSGP("Invalid fluid type (type %u)",FLUID->type);
 		return 10;
@@ -1877,49 +1879,21 @@ int fprops_Tvsx_h_incomp_calc(struct BBoxInterp *bbox,
 		double *jacobian
 ){
 	CALCPREPARE(1,4);
-
-	static const PureFluid *last = NULL;
-	double p = 1e5; // arbitrary!
-	static double h,T,v,s,x;
-	if(last == FLUID && h == inputs[0]){
-		outputs[0] = T;
-		outputs[1] = v;
-		outputs[2] = s;
-		outputs[3] = x;
+	if(bbox->task == bb_deriv_eval){
+		if(!jacobian)return -7;
+		double J[8];
+		if(FLUID->type != FPROPS_INCOMP || fprops_Tvsx_ph_jacobian(FLUID,outputs[0],outputs[1],J))
+			return ASC_BBOX_DERIV_FD;
+		for(int i = 0; i < 4; ++i)jacobian[i] = J[2*i+1];
 		return 0;
 	}
 
-	h = inputs[0];
-
-	MSG("hello!");
-
-	switch(FLUID->type){
-	case FPROPS_INCOMP:
-		{
-			MSG("Solving for p=%f bar, h=%f kJ/kg.",p/1e5, h/1e3);
-			FluidState2 S;
-			S = fprops_solve_ph(p,h,FLUID,&err);
-			double rho = fprops_rho(S,&err);
-			T = fprops_T(S,&err);
-			s = fprops_s(S,&err);
-			v = 1./rho;
-			x = 0;
-			if(err){
-				ERRMSGP("Failed to solve (p,h): %s (fluid '%s')",fprops_error(err),FLUID->name);
-				return 9;
-			}
-			last = FLUID;
-			outputs[0] = T;
-			outputs[1] = v;
-			outputs[2] = s;
-			outputs[3] = x;
-			MSG("...returning T = %f",T);
-			return 0;
-		}
-	default:
+	if(FLUID->type != FPROPS_INCOMP){
 		ERRMSGP("Invalid fluid type (type %u)",FLUID->type);
 		return 10;
 	}
+	/* The incompressible enthalpy model is independent of pressure. */
+	return incomp_Tvsx(FLUID,1e5,inputs[0],outputs,&err);
 }
 
 int fprops_rxn_h_TPn_calc(struct BBoxInterp *bbox,

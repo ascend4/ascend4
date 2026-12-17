@@ -27,6 +27,7 @@
 #include <ascend/general/ascMalloc.h>
 #include <ascend/general/list.h>
 #include <ascend/general/tm_time.h>
+#include <limits.h>
 #include <string.h>
 
 #include <ascend/compiler/instance_enum.h>
@@ -473,6 +474,108 @@ slv_system_t system_build_with_mode(SlvBackendToken inst, SystemBuildMode mode){
 
 slv_system_t system_build(SlvBackendToken inst){
 	return system_build_with_mode(inst, SYSTEM_BUILD_NORMAL);
+}
+
+slv_system_t system_build_real_subsystem(slv_system_t parent,
+		struct rel_relation *const *rows, int nrows){
+	if(!parent || !rows || nrows <= 0)return NULL;
+	int n = slv_get_num_solvers_vars(parent);
+	struct var_variable **vars = slv_get_solvers_var_list(parent);
+	if(n <= 0 || !vars)return NULL;
+	int *map = ASC_NEW_ARRAY_CLEAR(int,n);
+	if(!map)return NULL;
+	int nv = 0;
+	long nz = 0;
+	for(int i = 0; i < nrows; ++i){
+		struct rel_relation *r = rows[i];
+		if(!r || !rel_equality(r) || !rel_active(r) || !rel_included(r)
+			|| rel_n_incidences(r) > LONG_MAX - nz)goto invalid;
+		nz += rel_n_incidences(r);
+		const struct var_variable **inc = rel_incidence_list(r);
+		for(int j = 0; j < rel_n_incidences(r); ++j){
+			if(!var_flagbit(inc[j],VAR_SVAR))continue;
+			int k = var_sindex(inc[j]);
+			if(k < 0 || k >= n || vars[k] != inc[j])goto invalid;
+			if(!map[k])map[k] = ++nv;
+		}
+	}
+	if(!nv)goto invalid;
+
+	/* Share the compiler instances, including blackbox caches. Both directions
+	 * of the solver incidence graph must refer to the child's own indices. */
+	slv_system_t child = slv_create();
+	if(!child)goto invalid;
+	slv_set_instance(child,slv_instance(parent));
+	slv_set_num_models(child,slv_get_num_models(parent));
+	struct var_variable *v = ASC_NEW_ARRAY_CLEAR(struct var_variable,nv);
+	struct rel_relation *r = ASC_NEW_ARRAY(struct rel_relation,nrows);
+	struct var_variable **vm = ASC_NEW_ARRAY_CLEAR(struct var_variable *,(size_t)nv+1);
+	struct var_variable **vs = ASC_NEW_ARRAY_CLEAR(struct var_variable *,(size_t)nv+1);
+	struct rel_relation **rm = ASC_NEW_ARRAY_CLEAR(struct rel_relation *,(size_t)nrows+1);
+	struct rel_relation **rs = ASC_NEW_ARRAY_CLEAR(struct rel_relation *,(size_t)nrows+1);
+	struct var_variable **rv = ASC_NEW_ARRAY(struct var_variable *,nz);
+	struct rel_relation **vr = ASC_NEW_ARRAY(struct rel_relation *,nz);
+	if(!v || !r || !vm || !vs || !rm || !rs || !rv || !vr){
+		ASC_FREE(v); ASC_FREE(r); ASC_FREE(vm); ASC_FREE(vs);
+		ASC_FREE(rm); ASC_FREE(rs); ASC_FREE(rv); ASC_FREE(vr);
+		slv_destroy(child);
+		goto invalid;
+	}
+	for(int k = 0; k < n; ++k){
+		if(!map[k])continue;
+		int j = map[k]-1;
+		v[j] = *vars[k];
+		v[j].sindex = v[j].mindex = j;
+		v[j].flags &= ~VAR_INBLOCK;
+		v[j].n_incidences = 0;
+		vm[j] = vs[j] = &v[j];
+	}
+	long pos = 0;
+	for(int i = 0; i < nrows; ++i){
+		r[i] = *rows[i];
+		r[i].sindex = r[i].mindex = i;
+		r[i].flags &= ~REL_INBLOCK;
+		rm[i] = rs[i] = &r[i];
+		r[i].incidence = rv + pos;
+		const struct var_variable **inc = rel_incidence_list(rows[i]);
+		for(int j = 0; j < r[i].n_incidences; ++j){
+			/* Plain real inputs live outside the solver variable list. Their
+			 * indices can overlap solver indices. Borrow them read-only. */
+			if(!var_flagbit(inc[j],VAR_SVAR)){
+				rv[pos++] = rows[i]->incidence[j];
+				continue;
+			}
+			struct var_variable *a = &v[map[var_sindex(inc[j])]-1];
+			rv[pos++] = a;
+			++a->n_incidences;
+		}
+	}
+	pos = 0;
+	for(int j = 0; j < nv; ++j){
+		v[j].incidence = vr + pos;
+		pos += v[j].n_incidences;
+		v[j].n_incidences = 0;
+	}
+	for(int i = 0; i < nrows; ++i){
+		for(int j = 0; j < r[i].n_incidences; ++j){
+			struct var_variable *a = r[i].incidence[j];
+			if(!var_flagbit(a,VAR_SVAR))continue;
+			a->incidence[a->n_incidences++] = &r[i];
+		}
+	}
+	ASC_FREE(map);
+	slv_set_var_buf(child,v);
+	slv_set_rel_buf(child,r);
+	slv_set_incidence(child,rv,nz);
+	slv_set_var_incidence(child,vr,pos);
+	slv_set_master_var_list(child,vm,nv);
+	slv_set_master_rel_list(child,rm,nrows);
+	slv_set_solvers_var_list(child,vs,nv);
+	slv_set_solvers_rel_list(child,rs,nrows);
+	return child;
+invalid:
+	ASC_FREE(map);
+	return NULL;
 }
 
 void system_destroy(slv_system_t sys){

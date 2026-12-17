@@ -31,9 +31,12 @@ def main():
         options = {"A4SQP_FEASIBILITY_START": "FIRST"} if hessian == "AUTO" else {}
         result = solve(hessian=hessian, **options)
         assert result["ordinary_sqp"]["termination_reason"] == "iteration_limit"
+        ordinary = result["ordinary_sqp"]
+        assert 1 <= ordinary["returned_attempt"] <= len(ordinary["sqp_attempts"])
         assert result["constrained_lsq_accepted"] == 1 and result["status"] in (0, 1)
         assert 0 < result["constrained_lsq_jacobians"] <= 64
         assert len(result["sqp_attempts"]) == 1
+        assert result["returned_attempt"] == 1
         assert result["sqp_attempts"][0]["hessian"] == "GAUSS_NEWTON"
         assert result["sqp_attempts"][0]["iterations"] <= 64
         assert math.isclose(result["final_objective_check"], 3245.24064234, rel_tol=0, abs_tol=1e-5)
@@ -44,7 +47,7 @@ def main():
     rejected = solve(A4SQP_MAX_ITER="2")
     assert control["constrained_lsq_screened"] == 0
     assert rejected["constrained_lsq_jacobians"] > 0 and rejected["constrained_lsq_accepted"] == 0
-    for field in ("status", "sqp_attempts", "objective", "kkt_error", "final_x"):
+    for field in ("status", "returned_attempt", "sqp_attempts", "objective", "kkt_error", "final_x"):
         assert rejected[field] == control[field], field
     assert solve(A4SQP_VARIABLE_SCALE_PRIORITY="MODEL")["constrained_lsq_screened"] == 0
 

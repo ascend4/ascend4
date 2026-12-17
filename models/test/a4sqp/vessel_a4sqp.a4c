@@ -1,0 +1,46 @@
+REQUIRE "vessel.a4c";
+IMPORT "a4sqp";
+
+MODEL vessel_a4sqp REFINES vessel_optimize;
+    NOTES
+        'description' SELF {
+            Minimise the metal cost of the fixed-volume cylinder in vessel.a4c.
+            With volume V and thickness t the cost is a*t*(4V/D + 2D^2).
+            Differentiating gives D^3 = V and H/D = 4/pi. The self-test
+            checks the dimensions and cost independently of solver status.
+        }
+        'problem_origin' SELF {
+            Both IPOPT profiles solved the original native holdout. A4SQP
+            could become almost feasible while still wasting metal. A step
+            tangent to the volume constraint leaves a second-order error
+            that a large merit penalty can make too expensive to accept.
+            Here a second-order correction and a penalty ceiling let the
+            diameter change, with a tight final feasibility tolerance.
+            Run with -r ipopt to compare from the same initial dimensions.
+        }
+    END NOTES;
+METHODS
+METHOD on_load;
+    RUN vessel_optimize::on_load;
+    SOLVER A4SQP;
+    OPTION hessian 'EXACT_LAGRANGIAN';
+    OPTION kkt_convergence TRUE;
+    OPTION acceptable_iter 5;
+    OPTION acceptable_tol 1e-5;
+    OPTION restoration TRUE;
+    OPTION scaleopt 'AUTO';
+    OPTION qp_iteration_limit 2000;
+    OPTION reduced_gradient_polish_mode 'FALLBACK';
+    OPTION second_order_correction TRUE;
+    OPTION elastic_penalty_max 100.0;
+    OPTION feas_tol 1e-9;
+END on_load;
+METHOD ipopt;
+    SOLVER IPOPT;
+END ipopt;
+METHOD self_test;
+    ASSERT abs(H_to_D_ratio - 4/1{PI}) < 1e-5;
+    ASSERT abs(D^3 / vessel_vol - 1) < 1e-5;
+    ASSERT abs(cost / (6*a*wall_thickness*D^2) - 1) < 1e-5;
+END self_test;
+END vessel_a4sqp;

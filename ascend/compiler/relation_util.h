@@ -725,7 +725,8 @@ ASC_DLLSPEC int RelationCalcResidGradRev(struct Instance *i, double *residual, d
 	may be done together at basically the cost of just one.
 	@return 0 on success; non-zero on error
 
-	@NOTE This function uses reverse automatic differentiation to obtain derivatives
+	@NOTE Token relations use reverse AD. Blackboxes use their shared Jacobian
+	(callback or finite differences).
 	@NOTE This function is a possible source of floating point exceptions
 	and should not be used during compilation.
 
@@ -736,7 +737,7 @@ ASC_DLLSPEC int RelationCalcResidGradRev(struct Instance *i, double *residual, d
 ASC_DLLSPEC enum safe_err 
 		RelationCalcResidGradRevSafe(struct Instance *i,double *residual,double *gradient);
 /**<
-	This is the combined Safe version.
+	This is the combined Safe version. Blackbox failures return safe_problem.
 	@return 0 on success; non-zero on error
 
 	Reverse Automatic Differentiation Version

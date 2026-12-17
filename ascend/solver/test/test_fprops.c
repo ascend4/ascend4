@@ -388,6 +388,145 @@ static void load_fprops_model(const char *modelfile, const char *modelname, SlvR
 	}
 }
 
+/* Exercise the registered callbacks in the same order as the compiler.
+ * A numerical fallback would pass the model solve, so check the analytic
+ * status here as well as each Jacobian entry. */
+static void check_property_jacobian(struct BlackBoxCache *cache, double *x){
+	CU_ASSERT_PTR_NOT_NULL_FATAL(cache);
+	ExtBBoxFunc *value = cache->efunc->u.black.value;
+	ExtBBoxFunc *deriv = cache->efunc->u.black.deriv;
+	CU_ASSERT_PTR_NOT_NULL_FATAL(deriv);
+	int n = cache->inputsLen, m = cache->outputsLen;
+	CU_ASSERT_FATAL(n > 0 && n <= 7 && m > 0 && m <= 4);
+	double base[4], plus[4], minus[4], jac[28];
+	cache->interp.task = bb_func_eval;
+	CU_ASSERT_EQUAL_FATAL(value(&cache->interp,n,m,x,base,NULL),0);
+	cache->interp.task = bb_deriv_eval;
+	CU_ASSERT_EQUAL_FATAL(deriv(&cache->interp,n,m,x,base,jac),0);
+	cache->interp.task = bb_func_eval;
+	for(int j = 0; j < n; ++j){
+		double saved = x[j], step = fabs(saved)*1e-5;
+		CU_ASSERT_FATAL(step > 0);
+		x[j] = saved+step;
+		CU_ASSERT_EQUAL_FATAL(value(&cache->interp,n,m,x,plus,NULL),0);
+		x[j] = saved-step;
+		CU_ASSERT_EQUAL_FATAL(value(&cache->interp,n,m,x,minus,NULL),0);
+		x[j] = saved;
+		for(int i = 0; i < m; ++i){
+			double central = (plus[i]-minus[i])/(2*step);
+			CU_ASSERT_DOUBLE_EQUAL(jac[i*n+j],central,1e-5*fabs(central)+1e-16);
+		}
+	}
+}
+
+static void test_property_jacobians(void){
+	const char *file = "test/fprops/fprops_test_base.a4c";
+	SlvReqC S;
+	load_fprops_model(file,"co2_jacobians",&S);
+	struct Instance *root = GetSimulationRoot(S.siminst);
+	struct Instance *T = child_by_name(root,"T");
+	double ph[] = {7.4e6,330898.468};
+	double vT[] = {0.0041093802,310};
+	double Trho[] = {310,243.35};
+	check_property_jacobian(find_blackbox_cache_for_output(child_by_name(root,"p_check"),"fprops_p_Trho"),Trho);
+	check_property_jacobian(find_blackbox_cache_for_output(T,"fprops_Tvsx_ph"),ph);
+	check_property_jacobian(find_blackbox_cache_for_output(child_by_name(root,"p"),"fprops_phsx_vT"),vT);
+	destroy_test_simulation(&S);
+
+	load_fprops_model(file,"stream_state_test_sodium_h",&S);
+	T = child_by_name(GetSimulationRoot(S.siminst),"T");
+	double sodium[] = {5e5,1020000.};
+	check_property_jacobian(find_blackbox_cache_for_output(T,"fprops_Tvsx_ph"),sodium);
+	check_property_jacobian(find_blackbox_cache_for_output(T,"fprops_Tvsx_h_incomp"),sodium+1);
+	destroy_test_simulation(&S);
+
+	load_fprops_model(file,"stream_state_test",&S);
+	T = child_by_name(GetSimulationRoot(S.siminst),"T");
+	struct BlackBoxCache *cache = find_blackbox_cache_for_output(T,"fprops_Tvsx_ph");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(cache);
+	double wet[] = {1e6,2e6}, y[4], jac[8];
+	cache->interp.task = bb_func_eval;
+	CU_ASSERT_EQUAL_FATAL(cache->efunc->u.black.value(&cache->interp,2,4,wet,y,NULL),0);
+	CU_ASSERT(y[3] > 0 && y[3] < 1);
+	cache->interp.task = bb_deriv_eval;
+	CU_ASSERT_EQUAL(cache->efunc->u.black.deriv(&cache->interp,2,4,wet,y,jac),ASC_BBOX_DERIV_FD);
+	destroy_test_simulation(&S);
+}
+
+static void test_heatex_slices(void){
+	SlvReqC S;
+	load_fprops_model("test/fprops/heatex_check.a4c","heatex_check",&S);
+	struct Instance *pinch = child_by_name(GetSimulationRoot(S.siminst),"pinch");
+	struct BlackBoxCache *cache = find_blackbox_cache_for_output(pinch,"heatex_DT_phmphmQ");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(cache);
+	ExtBBoxFunc *value = cache->efunc->u.black.value;
+	cache->interp.task = bb_func_eval;
+	double x[] = {1e5,4e5,1,1e5,1e6,1,1e5}, base, result;
+	CU_ASSERT_EQUAL_FATAL(value(&cache->interp,7,1,x,&base,NULL),0);
+	CU_ASSERT(isfinite(base) && base > 0);
+	/* The cold stream can fail only after several valid slices. */
+	const double bad[] = {0,2.4e6,0,0,-1e8,0,NAN};
+	for(int i=0; i<7; ++i){
+		double saved = x[i];
+		x[i] = bad[i];
+		result = -123;
+		CU_ASSERT_NOT_EQUAL(value(&cache->interp,7,1,x,&result,NULL),0);
+		CU_ASSERT_EQUAL(result,-123);
+		x[i] = saved;
+	}
+	CU_ASSERT_EQUAL(value(&cache->interp,7,1,x,&result,NULL),0);
+	CU_ASSERT_EQUAL(result,base);
+	check_property_jacobian(cache,x);
+	/* With zero duty all slices tie. A previous value must never supply
+	 * a stale active slice for this point. */
+	x[6] = 0;
+	double jac[7];
+	cache->interp.task = bb_deriv_eval;
+	CU_ASSERT_EQUAL(cache->efunc->u.black.deriv(&cache->interp,7,1,x,&result,jac),ASC_BBOX_DERIV_FD);
+	cache->interp.task = bb_func_eval;
+	CU_ASSERT_EQUAL(value(&cache->interp,7,1,x,&result,NULL),0);
+	cache->interp.task = bb_deriv_eval;
+	CU_ASSERT_EQUAL(cache->efunc->u.black.deriv(&cache->interp,7,1,x,&result,jac),ASC_BBOX_DERIV_FD);
+	destroy_test_simulation(&S);
+}
+
+static void test_property_cache_retry(void){
+	static const struct {
+		const char *model, *function;
+		int n;
+		double p, h;
+	} cases[] = {
+		{"stream_state_test_co2", "fprops_Tvsx_ph", 2, 1e6, 350000.0},
+		{"stream_state_test_sodium_h", "fprops_Tvsx_ph", 2, 5e5, 1020000.0},
+		{"stream_state_test_sodium_h", "fprops_Tvsx_h_incomp", 1, 0, 1020000.0}
+	};
+	for(unsigned i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i){
+		SlvReqC S;
+		load_fprops_model("test/fprops/fprops_test_base.a4c",cases[i].model,&S);
+		struct Instance *root = GetSimulationRoot(S.siminst);
+		struct BlackBoxCache *cache = find_blackbox_cache_for_output(child_by_name(root,"T"),cases[i].function);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(cache);
+		ExtBBoxFunc *value = cache->efunc->u.black.value;
+		int n = cache->inputsLen;
+		CU_ASSERT_FATAL(n == cases[i].n && cache->outputsLen == 4);
+		double inputs[2] = {cases[i].p,0};
+		inputs[n-1] = cases[i].h;
+		double original[4], outputs[4];
+		cache->interp.task = bb_func_eval;
+		/* Call the function directly so the compiler cache can't hide a
+		 * stale result in the property callback itself. */
+		CU_ASSERT_EQUAL(value(&cache->interp,n,4,inputs,original,NULL),0);
+		inputs[n-1] = -1e8;
+		for(int k = 0; k < 2; ++k){
+			CU_ASSERT_NOT_EQUAL(value(&cache->interp,n,4,inputs,outputs,NULL),0);
+		}
+		inputs[n-1] = cases[i].h;
+		CU_ASSERT_EQUAL(value(&cache->interp,n,4,inputs,outputs,NULL),0);
+		for(int k = 0; k < 4; ++k)CU_ASSERT_DOUBLE_EQUAL(outputs[k],original[k],1e-8);
+		destroy_test_simulation(&S);
+	}
+}
+
 static void test_nox_air_debug_single_point(double T, int expect_success){
 	static const char *modelfile = "johnpye/fprops/reactive_equil_nox_air_demo.a4c";
 	static const char *modelname = "reactive_equil_nox_air_debug";
@@ -863,6 +1002,9 @@ TESTS1(T,X)
 #define X
 #define TESTS(T) \
 	TESTS1(T,X) \
+	X T(property_jacobians) \
+	X T(heatex_slices) \
+	X T(property_cache_retry) \
 	X T(nox_air_debug_1100K) \
 	X T(nox_air_debug_lowT_fresh_characterization) \
 	X T(nox_air_debug_reuse_descending_pathology) \

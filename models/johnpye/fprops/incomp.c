@@ -208,38 +208,32 @@ double incomp_T(FluidStateUnion vals, const FluidData *data, FpropsError *err){
 	return vals.Tp.T;
 }
 
-double incomp_rho(FluidStateUnion vals, const FluidData *data, FpropsError *err){
-	//assert(data->type == FPROPS_INCOMP);
-	//MSG("...");
-#define D data->corr.incomp
-	//MSG("D = %p",D);
-	const unsigned np = D->rho.np;
-	double sum;
-	double Tred;
-	//MSG("type = %d", D->rho.type);
-	//MSG("T* = %f",D->rho.Tstar);
-
-	switch(D->rho.type){
-	case FPROPS_DENS_T: // series in terms of T/Tstar
-		Tred = vals.Tp.T / D->rho.Tstar;
-		MSG("Tred = T/T* = %f",Tred);
-		break;
-	case FPROPS_DENS_1MT: // series in terms of [1 - T/Tstar]
-		Tred = 1 - vals.Tp.T / D->rho.Tstar;
-		MSG("Tred = 1 - T/T* = %f",Tred);
-		break;
-	default:
+static double density_series(FluidStateUnion vals, const FluidData *data, FpropsError *err, int derivative){
+	const DensityData *rho = &data->corr.incomp->rho;
+	double z = vals.Tp.T/rho->Tstar, dz = 1./rho->Tstar;
+	if(rho->type == FPROPS_DENS_1MT){
+		z = 1.-z;
+		dz = -dz;
+	}else if(rho->type != FPROPS_DENS_T){
 		*err = FPROPS_NOT_IMPLEMENTED;
 		return -1;
 	}
-
-	sum=0;
-	for(int i=0; i<np; ++i){
-		sum += D->rho.pt[i].c * pow(Tred, D->rho.pt[i].n);
-		MSG("i = %u, c = %f, n = %f --> sum = %f", i, D->rho.pt[i].c, D->rho.pt[i].n,sum);
+	double sum = 0;
+	for(unsigned i = 0; i < rho->np; ++i){
+		double c = rho->pt[i].c, n = rho->pt[i].n;
+		if(derivative){
+			if(n != 0)sum += c*n*pow(z,n-1);
+		}else sum += c*pow(z,n);
 	}
-	return D->rho.rhostar * sum;
-#undef D
+	return rho->rhostar * (derivative ? sum*dz : sum);
+}
+
+double incomp_rho(FluidStateUnion vals, const FluidData *data, FpropsError *err){
+	return density_series(vals,data,err,0);
+}
+
+double incomp_drho_dT(FluidStateUnion vals, const FluidData *data, FpropsError *err){
+	return density_series(vals,data,err,1);
 }
 
 double incomp_h(FluidStateUnion vals, const FluidData *data, FpropsError *err){

@@ -24,6 +24,11 @@
 /* a locally-used struct for passing state together with some saturation properties */
 typedef struct SatStateData_struct SatStateData;
 
+/* Row-major 4 by 2 stream Jacobians. Supply the already solved T,v state.
+ * A nonzero return means the analytic single-phase formula is unavailable. */
+int fprops_phsx_vT_jacobian(const PureFluid *fluid, double v, double T, double J[8]);
+int fprops_Tvsx_ph_jacobian(const PureFluid *fluid, double T, double v, double J[8]);
+
 double fprops_deriv(FluidState2 state, char *vars, FpropsError *err);
 
 double fprops_non_dZdv_T(FPROPS_CHAR z, double T, double rho, const PureFluid *fluid, FpropsError *err);

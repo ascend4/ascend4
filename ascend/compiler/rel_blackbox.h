@@ -98,13 +98,16 @@ struct BlackBoxCache { /* was extrelcache, sort of. */
 	double *inputs; /**< aka x; previous input for func eval. */
 	double *outputs; /**< aka yhat. previous output for func eval. */
 	struct Instance **outputVars; /**< current output variable instances, if tracked. */
-	double *inputsJac; /**< aka x; previous input for gradient eval. */
+	double *inputsJac; /**< scratch inputs for derivative calls. */
 	double *jacobian; /**< sensitivity dyhat/dx ; row major format; previous gradient output. */
 	double *hessian; /**< undetermined format */
-	int residCount; /**< number of calls made for y output. */
-	int gradCount; /**< number of calls made for gradient. */
+	int residCount; /**< successful value evaluations. */
+	int gradCount; /**< successful Jacobian evaluations. */
 	int refCount; /**< when to destroy */
 	int count; /**< serial number */
+	double *outputsJac; /**< scratch outputs for derivative calls. */
+	unsigned valuesValid : 1; /**< outputs are valid for inputs. */
+	unsigned jacobianValid : 1; /**< jacobian is valid at the same inputs. */
 };
 
 /** Fetch the input array len size. 

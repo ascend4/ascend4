@@ -17,6 +17,7 @@
 	@file
 	Unit test functions for blackbox parsing/loading/evaluating.
 */
+#include <math.h>
 #include <string.h>
 
 #include <ascend/general/env.h>
@@ -35,6 +36,8 @@
 #include <ascend/compiler/atomvalue.h>
 #include <ascend/compiler/pending.h>
 #include <ascend/compiler/initialize.h>
+#include <ascend/compiler/mathinst.h>
+#include <ascend/compiler/relation_util.h>
 #include <ascend/compiler/rel_blackbox.h> // needed for leak test
 
 #include <ascend/compiler/packages.h>
@@ -225,6 +228,125 @@ static void test_pass24(void){
 	load_solve_test("passarray","pass24");
 }
 
+/* A three-output callback for bbox3. Exercise a failed value, a failed
+ * Jacobian and a domain boundary without depending on a property package. */
+static int value_calls, derivative_calls;
+static int test_values(struct BBoxInterp *interp, int n, int m, double *x, double *y, double *jac){
+	CU_ASSERT(interp->task == bb_func_eval && n == 3 && m == 3);
+	++value_calls;
+	if(x[0] < 0.0 || x[0] > 5e7 || x[2] > 0.0)return 1;
+	y[0] = 1e9 + 2e-4*x[0];
+	y[1] = x[1]*x[1];
+	y[2] = x[0] == 7.0 ? NAN : 2*x[2];
+	/* A value callback can also write to the supplied Jacobian. */
+	memset(jac,0,n*m*sizeof(double));
+	return 0;
+}
+
+static int test_derivatives(struct BBoxInterp *interp, int n, int m, double *x, double *y, double *jac){
+	CU_ASSERT(interp->task == bb_deriv_eval && n == 3 && m == 3);
+	++derivative_calls;
+	y[1] = -1000; /* This must not change another row's cached value. */
+	if(x[0] == 3.0)return 1;
+	if(x[0] == 5e7){
+		x[1] = -4; /* fallback must start with the cached inputs */
+		return ASC_BBOX_DERIV_FD;
+	}
+	memset(jac,0,n*m*sizeof(double));
+	jac[0] = 2e-4;
+	jac[4] = 2*x[1];
+	jac[8] = x[0] == 4.0 ? NAN : 2.0;
+	return 0;
+}
+
+static void test_cache_retry(void){
+	struct Instance *sim = load_model("bbox3",0);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(sim);
+	struct Instance *root = GetSimulationRoot(sim);
+	struct Instance *xs = ChildByChar(root,AddSymbol("x"));
+	struct Instance *ys = ChildByChar(root,AddSymbol("y"));
+	struct Instance *x = InstanceChild(xs,1), *y = InstanceChild(ys,2);
+	struct Instance *r1 = RelationsForAtom(InstanceChild(ys,1),1);
+	struct Instance *r2 = RelationsForAtom(y,1);
+	const struct relation *rel = GetInstanceRelationOnly(r1);
+	struct BlackBoxCache *cache = RelationBlackBoxCache(rel);
+	CU_ASSERT_FATAL(cache && cache->inputsLen == 3 && cache->outputsLen == 3 && NumberVariables(rel) == 4);
+	struct ExternalFunc *saved = cache->efunc;
+	struct ExternalFunc local = *saved;
+	local.u.black.value = test_values;
+	local.u.black.deriv = test_derivatives;
+	cache->efunc = &local;
+	value_calls = derivative_calls = 0;
+	SetRealAtomValue(x,2.0,0);
+	SetRealAtomValue(InstanceChild(xs,2),4.0,0);
+	SetRealAtomValue(InstanceChild(xs,3),0,0);
+	SetRealAtomValue(InstanceChild(ys,1),1e9,0);
+	SetRealAtomValue(y,20.0,0);
+	double res, grad[4], forward[4];
+	CU_ASSERT_EQUAL(RelationCalcResidGrad(r1,&res,forward),0);
+	CU_ASSERT_EQUAL(RelationCalcResidGradRev(r1,&res,grad),0);
+	for(int i = 0; i < 4; ++i){
+		CU_ASSERT_EQUAL(grad[i],forward[i]);
+		CU_ASSERT_EQUAL(grad[i],RelationVariable(rel,i+1) == x ? -2e-4 :
+			RelationVariable(rel,i+1) == InstanceChild(ys,1) ? 1.0 : 0.0);
+	}
+	CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r2,&res,grad),safe_ok);
+	CU_ASSERT_EQUAL(res,4.0);
+	SetRealAtomValue(y,21.0,0);
+	CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r2,&res,grad),safe_ok);
+	CU_ASSERT_EQUAL(res,5.0);
+	CU_ASSERT_EQUAL(value_calls,1);
+	CU_ASSERT_EQUAL(derivative_calls,1);
+
+	/* Errors and nonfinite outputs in any row invalidate the entire call. */
+	for(int k = 0; k < 2; ++k){
+		SetRealAtomValue(x,k ? 7.0 : -1.0,0);
+		CU_ASSERT_NOT_EQUAL(RelationCalcResidGradRev(r1,&res,grad),0);
+		CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r2,&res,grad),safe_problem);
+	}
+	CU_ASSERT_EQUAL(value_calls,5);
+	CU_ASSERT_EQUAL(derivative_calls,1);
+	for(int k = 0; k < 2; ++k){
+		SetRealAtomValue(x,k ? 4.0 : 3.0,0);
+		CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r1,&res,grad),safe_problem);
+		CU_ASSERT_NOT_EQUAL(RelationCalcResidGradRev(r2,&res,grad),0);
+		CU_ASSERT_EQUAL(res,5.0);
+	}
+	CU_ASSERT_EQUAL(value_calls,7);
+	CU_ASSERT_EQUAL(derivative_calls,5);
+
+	/* Exercise the numerical fallback at a hidden domain boundary (x[1]),
+	 * a small input scale (x[2]) and a declared upper bound (x[3]). */
+	SetRealAtomValue(x,5e7,0);
+	SetRealAtomValue(InstanceChild(xs,2),1e-5,0);
+	SetRealAtomValue(ChildByChar(InstanceChild(xs,2),AddSymbol("nominal")),1e-5,0);
+	SetRealAtomValue(ChildByChar(InstanceChild(xs,3),AddSymbol("upper_bound")),0,0);
+	value_calls = 0;
+	CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r1,&res,grad),safe_ok);
+	CU_ASSERT_DOUBLE_EQUAL(cache->jacobian[0],2e-4,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(cache->jacobian[4],2e-5,2e-11);
+	CU_ASSERT_DOUBLE_EQUAL(cache->jacobian[8],2.0,1e-12);
+	CU_ASSERT_EQUAL(value_calls,5);
+	CU_ASSERT_EQUAL(RelationCalcResidGradRev(r2,&res,grad),0);
+	CU_ASSERT_EQUAL(value_calls,5);
+
+	CU_ASSERT_EQUAL(derivative_calls,6);
+	/* The lower bound now rules out the only usable direction. */
+	local.u.black.deriv = NULL;
+	SetRealAtomValue(ChildByChar(x,AddSymbol("lower_bound")),5e7,0);
+	SetRealAtomValue(InstanceChild(xs,2),2e-5,0);
+	CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r1,&res,grad),safe_problem);
+	CU_ASSERT_EQUAL(cache->inputsJac[0],5e7);
+	CU_ASSERT_EQUAL(cache->interp.task,bb_none);
+	CU_ASSERT_NOT_EQUAL(RelationCalcResidGradRev(r1,&res,grad),0);
+	SetRealAtomValue(ChildByChar(x,AddSymbol("lower_bound")),0,0);
+	CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r1,&res,grad),safe_ok);
+	CU_ASSERT_DOUBLE_EQUAL(cache->jacobian[0],2e-4,1e-9);
+	cache->efunc = saved;
+	sim_destroy(sim);
+	Asc_CompilerDestroy();
+}
+
 /**
    Test that blackbox cache is torn down properly after destroy.
 */
@@ -265,6 +387,7 @@ static void test_cache_teardown(void){
 	T(pass22) \
 	T(pass23) \
 	T(pass24) \
-    T(cache_teardown)
+	T(cache_retry) \
+	T(cache_teardown)
 
 REGISTER_TESTS_SIMPLE(compiler_blackbox, TESTS)

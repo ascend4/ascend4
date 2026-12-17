@@ -223,6 +223,10 @@ typedef int ExtBBoxFunc(struct BBoxInterp *interp,
         int ninputs, int noutputs,
 		double *inputs, double *outputs, double *jacobian);
 
+/* A derivative callback can request the ordinary bounded finite difference
+ * path at this input only. Other nonzero returns are still failures. */
+#define ASC_BBOX_DERIV_FD (-0x4644)
+
 struct BlackBoxExternalFunc {
   ExtBBoxInitFunc *initial; /**< called after instance construction */
   ExtBBoxFunc *value; /**< relation residual function. */

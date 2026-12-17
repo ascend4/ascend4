@@ -410,33 +410,59 @@ static FluidState2 fprops_solve_ph_Trho(double p, double h, const PureFluid *flu
 #endif
 }
 
+static const double incomp_Tmin = 200., incomp_Tmax = 2000.;
+
 typedef struct IterationData_struct{
-	double h;
-	double p;
+	double h, p;
 	const PureFluid *fluid;
-	FpropsError *err;
+	FpropsError err;
+	double residual_min, residual_max;
 } IterationData;
+
+static double incomp_h_residual(double T, IterationData *data){
+	FluidState2 state = fprops_set_Tp(T,data->p,data->fluid,&data->err);
+	if(data->err)return NAN;
+	return data->fluid->h_fn(state.vals,data->fluid->data,&data->err) - data->h;
+}
+
 static double herr_T(double T, void *user_data){
-	IterationData *data = (IterationData *)user_data;
-	FluidState2 S = fprops_set_Tp(T, data->p, data->fluid,data->err);
-	MSG("state S: p = %f, T = %f",fprops_p(S,data->err),fprops_T(S,data->err));
-	double h = data->fluid->h_fn(S.vals,data->fluid->data,data->err);
-	MSG("At T = %f, got h = %f (target %f, h_const = %f)", T, h, data->h, data->fluid->data->corr.incomp->const_h);
-	return h - data->h;
+	IterationData *data = user_data;
+	/* zeroin starts by requesting both endpoints of the checked bracket. */
+	if(T == incomp_Tmin)return data->residual_min;
+	if(T == incomp_Tmax)return data->residual_max;
+	return incomp_h_residual(T,data);
 }
 
 static FluidState2 fprops_solve_ph_incomp(double p, double h, const PureFluid *fluid, FpropsError *err){
-
-	IterationData data = {h, p, fluid, err};
-	double T;
-	double herr;
-	MSG("Solving for (h = %f, p %f) by varying T",h,p);
-	if(zeroin_solve(&herr_T, &data, 200, 2000., 1e-12, &T, &herr)){
-		ERRMSG("Failed to convert (p=%f bar,h=%f kJ/kg) for incompressible fluid '%s'",p/1e5,h/1e3,fluid->name);
+	if(!isfinite(p) || !isfinite(h)){
+		*err = FPROPS_RANGE_ERROR;
+		return STATE_NAN(fluid);
+	}
+	/* zeroin can converge to an endpoint without a root. Check the
+	 * bracket using this fluid's actual enthalpy reference state. */
+	IterationData data = {.h = h, .p = p, .fluid = fluid, .err = FPROPS_NO_ERROR};
+	data.residual_min = incomp_h_residual(incomp_Tmin,&data);
+	data.residual_max = incomp_h_residual(incomp_Tmax,&data);
+	if(data.err || !isfinite(data.residual_min) || !isfinite(data.residual_max)){
+		*err = data.err ? data.err : FPROPS_NUMERIC_ERROR;
+		return STATE_NAN(fluid);
+	}
+	if((data.residual_min > 0. && data.residual_max > 0.)
+			|| (data.residual_min < 0. && data.residual_max < 0.)){
+		*err = FPROPS_RANGE_ERROR;
+		return STATE_NAN(fluid);
+	}
+	double T, herr;
+	int status = zeroin_solve(&herr_T,&data,incomp_Tmin,incomp_Tmax,1e-12,&T,&herr);
+	if(data.err){
+		*err = data.err;
+		return STATE_NAN(fluid);
+	}
+	/* zeroin tests the temperature interval. Also check the enthalpy
+	 * residual in J/kg, allowing for roundoff near the reference state. */
+	if(status || !isfinite(T) || !isfinite(herr) || fabs(herr) > 1e-7 + 1e-12*fabs(h)){
 		*err = FPROPS_NUMERIC_ERROR;
 		return STATE_NAN(fluid);
 	}
-	MSG("Solved: T = %f", T);
 	return STATE_TP(fluid,T,p);
-
 }

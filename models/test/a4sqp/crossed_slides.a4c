@@ -1,0 +1,83 @@
+REQUIRE "atoms.a4l";
+IMPORT "a4sqp";
+
+(* Two spring-loaded slides travel on straight guides meeting at 60 degrees.
+   A rigid link joins their pins. u and v measure signed travel from the
+   intersection, where both springs are relaxed. At the collapsed start the
+   pins coincide and the derivative of squared separation is zero. *)
+MODEL crossed_slide_pair;
+	NOTES
+		'problem_origin' SELF {
+			An independent test of the singular start in CUTEst FLETCHER.
+			At zero travel the linearised link equation asks for a metre
+			squared of separation with zero coefficients on both steps.
+			The outward slides start at their lower bounds. The bidirectional
+			variant puts the same singularity in the interior and changes
+			the stiffness ratio. Either model may stall at the intersection.
+			Use -r separated_start to give A4SQP a nonzero link gradient
+			or -r ipopt to compare IPOPT at the collapsed start. IPOPT can stop with
+			both outward slides at 1 m. This is stationary but costs 2 J,
+			twice the minimum. The energy assertion catches that case.
+			See solvers/a4sqp/CUTEST_FLETCHER.md.
+		}
+	END NOTES;
+	u, v IS_A distance;
+	link_length, travel_min IS_A length_constant;
+	link_length :== 1 {m};
+	rate_ratio, minimum_energy IS_A real_constant;
+
+	(* Law of cosines, with 2 cos(60 degrees) = 1. *)
+	link: u^2 - u*v + v^2 = link_length^2;
+	(* The first spring rate is 2 N/m. Energy is expressed in joules. *)
+	energy: MINIMIZE (1 {N/m})*(u^2 + rate_ratio*v^2) / (1 {J});
+
+METHODS
+METHOD on_load;
+	u.lower_bound := travel_min; u.upper_bound := 2 {m};
+	v.lower_bound := travel_min; v.upper_bound := 2 {m};
+	u.nominal := 1 {m}; v.nominal := 1 {m};
+	u := 0 {m}; v := 0 {m};
+	SOLVER A4SQP;
+	OPTION hessian 'BFGS_LAGRANGIAN';
+	OPTION scaleopt 'AUTO';
+	OPTION kkt_convergence TRUE;
+	OPTION restoration TRUE;
+	OPTION acceptable_iter 5;
+	OPTION qp_iteration_limit 2000;
+	OPTION max_iter 200;
+END on_load;
+
+METHOD separated_start;
+	v := 0.8 {m};
+END separated_start;
+
+METHOD ipopt;
+	SOLVER IPOPT;
+END ipopt;
+
+METHOD ipopt_separated;
+	RUN separated_start;
+	RUN ipopt;
+END ipopt_separated;
+
+METHOD self_test;
+	ASSERT abs((u^2 - u*v + v^2)/link_length^2 - 1) < 1e-7;
+	ASSERT abs(((1 {N/m})*(u^2 + rate_ratio*v^2) - minimum_energy)/(1 {J})) < 1e-7;
+END self_test;
+END crossed_slide_pair;
+
+MODEL crossed_slides REFINES crossed_slide_pair;
+	(* Identical springs, with end stops at the intersection. On the link
+	   u^2 + v^2 = L^2 + u*v >= L^2. Either axis attains the minimum. *)
+	travel_min :== 0 {m};
+	rate_ratio :== 1;
+	minimum_energy :== 1 {J};
+END crossed_slides;
+
+MODEL crossed_slides_bidirectional REFINES crossed_slide_pair;
+	(* Double the second spring rate and let the pins cross the intersection.
+	   On the link, stationary energies in joules satisfy 3 E^2 - 12 E + 8 = 0. *)
+	travel_min :== -2 {m};
+	rate_ratio :== 2;
+	minimum_energy :== (2 - 2/sqrt(3)) * (1 {J});
+END crossed_slides_bidirectional;

@@ -32,6 +32,7 @@ void incomp_destroy(PureFluid *data);
 double incomp_h(FluidStateUnion vals, const FluidData *data, FpropsError *err);
 double incomp_s(FluidStateUnion vals, const FluidData *data, FpropsError *err);
 
+double incomp_drho_dT(FluidStateUnion vals, const FluidData *data, FpropsError *err);
 # ifdef CUNIT_TEST
 double incomp_rho(FluidStateUnion vals, const FluidData *data, FpropsError *err);
 # endif

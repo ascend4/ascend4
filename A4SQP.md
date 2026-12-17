@@ -393,6 +393,7 @@ ASCEND adapter code lives in:
   implementation, option transfer, solve/status mapping, and exact Hessian
   callback bridge.
 - `solvers/a4sqp/asc_a4sqp_adapter.c`: ASCEND adapter entry points.
+- `solvers/a4sqp/asc_a4sqp_decomp.c` selects PRE, OPT and POST and runs QRSlv on the equation subsystems.
 - `solvers/a4sqp/asc_a4sqp_diag.c`: ASCEND progress callback bridge.
 - `solvers/a4sqp/asc_a4sqp_params.c`: ASCEND solver parameter definitions.
 - `solvers/a4sqp/asc_a4sqp_report.c`: ASCEND-facing progress/view/iteration
@@ -507,9 +508,17 @@ update, it keeps the identity scale and applies the Lagrangian BFGS update.
 
 The following modes can use an exact Hessian callback.
 
-- `EXACT_OBJ` for objective curvature;
-- `EXACT_LAGRANGIAN` for Lagrangian curvature;
-- `AUTO` for conservative promotion when an exact Hessian callback exists.
+- `EXACT_OBJ` uses objective curvature.
+- `EXACT_LAGRANGIAN` uses objective and constraint curvature.
+- `AUTO` selects `EXACT_LAGRANGIAN` when available and BFGS otherwise.
+
+For native ASCEND models, `OPTION hessian 'AUTO';` checks the objective and
+the active, included constraints retained in OPT. A retained blackbox has
+no second derivative support in ASCEND. A4SQP names the first such row in
+an informational message and uses BFGS for that solve. An explicit
+`EXACT_LAGRANGIAN` request fails with a diagnostic in this case.
+`EXACT_OBJ` remains available with blackbox constraints when the objective
+supports exact derivatives. The default remains BFGS.
 
 HiGHS requires a convex QP, so exact Hessians are regularized to a
 positive-semidefinite step model before QP assembly.
@@ -709,6 +718,95 @@ QP failure.
 - `OpenA4SqpOutputFile` is present for IPOPT API shape but is not implemented
   as a useful output sink yet.
 
+## Native ASCEND decomposition
+
+Choose a decomposition mode in a model method with
+
+```ascend
+SOLVER A4SQP;
+OPTION decomp 'CHECK';
+OPTION progress_log TRUE;
+SOLVE;
+```
+
+| `decomp` | What A4SQP does |
+| --- | --- |
+| `OFF` (default) | Optimise the full problem. |
+| `PRE` | Solve the equations determined by fixed inputs once before optimisation. |
+| `QUICK` | Apply PRE and defer unbounded downstream blocks. Keep finite bounds and inequalities in SQP. |
+| `CHECK` | Apply PRE and defer downstream blocks even when bounded. Check their limits and associated inequalities after SQP. |
+
+For models using the earlier boolean option, replace `TRUE` with `'PRE'`
+and `FALSE` with `'OFF'`. The progress log is optional. For the
+[coupled example](models/test/a4sqp/decomp.a4c) the message
+`decomp pre=3 pre_blocks=2 opt_vars=2 opt_rels=2 post=0 post_ineq=0` means QRSlv solved
+three equations in two blocks, leaving two variables and two constraints
+for SQP. The [blackbox example](models/test/a4sqp/decomp_blackbox.a4c)
+leaves a single variable and an objective.
+
+With decomposition enabled, libascend's `slvDOF_eligible` finds the variables
+reachable from unassigned variables through the active equality assignment.
+The remaining free variables and the equalities that determine them form
+PRE. QRSlv gets an equation-only subsystem with private solver
+lists and incidence, so it can partition and solve nonlinear blocks without
+seeing the objective or reordering the parent lists. It shares the model
+values and external function caches. The parent variables keep their
+original fixed flags.
+
+A4SQP checks that the PRE values are finite and inside their bounds and
+that the absolute residual of every removed equation is at most `feas_tol`.
+If QRSlv is unavailable, fails, or fails these checks, A4SQP restores the
+starting values and tries the full problem. A user interrupt stops the
+solve. Systems without a remaining degree of freedom use the full
+problem. With multiple roots, the starting values
+can affect which branch QRSlv selects. Use this option when the upstream
+solution is unique or the chosen branch is appropriate.
+
+Both `QUICK` and `CHECK` can find downstream blocks (POST) even when
+PRE is empty. QRSlv solves POST after SQP converges. A failed POST solve
+or check restores the deferred outputs and fails the overall solve.
+If `CHECK` reports a limit violation, use `QUICK` to enforce it during
+optimisation. If a downstream equation cannot be solved, use `PRE` or
+`OFF`. A4SQP does not repartition and retry automatically.
+See [decomposition details](solvers/a4sqp/DECOMPOSITION.md) for how
+design variables are selected and a worked example.
+
+The reduced view omits PRE and POST rows and columns from trial points
+and derivative matrices. It bypasses the native least-squares shortcut,
+which uses the full variable list. The standalone C and CUTEst/SIFDecode
+solve paths have no ASCEND decomposition step.
+
+## Native blackbox derivatives
+
+A blackbox in OPT supplies first derivatives through its Jacobian callback
+or through ASCEND's one-sided finite differences. The initial step is
+`1e-6 * max(abs(input), abs(nominal))`, with unit scale when both are zero.
+ASCEND prefers a full step within the variable bounds and tries the
+opposite direction if the property call fails. It divides by the actual
+floating-point displacement. A failed derivative evaluation is reported
+if neither direction works.
+
+All output rows of one external call share a value vector and Jacobian at
+the same input point, subject to the external function's input tolerance.
+A new value invalidates the Jacobian. Failed or nonfinite results are
+never reused. A derivative failure leaves the valid base value available
+for another attempt.
+
+A Jacobian callback can return `ASC_BBOX_DERIV_FD` to request finite
+differences at the current point. The FPROPS stream callbacks use this
+when the analytic derivatives are unavailable. The exchanger callback
+also uses it when multiple slices tie for the minimum temperature
+difference. The [regenerative CO₂ benchmark](solvers/a4sqp/benchmarks/README.md#native-regenerative-co₂-cycle)
+compares property calls for both derivative paths and all four decomposition modes.
+
+Run the focused tests with
+
+```sh
+./a4 cutest solver_a4sqp.a4sqp_decomp solver_a4sqp.a4sqp_decomp_blackbox solver_a4sqp.a4sqp_post \
+    solver_a4sqp.a4sqp_blackbox_modes compiler_blackbox.cache_retry solver_fprops.property_cache_retry \
+    solver_fprops.property_jacobians solver_fprops.heatex_slices
+```
+
 ## Presolve/Postsolve Pin
 
 There is still a separate optimization-layer idea for A4SQP to run a presolve
@@ -728,7 +826,7 @@ adapter-owned mapping data.
 - `liba4sqp_ascend.so` must not depend directly on HiGHS.
 - `liba4sqp_ascend.so` should expose only ASCEND registration externally.
 - Solver algorithm work belongs in `liba4sqp.so`.
-- Adapter work is limited to evaluation, option translation, status mapping,
-  progress reporting, and frontend diagnostics.
+- Adapter work is limited to native model preparation, evaluation, option
+  translation, status mapping, progress reporting, and frontend diagnostics.
 - Use `./a4 run ...` and `./a4 cutest ...` for normal testing so runtime paths
   match the expected user pattern.

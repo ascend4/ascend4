@@ -1,0 +1,17 @@
+REQUIRE "atoms.a4l";
+IMPORT "johnpye/fprops/heatex_pinch";
+
+MODEL pinch_check_data;
+	component, component_hot IS_A symbol_constant;
+	component :== 'sodium';
+	component_hot :== 'sodium';
+	n IS_A integer_constant;
+	n :== 8;
+END pinch_check_data;
+
+MODEL heatex_check;
+	data IS_A pinch_check_data;
+	p1, h1, m1, p2, h2, m2, duty, pinch IS_A generic_real;
+	calc: heatex_DT_phmphmQ(p1, h1, m1, p2, h2, m2, duty : INPUT;
+		pinch : OUTPUT; data : DATA);
+END heatex_check;

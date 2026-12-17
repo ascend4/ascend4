@@ -1176,6 +1176,7 @@ double helm_resid_deltau(double tau,double delta,const HelmholtzRunData *HD){
 		DEFINE_DPSIDDELTA;
 		DEFINE_DDELBDTAU;
 		DEFINE_DDELDDELTA;
+		DEFINE_DDELBDDELTA;
 
 		double d2DELbddeldtau = -ct->A * ct->b * 2./ct->beta * (DELB/DELTA)*d1*pow(d12,0.5/ct->beta-1) \
 			- 2. * theta * ct->b * (ct->b - 1) * (DELB/SQ(DELTA)) * dDELddelta;
@@ -1185,7 +1186,7 @@ double helm_resid_deltau(double tau,double delta,const HelmholtzRunData *HD){
 		DEFINE_DPSIDTAU;
 
 		sum = ct->n * (DELB * (dPSIdtau + delta * d2PSIddeldtau) \
-			+ delta *dDELbdtau*dPSIdtau \
+			+ delta * dDELbddelta * dPSIdtau \
 			+ dDELbdtau*(PSI+delta*dPSIddelta) \
 			+ d2DELbddeldtau*delta*PSI
 		);

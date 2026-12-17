@@ -393,6 +393,18 @@ void test_fluid_carbondioxide(){
 
 	//n = ntd;
 
+	/* At the Brayton compressor inlet the critical terms contribute to
+	 * the mixed derivative of the residual Helmholtz function. */
+	{
+		const double T = 310., rho = 243.35, dt = 0.001;
+		FluidState2 state = fprops_set_Trho(T,rho,d,&err);
+		double pT = fprops_p(state,&err)*fprops_alphap(state,&err);
+		double plus = fprops_p(fprops_set_Trho(T+dt,rho,d,&err),&err);
+		double minus = fprops_p(fprops_set_Trho(T-dt,rho,d,&err),&err);
+		ASSERT(err == FPROPS_NO_ERROR);
+		ASSERT(fabs(pT - (plus-minus)/(2*dt)) < 1e-6*fabs(pT));
+	}
+
 	/* couple of data from the publication itself */
 	TEST_MSG("TEST DATA FROM THE ORIGINAL PUBLICATION");
 	ASSERT_PROP(p, fprops_set_Trho(300.000, 679.24, d, &err), &err, 6.7131e6, 0.0001e6);
