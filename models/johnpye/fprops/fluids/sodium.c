@@ -145,7 +145,7 @@ static const unsigned ntd = sizeof(td)/sizeof(TestDataTrho);
 
 void test_fluid_sodium(void){
 	double maxerr = 0;
-	FpropsError err;
+	FpropsError err = FPROPS_NO_ERROR;
 
 	PureFluid *P = fprops_prepare(&eos_sodium,NULL);
 #if 0
@@ -241,8 +241,30 @@ void test_fluid_sodium(void){
 		double T = fprops_T(S1,&err);
 		ASSERT_TOL_VAL(T,td[i].T,0.5);
 	}
-	
-	
+
+	/* The inversion bracket is inclusive. Derive its enthalpies using
+	 * the current reference state, then test just outside either end. */
+	const double endpoints[] = {200., 2000.};
+	for(int i = 0; i < 2; ++i){
+		err = FPROPS_NO_ERROR;
+		FluidState2 end = fprops_set_Tp(endpoints[i],p,P,&err);
+		double h = fprops_h(end,&err);
+		FluidState2 exact = fprops_solve_ph(p,h,P,&err);
+		ASSERT(err == FPROPS_NO_ERROR);
+		ASSERT(exact.vals.Tp.T == endpoints[i]);
+		FluidState2 outside = fprops_solve_ph(p,h + (i ? 1. : -1.),P,&err);
+		ASSERT(err == FPROPS_RANGE_ERROR);
+		ASSERT(isnan(outside.vals.Tp.T));
+	}
+	const double invalid[] = {-1e8, 1e8, NAN, INFINITY};
+	for(unsigned i = 0; i < sizeof(invalid)/sizeof(invalid[0]); ++i){
+		err = FPROPS_NO_ERROR;
+		FluidState2 outside = fprops_solve_ph(p,invalid[i],P,&err);
+		ASSERT(err == FPROPS_RANGE_ERROR);
+		ASSERT(isnan(outside.vals.Tp.T));
+	}
+	err = FPROPS_NO_ERROR;
+
 	// check solve_ph reversibility
 	p = 15e5; // works equally with 5e5,10e5... shouldn't have any effect.
 	for(int i=0; i<ntd; ++i){
