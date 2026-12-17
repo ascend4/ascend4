@@ -36,6 +36,7 @@
 #include "dimen_io.h"
 #include "find.h"
 #include "atomvalue.h"
+#include "parentchild.h"
 #include "instance_name.h"
 #include "relation.h"
 #include "relation_util.h"
@@ -153,10 +154,7 @@ real64 *blackbox_dsolve(struct Instance *ri, struct Instance *v
 	is y-yhat. The gradient is I - dyhat/dx, where dyhat/dx
 	is the reduced jacobian of the blackbox.
 */
-int blackbox_fdiff(ExtBBoxFunc *resfn, struct BBoxInterp *interp
-	, int ninputs, int noutputs
-	, double *inputs, double *outputs, double *jac
-);
+static int blackbox_fdiff(struct relation *r, struct BlackBoxCache *common);
 
 /* A single EXTERNAL statement shares one value and Jacobian across its
  * output rows. Both must refer to the same base point, even with a nonzero
@@ -224,9 +222,7 @@ static int BlackBoxUpdateJacobian(struct relation *r, struct BlackBoxCache *comm
 			common->inputsJac,common->outputsJac,common->jacobian);
 	}else{
 		common->interp.task = bb_func_eval;
-		error = blackbox_fdiff(GetValueFunc(common->efunc),&common->interp,
-			common->inputsLen,common->outputsLen,
-			common->inputsJac,common->outputs,common->jacobian);
+		error = blackbox_fdiff(r,common);
 	}
 	common->interp.task = task;
 	if(error)return error;
@@ -342,70 +338,67 @@ void DestroyBlackBoxData(struct relation *rel, struct BlackBoxData *b){
   BLACKBOX GRADIENT BY FINITE-DIFFERENCE
 */
 
-/**
-	This function works out what the peturbed value for a variable should be.
-
-	@TODO add some awareness of boundaries in this, hopefully.
-*/
-static double blackbox_peturbation(double varvalue){
-  return 1.0e-05;
+/* Real inputs need not be solver variables. Read optional scaling and
+ * bounds directly from the atom without a dependency on the solver layer. */
+static double blackbox_field(struct Instance *arg, const char *name, double fallback){
+	if(InstanceKind(arg) != REAL_ATOM_INST)return fallback;
+	struct Instance *field = ChildByChar(arg,AddSymbol(name));
+	if(!field || InstanceKind(field) != REAL_INST)return fallback;
+	double value = RealAtomValue(field);
+	return isfinite(value) ? value : fallback;
 }
 
-
-/**
-	Blackbox derivatives estimated by finite difference (by evaluation at
-	peturbed value of each input in turn)
-
-	Call signature as for ExtBBoxFunc (except for addition leading 'resfn' parameter)
-*/
-int blackbox_fdiff(ExtBBoxFunc *resfn, struct BBoxInterp *interp
-	, int ninputs, int noutputs
-	, double *inputs, double *outputs, double *jac
-){
-  long c,r;
-  int nok = 0;
-  double *tmp_outputs;
-  double *ptr;
-  double old_x,deltax,value;
-  enum Request_type old_task = interp->task;
-
-  MSG("NUMERICAL DERIVATIVE...");
-  interp->task = bb_func_eval;
-
-  tmp_outputs = ASC_NEW_ARRAY_CLEAR(double,noutputs);
-
-  for (c=0;c<ninputs;c++){
-    /* perturb each input in turn */
-    old_x = inputs[c];
-	deltax = blackbox_peturbation(old_x);
-    inputs[c] = old_x + deltax;
-	MSG("PETURBATED VALUE of input[%ld] = %f",c,inputs[c]);
-
-	/* call routine. note that the 'jac' parameter is just along for the ride */
-    nok = (*resfn)(interp, ninputs, noutputs, inputs, tmp_outputs, jac);
-    if(nok){
-	    MSG("External evaluation error (%d) for peturbed value %ld",nok,c);
-		break;
+/* One call per column in the usual case. Prefer a full step inside the
+ * bounds, then try the other side if the callback rejects the first. */
+static int blackbox_fdiff(struct relation *r, struct BlackBoxCache *common){
+	ExtBBoxFunc *value = GetValueFunc(common->efunc);
+	int32 n = common->inputsLen, m = common->outputsLen;
+	/* A value callback may write its Jacobian argument too. Keep it
+	 * separate from the columns accumulated at the base point. */
+	double *scratch = ASC_NEW_ARRAY_CLEAR(double,common->jacobianLen);
+	if(!scratch && common->jacobianLen)return 1;
+	int error = 0;
+	for(int32 c = 0; c < n; ++c){
+		struct Instance *arg = RelationVariable(r,RBBOX(r).inputArgs[c]);
+		double x = common->inputs[c];
+		double nominal = fabs(blackbox_field(arg,"nominal",0.0));
+		double scale = fmax(fabs(x),nominal);
+		double h = 1e-6 * (scale > 0.0 ? scale : 1.0);
+		double lower = blackbox_field(arg,"lower_bound",-HUGE_VAL);
+		double upper = blackbox_field(arg,"upper_bound",HUGE_VAL);
+		double points[2] = {x + h, x - h};
+		if(lower < upper && lower <= x && x <= upper){
+			points[0] = fmin(points[0],upper);
+			points[1] = fmax(points[1],lower);
+			if(x + h > upper && x - points[1] > points[0] - x){
+				double tmp = points[0];
+				points[0] = points[1];
+				points[1] = tmp;
+			}
+		}
+		error = 1;
+		for(int side = 0; side < 2; ++side){
+			double dx = points[side] - x;
+			if(!isfinite(dx) || dx == 0.0)continue;
+			common->inputsJac[c] = points[side];
+			memcpy(common->outputsJac,common->outputs,m * sizeof(double));
+			error = value(&common->interp,n,m,common->inputsJac,common->outputsJac,scratch);
+			common->inputsJac[c] = x;
+			if(error)continue;
+			for(int32 j = 0; j < m; ++j){
+				double d = (common->outputsJac[j] - common->outputs[j]) / dx;
+				if(!isfinite(d)){
+					error = 1;
+					break;
+				}
+				common->jacobian[j*n + c] = d;
+			}
+			if(!error)break;
+		}
+		if(error)break;
 	}
-
-	/* fill load jacobian */
-    ptr = &jac[c];
-    for(r=0;r<noutputs;r++){
-      value = (tmp_outputs[r] - outputs[r]) / deltax;
-	  /* CONSOLE_DEBUG("output[%ld]: value = %f, gradient = %f",r,tmp_outputs[r],value); */
-      *ptr = value;
-      ptr += ninputs;
-    }
-
-	/* now return this input to its old value */
-    inputs[c] = old_x;
-  }
-  ASC_FREE(tmp_outputs);
-  if(nok){
-    MSG("External evaluation error");
-  }
-  interp->task = old_task;
-  return nok;
+	ASC_FREE(scratch);
+	return error;
 }
 
 /*------------------------------------------------------------------------------

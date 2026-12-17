@@ -229,7 +229,7 @@ static void test_pass24(void){
 }
 
 /* A three-output callback for bbox3. Exercise a failed value, a failed
- * Jacobian and cache reuse without depending on a property package. */
+ * Jacobian and a domain boundary without depending on a property package. */
 static int value_calls, derivative_calls;
 static int test_values(struct BBoxInterp *interp, int n, int m, double *x, double *y, double *jac){
 	CU_ASSERT(interp->task == bb_func_eval && n == 3 && m == 3);
@@ -311,6 +311,32 @@ static void test_cache_retry(void){
 	CU_ASSERT_EQUAL(value_calls,7);
 	CU_ASSERT_EQUAL(derivative_calls,5);
 
+	/* Exercise the numerical fallback at a hidden domain boundary (x[1]),
+	 * a small input scale (x[2]) and a declared upper bound (x[3]). */
+	local.u.black.deriv = NULL;
+	SetRealAtomValue(x,5e7,0);
+	SetRealAtomValue(InstanceChild(xs,2),1e-5,0);
+	SetRealAtomValue(ChildByChar(InstanceChild(xs,2),AddSymbol("nominal")),1e-5,0);
+	SetRealAtomValue(ChildByChar(InstanceChild(xs,3),AddSymbol("upper_bound")),0,0);
+	value_calls = 0;
+	CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r1,&res,grad),safe_ok);
+	CU_ASSERT_DOUBLE_EQUAL(cache->jacobian[0],2e-4,1e-9);
+	CU_ASSERT_DOUBLE_EQUAL(cache->jacobian[4],2e-5,2e-11);
+	CU_ASSERT_DOUBLE_EQUAL(cache->jacobian[8],2.0,1e-12);
+	CU_ASSERT_EQUAL(value_calls,5);
+	CU_ASSERT_EQUAL(RelationCalcResidGradRev(r2,&res,grad),0);
+	CU_ASSERT_EQUAL(value_calls,5);
+
+	/* The lower bound now rules out the only usable direction. */
+	SetRealAtomValue(ChildByChar(x,AddSymbol("lower_bound")),5e7,0);
+	SetRealAtomValue(InstanceChild(xs,2),2e-5,0);
+	CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r1,&res,grad),safe_problem);
+	CU_ASSERT_EQUAL(cache->inputsJac[0],5e7);
+	CU_ASSERT_EQUAL(cache->interp.task,bb_none);
+	CU_ASSERT_NOT_EQUAL(RelationCalcResidGradRev(r1,&res,grad),0);
+	SetRealAtomValue(ChildByChar(x,AddSymbol("lower_bound")),0,0);
+	CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r1,&res,grad),safe_ok);
+	CU_ASSERT_DOUBLE_EQUAL(cache->jacobian[0],2e-4,1e-9);
 	cache->efunc = saved;
 	sim_destroy(sim);
 	Asc_CompilerDestroy();
