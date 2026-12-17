@@ -1486,6 +1486,98 @@ static void test_a4sqp_attempt_history(void){
 	(void)Asc_DynamicUnLoad(lib);
 }
 
+struct trial_counts {
+	int objectives, constraints, gradients, patterns, jacobians;
+	int fail_gradient, fail_jacobian;
+	double point;
+};
+
+static A4SqpBool trial_objective(int n, double *x, int fresh, double *f, void *data){
+	struct trial_counts *t = data;
+	CU_TEST(fresh);
+	++t->objectives;
+	t->point = x[0];
+	*f = 2*(x[0]-0.4)*(x[0]-0.4);
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool trial_constraint(int n, double *x, int fresh, int m, double *g, void *data){
+	struct trial_counts *t = data;
+	CU_TEST(!fresh && x[0] == t->point);
+	++t->constraints;
+	g[0] = 3*x[0];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool trial_gradient(int n, double *x, int fresh, double *grad, void *data){
+	struct trial_counts *t = data;
+	CU_TEST(!fresh && x[0] == t->point);
+	++t->gradients;
+	if(t->fail_gradient && fabs(x[0]-0.5) < 1e-6)return A4SQP_FALSE;
+	grad[0] = 4*(x[0]-0.4);
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool trial_jacobian(int n, double *x, int fresh, int m, int nnz,
+		int *row, int *col, double *values, void *data){
+	struct trial_counts *t = data;
+	CU_TEST(!fresh && x[0] == t->point);
+	if(values){
+		++t->jacobians;
+		values[0] = t->fail_jacobian && fabs(x[0]-0.5) < 1e-6 ? NAN : 3;
+	}else{
+		++t->patterns;
+		row[0] = col[0] = 0;
+	}
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_trial_derivatives(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	typedef A4SqpBool (*scaling_fn)(A4SqpProblem,double,double *,double *);
+	scaling_fn scales = (scaling_fn)Asc_DynamicFunction(lib,"SetA4SqpProblemScaling");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	CU_ASSERT_FATAL(create && release && set_int && set_str && scales && solve);
+
+	/* The full unit step increases f, the half step decreases it. Rejecting
+	 * the latter's derivatives must leave the quarter step usable. */
+	enum { TRIAL_NONE, TRIAL_SUPPLIED, TRIAL_ROW_NORM,
+		TRIAL_BAD_GRADIENT, TRIAL_BAD_JACOBIAN, TRIAL_UNCONSTRAINED };
+	for(int mode = TRIAL_NONE; mode <= TRIAL_UNCONSTRAINED; ++mode){
+		int m = mode != TRIAL_UNCONSTRAINED;
+		struct trial_counts t = {.fail_gradient = mode == TRIAL_BAD_GRADIENT, .fail_jacobian = mode == TRIAL_BAD_JACOBIAN};
+		double lo = -10, hi = 10, x = 0, f, g, scale = 0.25;
+		A4SqpProblem p = create(1,&lo,&hi,m,&lo,&hi,m,0,0,
+			trial_objective,trial_constraint,trial_gradient,trial_jacobian,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"scaleopt",mode == TRIAL_ROW_NORM || mode == TRIAL_SUPPLIED ? "ROW_2NORM" : "NONE"));
+		if(mode == TRIAL_SUPPLIED){
+			CU_ASSERT(scales(p,1,NULL,&scale));
+			/* The rejected trial is feasible, so no correction is needed. */
+			CU_ASSERT(set_int(p,"second_order_correction",1));
+		}
+		CU_ASSERT(set_int(p,"trust_unconstrained",1));
+		CU_ASSERT(set_int(p,"max_iter",1));
+		CU_ASSERT_EQUAL(solve(p,&x,&g,&f,NULL,NULL,NULL,&t),A4SqpMaximumIterationsExceeded);
+		int failed = t.fail_gradient || t.fail_jacobian;
+		CU_ASSERT_DOUBLE_EQUAL(x,failed ? 0.25 : 0.5,1e-6);
+		CU_ASSERT_DOUBLE_EQUAL(f,2*(x-0.4)*(x-0.4),1e-12);
+		if(m)CU_ASSERT_DOUBLE_EQUAL(g,3*x,1e-12);
+		CU_ASSERT_EQUAL(t.objectives,3+failed);
+		CU_ASSERT_EQUAL(t.constraints,m*t.objectives);
+		CU_ASSERT_EQUAL(t.gradients,2+failed);
+		CU_ASSERT_EQUAL(t.jacobians,m*(2+(mode == TRIAL_ROW_NORM)+t.fail_jacobian));
+		CU_ASSERT_EQUAL(t.patterns,t.jacobians);
+		release(p);
+	}
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 struct correction_test_data {
 	int accepted_point_visits;
 	int fail_on_revisit;
@@ -3644,6 +3736,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_supplied_scale_continuation) \
 	T(a4sqp_feasibility_start) \
 	T(a4sqp_attempt_history) \
+	T(a4sqp_trial_derivatives) \
 	T(a4sqp_second_order_correction) \
 	T(a4sqp_native_sparse_hessian) \
 	T(a4sqp_evaluation_domain) \

@@ -122,8 +122,15 @@ struct A4SqpLineSearchResult {
 	real64 scaled_step_inf;
 };
 
+enum A4SqpViewRequest {
+	A4SQP_VIEW_FULL,       /* New point, including derivatives. */
+	A4SQP_VIEW_TRIAL,      /* Only what the merit test needs. */
+	A4SQP_VIEW_VIOLATION,  /* Only unscaled values for a feasibility test. */
+	A4SQP_VIEW_COMPLETE    /* Finish the current trial without repeating values. */
+};
+
 struct A4SqpVectorLineSearchOps {
-	int (*evaluate)(void *ctx, const real64 *x, struct A4SqpView *view);
+	int (*evaluate)(void *ctx, const real64 *x, struct A4SqpView *view, enum A4SqpViewRequest request);
 	void (*accepted)(void *ctx, const real64 *old_scaled_x, const real64 *old_scaled_grad, int restoration);
 };
 

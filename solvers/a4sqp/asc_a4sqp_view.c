@@ -149,19 +149,16 @@ static int a4sqp_view_capture_jacobian(struct A4SqpSystem *sys, int safe){
 	vfilter.matchvalue = VAR_ACTIVE | VAR_INCIDENT | VAR_SVAR;
 	view->jac_row_start[0] = 0;
 
+	/* relman_diff2_rev emits every filtered incidence, including numerical
+	 * zeros. Size the rows without running reverse AD just to count them. */
 	for(i = 0; i < view->n_rel; ++i){
 		int32 mapped_count = 0;
-		int32 j;
-		int32 count = 0;
 		struct rel_relation *rel = (struct rel_relation *)view->rels[i];
-		int err = relman_diff2_rev(rel,&vfilter,row_derivs,row_vars,&count,safe);
-		if(err){
-			if(view->derivative_errors == 0) *first_error = rel;
-			++view->derivative_errors;
-			count = 0;
-		}
-		for(j = 0; j < count; ++j){
-			if(a4sqp_view_find_var_index(view,row_vars[j]) >= 0){
+		const struct var_variable **vars = rel_incidence_list(rel);
+		int32 len = rel_n_incidences(rel);
+		for(int32 j = 0; j < len; ++j){
+			if(var_apply_filter(vars[j],&vfilter)
+				&& a4sqp_view_find_var_index(view,var_sindex(vars[j])) >= 0){
 				++mapped_count;
 			}
 		}
@@ -175,7 +172,7 @@ static int a4sqp_view_capture_jacobian(struct A4SqpSystem *sys, int safe){
 		view->jac_row_start[i + 1] = nnz;
 	}
 
-	if(a4sqp_view_prepare_jacobian(view,view->derivative_errors ? 0 : nnz))return 1;
+	if(a4sqp_view_prepare_jacobian(view,nnz))return 1;
 	if(view->jac_nnz > 0){
 		nnz = 0;
 		for(i = 0; i < view->n_rel; ++i){
@@ -211,12 +208,20 @@ static int a4sqp_view_capture_jacobian(struct A4SqpSystem *sys, int safe){
 	return 0;
 }
 
-static int a4sqp_view_capture_objective(struct A4SqpSystem *sys, int safe){
+static void a4sqp_view_capture_objective(struct A4SqpView *view, int safe){
+	if(!view->obj)return;
+	int32 calc_ok = 0;
+	view->obj_direction = relman_obj_direction(view->obj);
+	real64 sign = view->obj_direction > 0 ? -1.0 : 1.0;
+	view->obj_value = sign * relman_eval(view->obj,&calc_ok,safe);
+	if(!calc_ok || !isfinite(view->obj_value))++view->obj_calc_errors;
+}
+
+static void a4sqp_view_capture_gradient(struct A4SqpSystem *sys, int safe){
 	struct A4SqpView *view = &sys->view;
 	int32 i;
 	int32 count = 0;
-	int32 calc_ok = 0;
-	real64 obj_sign = 1.0;
+	real64 obj_sign = view->obj_direction > 0 ? -1.0 : 1.0;
 	real64 *derivs = sys->row_derivs;
 	int32 *vars = sys->row_vars;
 	var_filter_t vfilter;
@@ -227,31 +232,13 @@ static int a4sqp_view_capture_objective(struct A4SqpSystem *sys, int safe){
 			view->scaled_obj_gradient[i] = 0.0;
 		}
 	}
-	if(view->obj == NULL){
-		view->obj_direction = 0;
-		view->obj_value = 0.0;
-		return 0;
-	}
-
-	view->obj_direction = relman_obj_direction((struct rel_relation *)view->obj);
-	if(view->obj_direction > 0){
-		obj_sign = -1.0;
-	}
-	view->obj_value = obj_sign * relman_eval((struct rel_relation *)view->obj,&calc_ok,safe);
-	if(!calc_ok || !isfinite(view->obj_value)){
-		++view->obj_calc_errors;
-		return 0;
-	}
-
-	if(view->n_var <= 0){
-		return 0;
-	}
+	if(!view->obj || view->obj_calc_errors || !view->n_var)return;
 
 	vfilter.matchbits = VAR_ACTIVE | VAR_INCIDENT | VAR_SVAR | VAR_FIXED;
 	vfilter.matchvalue = VAR_ACTIVE | VAR_INCIDENT | VAR_SVAR;
 	if(relman_diff2_rev((struct rel_relation *)view->obj,&vfilter,derivs,vars,&count,safe)){
 		++view->obj_derivative_errors;
-		return 0;
+		return;
 	}
 
 	for(i = 0; i < count; ++i){
@@ -264,11 +251,9 @@ static int a4sqp_view_capture_objective(struct A4SqpSystem *sys, int safe){
 			view->obj_gradient[col] = obj_sign * derivs[i];
 		}
 	}
-
-	return 0;
 }
 
-int a4sqp_view_capture(struct A4SqpSystem *sys, slv_system_t server, int safe){
+int a4sqp_view_capture_values(struct A4SqpSystem *sys, slv_system_t server, int safe){
 	struct var_variable **vars;
 	if(sys == NULL || server == NULL){
 		return 1;
@@ -285,13 +270,15 @@ int a4sqp_view_capture(struct A4SqpSystem *sys, slv_system_t server, int safe){
 	view->obj = (void *)slv_get_obj_relation(server);
 	a4sqp_view_capture_vars(view);
 	a4sqp_view_capture_rels(view,safe,&sys->first_value_error);
+	a4sqp_view_capture_objective(view,safe);
+	return 0;
+}
+
+int a4sqp_view_capture_derivatives(struct A4SqpSystem *sys, int safe){
 	if(a4sqp_view_capture_jacobian(sys,safe)){
-		a4sqp_view_destroy(view);
+		a4sqp_view_destroy(&sys->view);
 		return 1;
 	}
-	if(a4sqp_view_capture_objective(sys,safe)){
-		a4sqp_view_destroy(view);
-		return 1;
-	}
+	a4sqp_view_capture_gradient(sys,safe);
 	return 0;
 }

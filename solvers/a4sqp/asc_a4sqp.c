@@ -305,6 +305,7 @@ struct A4SqpAscendProblemCtx {
 	slv_system_t server;
 	struct A4SqpSystem *sys;
 	A4SqpProblem problem;
+	int derivatives_pending;
 	int32 *hessian_positions;
 	struct A4SqpColoring coloring;
 };
@@ -326,23 +327,24 @@ static int asc_a4sqp_refresh_view(
 	struct A4SqpAscendProblemCtx *ctx,
 	A4SqpIndex n,
 	const A4SqpNumber *x,
-	A4SqpBool new_x
+	A4SqpBool new_x,
+	int derivatives
 ){
 	struct A4SqpSystem *sys;
 	if(ctx == NULL || ctx->sys == NULL || x == NULL){
 		return 1;
 	}
 	sys = ctx->sys;
-	if(!new_x && asc_a4sqp_view_matches_x(sys,n,x)){
-		return 0;
+	if(new_x || !asc_a4sqp_view_matches_x(sys,n,x)){
+		if(n != sys->x_n || a4sqp_x_push_to_ascend(sys,x))return 1;
+		if(a4sqp_view_capture_values(sys,ctx->server,SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_SAFE_CALC)))return 1;
+		ctx->derivatives_pending = 1;
 	}
-	if(n != sys->x_n || a4sqp_x_push_to_ascend(sys,x)){
-		return 1;
+	if(derivatives && ctx->derivatives_pending){
+		if(asc_a4sqp_complete_view(sys))return 1;
+		ctx->derivatives_pending = 0;
+		a4sqp_update_metrics(sys);
 	}
-	if(asc_a4sqp_build_view(sys,ctx->server)){
-		return 1;
-	}
-	a4sqp_update_metrics(sys);
 	return 0;
 }
 
@@ -357,7 +359,7 @@ static A4SqpBool asc_a4sqp_eval_f(
 	if(ctx == NULL || ctx->sys == NULL || obj_value == NULL){
 		return A4SQP_FALSE;
 	}
-	if(asc_a4sqp_refresh_view(ctx,n,x,new_x) || ctx->sys->view.obj_calc_errors){
+	if(asc_a4sqp_refresh_view(ctx,n,x,new_x,0) || ctx->sys->view.obj_calc_errors){
 		return A4SQP_FALSE;
 	}
 	*obj_value = ctx->sys->view.obj != NULL ? ctx->sys->view.obj_value : 0.0;
@@ -376,7 +378,7 @@ static A4SqpBool asc_a4sqp_eval_grad_f(
 	if(ctx == NULL || ctx->sys == NULL || grad_f == NULL){
 		return A4SQP_FALSE;
 	}
-	if(asc_a4sqp_refresh_view(ctx,n,x,new_x) || ctx->sys->view.obj_calc_errors
+	if(asc_a4sqp_refresh_view(ctx,n,x,new_x,1) || ctx->sys->view.obj_calc_errors
 		|| ctx->sys->view.obj_derivative_errors){
 		return A4SQP_FALSE;
 	}
@@ -399,7 +401,7 @@ static A4SqpBool asc_a4sqp_eval_g(
 	if(ctx == NULL || ctx->sys == NULL || g == NULL){
 		return A4SQP_FALSE;
 	}
-	if(asc_a4sqp_refresh_view(ctx,n,x,new_x) || m != ctx->sys->view.n_rel || ctx->sys->view.calc_errors){
+	if(asc_a4sqp_refresh_view(ctx,n,x,new_x,0) || m != ctx->sys->view.n_rel || ctx->sys->view.calc_errors){
 		return A4SQP_FALSE;
 	}
 	for(i = 0; i < ctx->sys->view.n_rel; ++i){
@@ -427,7 +429,9 @@ static A4SqpBool asc_a4sqp_eval_jac_g(
 		return A4SQP_FALSE;
 	}
 	sys = ctx->sys;
-	if(values != NULL && asc_a4sqp_refresh_view(ctx,n,x,new_x)){
+	/* Without an objective the structure request is the first derivative
+	 * request. A standalone probe can also ask for the existing pattern. */
+	if((values || ctx->derivatives_pending) && asc_a4sqp_refresh_view(ctx,n,x,new_x,1)){
 		return A4SQP_FALSE;
 	}
 	if(sys->view.derivative_errors || m != sys->view.n_rel || nele_jac != sys->view.jac_nnz){
@@ -572,7 +576,7 @@ static A4SqpBool asc_a4sqp_eval_h(
 		}
 		return A4SQP_TRUE;
 	}
-	if(asc_a4sqp_refresh_view(ctx,n,x,new_x) || m != ctx->sys->view.n_rel){
+	if(asc_a4sqp_refresh_view(ctx,n,x,new_x,0) || m != ctx->sys->view.n_rel){
 		return A4SQP_FALSE;
 	}
 	return a4sqp_hessian_build_lower_from_relations(

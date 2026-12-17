@@ -177,6 +177,7 @@ struct A4SqpCSolve {
 	int has_objective;
 	int callback_error;
 	int view_valid;
+	int trial_jacobian_ready;
 	int fd_probe_failed;
 	enum A4SqpCoreStepStatus terminal_step;
 	int terminal_highs_model_status;
@@ -640,13 +641,14 @@ static int a4sqp_c_view_jacobian(struct A4SqpCSolve *solve, const double *x){
 	return 0;
 }
 
-static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int new_x){
+static int a4sqp_c_view_values(struct A4SqpCSolve *solve, const double *x){
 	struct A4SqpProblemInfo *p = solve->problem;
 	struct A4SqpView *view = &solve->view;
 	int i;
 
 	const int n = p->n, m = p->m;
 	solve->view_valid = 0;
+	solve->trial_jacobian_ready = 0;
 	if(a4sqp_view_prepare(view,n,m,0))return 1;
 	for(i = 0; i < n; ++i){
 		double scale = p->x_scale ? p->x_scale[i] : 1.0;
@@ -669,7 +671,7 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 	}
 	if(solve->has_objective){
 		double obj = 0.0;
-		if(!p->eval_f(n,(double *)x,new_x,&obj,solve->user_data)){
+		if(!p->eval_f(n,(double *)x,A4SQP_TRUE,&obj,solve->user_data)){
 			++view->obj_calc_errors;
 			solve->callback_error = 1;
 			return 0;
@@ -685,35 +687,11 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 			solve->callback_error = 1;
 			return 0;
 		}
-		/* Callbacks share the trial point. ASCEND builds the relation and
-		 * derivative view on the first request at x. */
-		new_x = A4SQP_FALSE;
-		if(n > 0){
-			if(!p->eval_grad_f(n,(double *)x,A4SQP_FALSE,view->obj_gradient,solve->user_data)){
-				++view->obj_derivative_errors;
-				solve->callback_error = 1;
-				return 0;
-			}
-			for(i = 0; i < n; ++i){
-				if(!isfinite(view->obj_gradient[i])){
-					++view->obj_derivative_errors;
-					solve->callback_error = 1;
-					return 0;
-				}
-				view->obj_gradient[i] *= p->obj_scaling;
-				view->scaled_obj_gradient[i] = view->obj_gradient[i] * view->var_scale[i];
-				if(!isfinite(view->scaled_obj_gradient[i])){
-					++view->obj_derivative_errors;
-					solve->callback_error = 1;
-					return 0;
-				}
-			}
-		}
 	}else{
 		view->obj_value = 0.0;
 	}
 	if(m > 0){
-		if(!p->eval_g(n,(double *)x,new_x,m,view->rel_residual,solve->user_data)){
+		if(!p->eval_g(n,(double *)x,!solve->has_objective,m,view->rel_residual,solve->user_data)){
 			++view->calc_errors;
 			solve->callback_error = 1;
 			return 0;
@@ -740,23 +718,52 @@ static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, int ne
 			view->scaled_rel_lower[i] = a4sqp_core_is_lower_inf(lower) ? A4SQP_NO_LOWER_BOUND : lower * rscale;
 			view->scaled_rel_upper[i] = a4sqp_core_is_upper_inf(upper) ? A4SQP_NO_UPPER_BOUND : upper * rscale;
 		}
-		if(a4sqp_c_view_jacobian(solve,x))return 1;
+	}
+	return 0;
+}
+
+static int a4sqp_c_view_gradient(struct A4SqpCSolve *solve, const double *x){
+	struct A4SqpProblemInfo *p = solve->problem;
+	struct A4SqpView *view = &solve->view;
+	if(!solve->has_objective || !p->n)return 0;
+	if(!p->eval_grad_f(p->n,(double *)x,A4SQP_FALSE,view->obj_gradient,solve->user_data))return 1;
+	for(int i = 0; i < p->n; ++i){
+		if(!isfinite(view->obj_gradient[i]))return 1;
+		view->obj_gradient[i] *= p->obj_scaling;
+		view->scaled_obj_gradient[i] = view->obj_gradient[i] * view->var_scale[i];
+		if(!isfinite(view->scaled_obj_gradient[i]))return 1;
+	}
+	return 0;
+}
+
+static int a4sqp_c_build_view(struct A4SqpCSolve *solve, const double *x, enum A4SqpViewRequest request){
+	struct A4SqpProblemInfo *p = solve->problem;
+	struct A4SqpView *view = &solve->view;
+	if(request != A4SQP_VIEW_COMPLETE){
+		if(a4sqp_c_view_values(solve,x))return 1;
+		if(solve->callback_error)return 0;
+	}else if(solve->view_valid){
+		return 0;
+	}
+
+	/* Supplied row scales (including ASCEND's presolve scales) are fixed.
+	 * For row norms the merit itself depends on the trial Jacobian. */
+	int rescale = !p->g_scale && !a4sqp_c_streq(p->opt.scaleopt,"NONE");
+	if(request == A4SQP_VIEW_VIOLATION)return 0;
+	if(request == A4SQP_VIEW_TRIAL){
+		if(!p->m || !rescale || a4sqp_c_streq(p->opt.scaleopt,"RELNOM"))return 0;
+	}else if(a4sqp_c_view_gradient(solve,x)){
+		++view->obj_derivative_errors;
+		solve->callback_error = 1;
+		return 0;
+	}
+	if(!solve->trial_jacobian_ready){
+		if(p->m && a4sqp_c_view_jacobian(solve,x))return 1;
 		if(view->derivative_errors)return 0;
+		if(rescale && a4sqp_view_apply_scaling(view,p->opt.scaleopt))return 1;
+		solve->trial_jacobian_ready = 1;
 	}
-	/* Explicit row scaling is authoritative. Explicit variable scaling can
-	 * still be combined with automatic row scaling, because the row 2-norm is
-	 * computed after the variable scale has been applied. ASCEND supplies both
-	 * variable and row presolve scales through SetA4SqpProblemScaling, so this
-	 * condition avoids double-scaling the ASCEND problem view.
-	 */
-	if(
-		p->g_scale == NULL
-		&& !a4sqp_c_streq(p->opt.scaleopt,"NONE")
-		&& a4sqp_view_apply_scaling(view,p->opt.scaleopt)
-	){
-		return 1;
-	}
-	solve->view_valid = 1;
+	solve->view_valid = request != A4SQP_VIEW_TRIAL;
 	return 0;
 }
 
@@ -1506,12 +1513,13 @@ struct A4SqpCLineSearchCtx {
 	struct A4SqpCSolve *solve;
 };
 
-static int a4sqp_c_ls_evaluate(void *ctx, const real64 *x, struct A4SqpView *view){
+static int a4sqp_c_ls_evaluate(void *ctx, const real64 *x, struct A4SqpView *view,
+		enum A4SqpViewRequest request){
 	struct A4SqpCLineSearchCtx *ls = (struct A4SqpCLineSearchCtx *)ctx;
 	if(ls == NULL || ls->solve == NULL || x == NULL || view == NULL || view != &ls->solve->view){
 		return 1;
 	}
-	if(a4sqp_c_build_view(ls->solve,(double *)x,A4SQP_TRUE)){
+	if(a4sqp_c_build_view(ls->solve,x,request)){
 		return 1;
 	}
 	if(ls->solve->callback_error){
@@ -1813,10 +1821,10 @@ static int a4sqp_c_try_stationarity_correction(
 				}
 			}
 			a4sqp_c_project_x_to_bounds(p,x);
-			if(a4sqp_c_build_view(solve,x,A4SQP_TRUE) || solve->callback_error){
+			if(a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL) || solve->callback_error){
 				solve->callback_error = 0;
 				memcpy(x,old_x,(size_t)n * sizeof(*x));
-				(void)a4sqp_c_build_view(solve,x,A4SQP_TRUE);
+				(void)a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL);
 				continue;
 			}
 			a4sqp_c_refresh_stats(solve,p->stats.iterations);
@@ -1850,7 +1858,7 @@ static int a4sqp_c_try_stationarity_correction(
 	}
 	if(!accepted){
 		memcpy(x,old_x,(size_t)n * sizeof(*x));
-		(void)a4sqp_c_build_view(solve,x,A4SQP_TRUE);
+		(void)a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL);
 		a4sqp_c_refresh_stats(solve,p->stats.iterations);
 	}
 
@@ -2024,7 +2032,7 @@ static int a4sqp_c_try_reduced_gradient_polish(
 			x[j] -= alpha * proj[j] * scale;
 		}
 		a4sqp_c_project_x_to_bounds(p,x);
-		if(a4sqp_c_build_view(solve,x,A4SQP_TRUE) || solve->callback_error){
+		if(a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL) || solve->callback_error){
 			solve->callback_error = 0;
 			continue;
 		}
@@ -2061,7 +2069,7 @@ static int a4sqp_c_try_reduced_gradient_polish(
 	}
 	if(!accepted){
 		memcpy(x,old_x,(size_t)n * sizeof(*x));
-		(void)a4sqp_c_build_view(solve,x,A4SQP_TRUE);
+		(void)a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL);
 		a4sqp_c_refresh_stats(solve,p->stats.iterations);
 	}else{
 		++p->stats.reduced_gradient_polish_accepts;
@@ -2276,7 +2284,7 @@ static int a4sqp_c_try_active_bound_release(
 		}
 		memcpy(x,old_x,(size_t)p->n * sizeof(*x));
 		x[col] = target;
-		if(a4sqp_c_build_view(solve,x,A4SQP_TRUE) || solve->callback_error){
+		if(a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL) || solve->callback_error){
 			solve->callback_error = 0;
 			continue;
 		}
@@ -2316,7 +2324,7 @@ static int a4sqp_c_try_active_bound_release(
 	}
 	if(!accepted){
 		memcpy(x,old_x,(size_t)p->n * sizeof(*x));
-		(void)a4sqp_c_build_view(solve,x,A4SQP_TRUE);
+		(void)a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL);
 		a4sqp_c_refresh_stats(solve,p->stats.iterations);
 	}
 	if(p->opt.verbosity > 0){
@@ -2587,15 +2595,16 @@ static int a4sqp_c_try_feasible_restart(struct A4SqpCSolve *solve, double *x){
 			if(!isfinite(candidate[i])) goto cleanup;
 		}
 		a4sqp_c_project_x_to_bounds(p,candidate);
-		if(!a4sqp_c_build_view(solve,candidate,A4SQP_TRUE) && !solve->callback_error
-			&& a4sqp_c_original_max_violation(v) <= p->opt.feas_tol){
+		if(!a4sqp_c_build_view(solve,candidate,A4SQP_VIEW_VIOLATION) && !solve->callback_error
+			&& a4sqp_c_original_max_violation(v) <= p->opt.feas_tol
+			&& !a4sqp_c_build_view(solve,candidate,A4SQP_VIEW_COMPLETE) && !solve->callback_error){
 			memcpy(x,candidate,(size_t)n * sizeof(*x));
 			if(p->opt.verbosity > 0){
 				fprintf(stderr,"A4SQP AUTO restart accepted a feasible point at scaled distance %.6g\n",radius);
 			}
 		}else{
 			solve->callback_error = 0;
-			error = a4sqp_c_build_view(solve,x,A4SQP_TRUE);
+			error = a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL);
 		}
 	}
 cleanup:
@@ -2639,7 +2648,7 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 		max_iter = 16;
 	}
 	a4sqp_c_project_x_to_bounds(p,x);
-	if(a4sqp_c_build_view(solve,x,A4SQP_TRUE)){
+	if(a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL)){
 		return A4SqpInsufficientMemory;
 	}
 	if(solve->callback_error){
@@ -2739,7 +2748,7 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 			solve->restored_stationary_start = restoration_status == 0;
 			if(restoration_status < 0){
 				/* The callback failed to rebuild the original view. */
-				if(a4sqp_c_build_view(solve,x,A4SQP_TRUE)) return A4SqpInsufficientMemory;
+				if(a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL)) return A4SqpInsufficientMemory;
 				if(solve->callback_error) return A4SqpInvalidNumberDetected;
 			}
 		}
