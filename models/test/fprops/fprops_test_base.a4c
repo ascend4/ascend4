@@ -159,6 +159,13 @@ METHOD self_test;
 END self_test;
 END stream_state_test_co2;
 
+(* Direct calls to the pressure and stream Jacobians from test_fprops.c. *)
+MODEL co2_jacobians REFINES stream_state_test_co2;
+	rho IS_A mass_density;
+	p_check IS_A pressure;
+	calc_p: fprops_p_Trho(T, rho : INPUT; p_check : OUTPUT; cd : DATA);
+END co2_jacobians;
+
 
 MODEL stream_state_test_toluene REFINES stream_state;
 	cd.component :== 'toluene';	

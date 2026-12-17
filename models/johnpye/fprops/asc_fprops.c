@@ -54,6 +54,7 @@
 #include "fprops.h"
 #include "sat.h"
 #include "solve_ph.h"
+#include "derivs.h"
 #include "thcond.h"
 #include "visc.h"
 #include "eqm.h"
@@ -580,9 +581,9 @@ ASC_EXPORT int fprops_register(){
 	CALCFN(fprops_mu_T_incomp,1,1);
 	CALCFN(fprops_lam_T_incomp,1,1);
 	CALCFN(fprops_cp_T_incomp,1,1);
-	CALCFN(fprops_phsx_vT,2,4);
-	CALCFN(fprops_Tvsx_ph,2,4);
-	CALCFN(fprops_Tvsx_h_incomp,2,4);
+	CALCFNDERIV(fprops_phsx_vT,2,4);
+	CALCFNDERIV(fprops_Tvsx_ph,2,4);
+	CALCFNDERIV(fprops_Tvsx_h_incomp,1,4);
 	result += CreateUserFunctionBlackBox("fprops_rxn_h_TPn"
 		, asc_fprops_rxn_prepare
 		, fprops_rxn_h_TPn_calc
@@ -1366,19 +1367,19 @@ int fprops_p_Trho_calc(struct BBoxInterp *bbox,
 ){
 	CALCPREPARE(2,1);
 
-	/* first input is temperature, second is density */
-	if(bbox->task == bb_func_eval){
-		FluidState2 S = fprops_set_Trho(inputs[0],inputs[1], FLUID, &err);
-		outputs[0] = fprops_p(S, &err);
-	}else{
-		//MSG("JACOBIAN CALCULATION FOR P!\n");
-		FluidState2 S = fprops_set_Trho(inputs[0],inputs[1], FLUID, &err);
-		jacobian[0*1+0] = fprops_dpdT_rho(S, &err);
-		jacobian[0*1+1] = fprops_dpdrho_T(S, &err);
+	if(bbox->task == bb_deriv_eval){
+		if(!jacobian)return -7;
+		if(!(inputs[1] > 0))return -8;
+		double J[8], v = 1./inputs[1];
+		if(fprops_phsx_vT_jacobian(FLUID,v,inputs[0],J))return ASC_BBOX_DERIV_FD;
+		jacobian[0] = J[1];
+		jacobian[1] = -v*v*J[0];
+		return 0;
 	}
-
-	/* no need to worry about error states etc. */
-	return 0;
+	FluidState2 S = fprops_set_Trho(inputs[0],inputs[1], FLUID, &err);
+	if(err)return err;
+	outputs[0] = fprops_p(S, &err);
+	return err;
 }
 
 
@@ -1684,6 +1685,11 @@ int fprops_phsx_vT_calc(struct BBoxInterp *bbox,
 		double *jacobian
 ){
 	CALCPREPARE(2,4);
+	if(bbox->task == bb_deriv_eval){
+		if(!jacobian)return -7;
+		if(outputs[3] != 0 && outputs[3] != 1)return ASC_BBOX_DERIV_FD;
+		return fprops_phsx_vT_jacobian(FLUID,inputs[0],inputs[1],jacobian) ? ASC_BBOX_DERIV_FD : 0;
+	}
 
 	/*
 		TODO unclear why we don't put this code into the main fprops.c routines...?
@@ -1691,12 +1697,14 @@ int fprops_phsx_vT_calc(struct BBoxInterp *bbox,
 		by making direct calls to s_fn and h_fn. FIXME A better solution would be to move 
 		all of this code into solve_ph.c or similar.
 	*/
+	if(!(inputs[0] > 0) || !(inputs[1] > 0))return -8;
 	double rho = 1./inputs[0];
 	double T = inputs[1];
 	double p_sat, rho_f, rho_g;
 
 	if(T < TCRIT(FLUID)){
 		fprops_sat_T(T, &p_sat, &rho_f, &rho_g, FLUID, &err);
+		if(err)return err;
 
 		if(rho < rho_f && rho > rho_g){
 			/* saturated */
@@ -1721,7 +1729,7 @@ int fprops_phsx_vT_calc(struct BBoxInterp *bbox,
 	outputs[1] = FLUID->h_fn(FSU_TRHO(T,rho), FLUID->data, &err);
 	outputs[2] = FLUID->s_fn(FSU_TRHO(T,rho), FLUID->data, &err);
 	outputs[3] = rho < RHOCRIT(FLUID) ? 1 : 0;
-	return 0;
+	return err;
 }
 
 
@@ -1754,6 +1762,11 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 		double *jacobian
 ){
 	CALCPREPARE(2,4);
+	if(bbox->task == bb_deriv_eval){
+		if(!jacobian)return -7;
+		if(outputs[3] != 0 && outputs[3] != 1)return ASC_BBOX_DERIV_FD;
+		return fprops_Tvsx_ph_jacobian(FLUID,outputs[0],outputs[1],jacobian) ? ASC_BBOX_DERIV_FD : 0;
+	}
 
 	/* ASCEND caches all four outputs together after a successful call. */
 	double p = inputs[0], h = inputs[1], T, v, s, x;
@@ -1866,6 +1879,14 @@ int fprops_Tvsx_h_incomp_calc(struct BBoxInterp *bbox,
 		double *jacobian
 ){
 	CALCPREPARE(1,4);
+	if(bbox->task == bb_deriv_eval){
+		if(!jacobian)return -7;
+		double J[8];
+		if(FLUID->type != FPROPS_INCOMP || fprops_Tvsx_ph_jacobian(FLUID,outputs[0],outputs[1],J))
+			return ASC_BBOX_DERIV_FD;
+		for(int i = 0; i < 4; ++i)jacobian[i] = J[2*i+1];
+		return 0;
+	}
 
 	if(FLUID->type != FPROPS_INCOMP){
 		ERRMSGP("Invalid fluid type (type %u)",FLUID->type);

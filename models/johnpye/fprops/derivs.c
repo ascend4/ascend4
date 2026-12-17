@@ -28,6 +28,7 @@ approach as well.
 */
 
 #include "derivs.h"
+#include "incomp.h"
 #include "fprops.h"
 #include "sat.h"
 #include "rundata.h"
@@ -84,6 +85,69 @@ struct SatStateData_struct{
 /*------------------------------------------------------------------------------
   EXPORTED FUNCTION(S)
 */
+
+/* Evaluate the single-phase identities used by fprops_non_dZdv_T and
+ * fprops_non_dZdT_v just once for the whole blackbox. The quality flag is
+ * locally constant, except at the switching density or a phase boundary. */
+int fprops_phsx_vT_jacobian(const PureFluid *fluid, double v, double T, double J[8]){
+	if(fluid->type != FPROPS_HELMHOLTZ || !(T > 0) || !(v > 0))return 1;
+	const FluidData *data = fluid->data;
+	double rho = 1./v;
+	if(!isfinite(rho) || fabs(rho-data->rho_c) <= 1e-6*data->rho_c)return 1;
+	FpropsError err = FPROPS_NO_ERROR;
+	if(T < data->T_c){
+		if(T <= data->T_t)return 1;
+		double ps, rf, rg;
+		fprops_sat_T(T,&ps,&rf,&rg,fluid,&err);
+		if(err || !(rho < rg*(1-1e-6) || rho > rf*(1+1e-6)))return 1;
+	}
+	FluidStateUnion state = {.Trho={T,rho}};
+	double p = fluid->p_fn(state,data,&err);
+	double p_T = p*fluid->alphap_fn(state,data,&err);
+	double p_v = -p*fluid->betap_fn(state,data,&err);
+	double cv = fluid->cv_fn(state,data,&err);
+	if(err || !(p_v < 0) || !(cv > 0))return 1;
+	J[0] = p_v;
+	J[1] = p_T;
+	J[2] = T*p_T + v*p_v;
+	J[3] = cv + v*p_T;
+	J[4] = p_T;
+	J[5] = cv/T;
+	J[6] = J[7] = 0;
+	for(int i = 0; i < 8; ++i)if(!isfinite(J[i]))return 1;
+	return 0;
+}
+
+int fprops_Tvsx_ph_jacobian(const PureFluid *fluid, double T, double v, double J[8]){
+	if(!(T > 0) || !(v > 0))return 1;
+	if(fluid->type == FPROPS_INCOMP){
+		/* The implemented incompressible h, rho and s depend only on T. */
+		FpropsError err = FPROPS_NO_ERROR;
+		FluidStateUnion state = {.Tp={T,1e5}};
+		double cp = fluid->cp_fn(state,fluid->data,&err);
+		double drho = incomp_drho_dT(state,fluid->data,&err);
+		if(err || !(cp > 0) || !isfinite(cp))return 1;
+		J[0] = J[2] = J[4] = 0;
+		J[1] = 1./cp;
+		J[3] = -v*v*drho/cp;
+	}else{
+		double A[8];
+		if(fprops_phsx_vT_jacobian(fluid,v,T,A))return 1;
+		/* Invert d(p,h)/d(v,T). The determinant simplifies to
+		 * p_v*cv - T*p_T^2, avoiding cancellation of v*p_v*p_T. */
+		double det = A[0]*T*A[5] - T*A[1]*A[1];
+		if(!isfinite(det) || !(det < 0))return 1;
+		J[0] = -A[2]/det;
+		J[1] = A[0]/det;
+		J[2] = A[3]/det;
+		J[3] = -A[1]/det;
+		J[4] = -v/T; /* T ds = dh - v dp */
+	}
+	J[5] = 1./T;
+	J[6] = J[7] = 0;
+	for(int i = 0; i < 8; ++i)if(!isfinite(J[i]))return 1;
+	return 0;
+}
 
 /**
 	Calculates the derivative 
