@@ -396,7 +396,9 @@ ASC_DLLSPEC int CreateUserFunctionMethod(CONST char *name
 /**<
  *  Adds an external method call to the ASCEND system.
  *  The name of the function is looked up.  If it already exists, the
- *  information will be updated.  If the name was not found in the
+ *  method will be updated and its previous destroy callback invoked if
+ *  the user data changed. A name belonging to a different function type
+ *  is rejected. If the name was not found in the
  *  external function library, then an external function node will be
  *  created and added to the external function library.  We make a
  *  *copy* of the help string if it is provided.  We also make a copy

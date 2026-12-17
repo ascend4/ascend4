@@ -128,7 +128,8 @@ int importhandler_import(struct ImportHandler *handler, struct FilePath *fp
 */
 
 /** Function to add a new import handler to the list that will be tried during an IMPORT 
-	@param handler Handler struct to be added to the list 
+	@param handler Heap-allocated descriptor. On success the library owns
+	       it, including when an already registered handler is loaded again.
 	@return 0 on success
 */
 ASC_DLLSPEC int importhandler_add(struct ImportHandler *handler);

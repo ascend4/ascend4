@@ -44,6 +44,9 @@
 #include <ascend/compiler/when_util.h>
 
 #include <ascend/compiler/initialize.h>
+#include <ascend/compiler/extfunc.h>
+#include <ascend/compiler/importhandler.h>
+#include <ascend/compiler/packages.h>
 
 #include <test/common.h>
 #include <test/assertimpl.h>
@@ -156,6 +159,54 @@ static void test_init(void){
 	Asc_CompilerDestroy();
 }
 
+
+/* Exercise the ownership rules without requiring Python or a GUI. */
+static int method_releases, handler_releases;
+
+static int release_method(void *data){
+	CU_ASSERT(data != NULL);
+	CU_ASSERT(handler_releases == 0);
+	++method_releases;
+	return 0;
+}
+
+static int release_handler(struct ImportHandler *handler){
+	CU_ASSERT(method_releases == 2);
+	++handler_releases;
+	return 0;
+}
+
+static char *script_filename(const char *name){
+	return ASC_STRDUP("basemodel.a4l");
+}
+
+static int import_script(const struct FilePath *path, const char *init, const char *name){
+	return 0;
+}
+
+static void test_import_lifetime(void){
+	unsigned long before = ascmeminuse();
+	int first = 1, second = 2;
+	method_releases = handler_releases = 0;
+	CU_ASSERT_FATAL(0 == Asc_CompilerInit(1));
+	Asc_PutEnv(ASC_ENV_LIBRARY "=models");
+	struct ImportHandler *handler = ASC_NEW_CLEAR(struct ImportHandler);
+	handler->name = "test_script";
+	handler->filenamefn = script_filename;
+	handler->importfn = import_script;
+	handler->destroyfn = release_handler;
+	CU_ASSERT(0 == importhandler_add(handler));
+	CU_ASSERT(0 == package_load("test_script",NULL)); /* no unloadfn */
+	CU_ASSERT(0 == importhandler_setsharedpointer("test_context",&first));
+	CU_ASSERT(0 == CreateUserFunctionMethod("test_method",NULL,1,"test",&first,release_method));
+	CU_ASSERT(0 == CreateUserFunctionMethod("test_method",NULL,1,NULL,&second,release_method));
+	CU_ASSERT(method_releases == 1);
+	Asc_CompilerDestroy();
+	CU_ASSERT(method_releases == 2);
+	CU_ASSERT(handler_releases == 1);
+	CU_ASSERT(NULL == importhandler_getsharedpointer("test_context"));
+	CU_ASSERT(ascmeminuse() == before);
+}
 
 static void test_fund_types(void){
 	Asc_CompilerInit(1);
@@ -1311,6 +1362,7 @@ static void test_units_ladder_error_rejects_model(void){check_units_ladder_error
 
 #define TESTS(T) \
 	T(init) \
+	T(import_lifetime) \
 	T(fund_types) \
 	T(parse_string_module) \
 	T(instantiate_string) \

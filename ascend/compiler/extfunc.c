@@ -65,12 +65,12 @@ int CreateUserFunctionBlackBox(CONST char *name,
 ){
   struct ExternalFunc *efunc;
   int isNew = 0;
-  if(name == NULL){
+  if(!name || !g_ExternalFuncLibrary){
     return 1;
   }
   efunc = LookupExtFunc(name);
   if(efunc != NULL){
-  /* CONSOLE_DEBUG("Found efunc at %p",efunc); */
+    if(efunc->etype != efunc_BlackBox)return 1;
   /* name has already been seen, so now fill in the details */
     isNew = 0;
   }else{
@@ -334,23 +334,21 @@ int CreateUserFunctionMethod(CONST char *name
   		   ,ExtMethodDestroyFn *destroyfn
 ){
   struct ExternalFunc *efunc;
-  int isNew = 1;
-  if (name == NULL) {
+  struct MethodExternalFunc previous = {0};
+  int isNew;
+  if (!name || !g_ExternalFuncLibrary) {
     return 1;
   }
   efunc = LookupExtFunc(name);
-  if (efunc != NULL) {
-    isNew = 0;
-   /* name was pre-loaded -- just update the info. This may cause user
-      insanity if it wasn't a reload of the same thing. */
+  isNew = efunc == NULL;
+  if (!isNew) {
+    if (efunc->etype != efunc_Method) return 1;
+    previous = efunc->u.method;
   } else {
-    isNew = 1;
     efunc = ASC_NEW(struct ExternalFunc);
     asc_assert(efunc!=NULL);
     efunc->help = NULL;
     efunc->name = ASC_STRDUP(SCP(AddSymbol(name)));
-  /* add or find name in symbol table, and copy because  */
-  /* the main symtab owns the string */
   }
   efunc->etype = efunc_Method;
   efunc->n_inputs = n_args;
@@ -361,15 +359,15 @@ int CreateUserFunctionMethod(CONST char *name
   efunc->u.method.destroyfn = destroyfn;
   asc_assert(efunc->u.method.user_data==NULL || efunc->u.method.destroyfn!=NULL);
 
-  if (help) {
-    if (efunc->help) { ascfree((char *)efunc->help); }
-    efunc->help = ASC_STRDUP(help);
-  } else {
-    efunc->help = NULL;
-  }
+  const char *old_help = efunc->help;
+  efunc->help = help ? ASC_STRDUP(help) : NULL;
+  if (old_help) ascfree((char *)old_help);
 
-  if (isNew ) {
+  if (isNew) {
     (void)AddExternalFunc(efunc,1);
+  } else if (previous.destroyfn && previous.user_data != user_data) {
+    /* Publish the replacement before releasing the old callable. */
+    previous.destroyfn(previous.user_data);
   }
   return 0;
 }
@@ -469,7 +467,7 @@ int AddExternalFunc(struct ExternalFunc *efunc, int force){
 struct ExternalFunc *LookupExtFunc(CONST char *funcname)
 {
   struct ExternalFunc *found;
-  if (!funcname) {
+  if (!funcname || !g_ExternalFuncLibrary) {
     return NULL;
   }
   found = (struct ExternalFunc *)
@@ -506,10 +504,12 @@ void ExternalFuncDestroyFunc(void *efunc)
 
 void DestroyExtFuncLibrary(void)
 {
-  TableApplyAll(g_ExternalFuncLibrary,
-                (TableIteratorOne)ExternalFuncDestroyFunc);
-  DestroyTable(g_ExternalFuncLibrary,0);
+  struct Table *library = g_ExternalFuncLibrary;
+  if (!library) return;
+  /* A method destructor can run arbitrary Python finalizers. */
   g_ExternalFuncLibrary = NULL;
+  TableApplyAll(library, (TableIteratorOne)ExternalFuncDestroyFunc);
+  DestroyTable(library,0);
 }
 
 static
