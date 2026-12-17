@@ -2272,13 +2272,17 @@ static void test_a4sqp_blackbox_modes(void){
 	struct A4SqpSystem *a4 = slv_get_client_token(sys);
 	slv_parameters_t p;
 	slv_get_parameters(sys,&p);
+	enum {FALLBACK, EXACT, REJECT};
 	const struct {
 		const char *method, *mode;
-		int pre, rows;
+		int pre, rows, result;
 		double objective;
 	} cases[] = {
-		{"upstream", "AUTO",             1, 0,  0},
-		{"excluded", "AUTO",             0, 0, 25}
+		{"on_load",  "AUTO",             0, 1, FALLBACK, 0},
+		{"on_load",  "EXACT_OBJ",        0, 1, EXACT,    0},
+		{"on_load",  "EXACT_LAGRANGIAN", 0, 1, REJECT,   0},
+		{"upstream", "AUTO",             1, 0, EXACT,    0},
+		{"excluded", "AUTO",             0, 0, EXACT,   25}
 	};
 	for(unsigned k = 0; k < sizeof(cases)/sizeof(cases[0]); ++k){
 		CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol(cases[k].method)),"modes",
@@ -2289,8 +2293,25 @@ static void test_a4sqp_blackbox_modes(void){
 		CU_ASSERT_FATAL(slv_presolve(sys) == 0);
 		CU_ASSERT_EQUAL(a4->decomp.npre,cases[k].pre);
 		CU_ASSERT_EQUAL(a4->view.n_rel,cases[k].rows);
-		CU_ASSERT(slv_solve(sys) == 0 && a4->status.converged);
+		struct a4sqp_progress_capture progress = {0};
+		slv_set_progress_callback(a4sqp_capture_progress,&progress);
+		int error = slv_solve(sys);
+		slv_clear_progress_callback();
+		if(cases[k].result == REJECT){
+			CU_ASSERT(error && !a4->status.ok && !a4->status.converged);
+			continue;
+		}
+		CU_ASSERT(!error && a4->status.converged);
+		CU_ASSERT_STRING_EQUAL(SLV_PARAM_CHAR(&a4->params,A4SQP_PARAM_HESS_MODE),cases[k].mode);
 		CU_ASSERT_DOUBLE_EQUAL(a4->view.obj_value,cases[k].objective,1e-9);
+		if(cases[k].result == FALLBACK){
+			CU_ASSERT_EQUAL(a4->hessian_nnz,0);
+			CU_ASSERT_PTR_NOT_NULL(strstr(progress.buffer,"AUTO selected BFGS"));
+			CU_ASSERT_PTR_NOT_NULL(strstr(progress.buffer,"blackbox 'calc[1]'"));
+		}else{
+			CU_ASSERT(a4->hessian_nnz > 0);
+			CU_ASSERT_PTR_NULL(strstr(progress.buffer,"AUTO selected BFGS"));
+		}
 	}
 	system_destroy(sys);
 	system_free_reused_mem();

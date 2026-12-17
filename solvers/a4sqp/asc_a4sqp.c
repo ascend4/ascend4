@@ -30,6 +30,7 @@
 #include <ascend/general/ascMalloc.h>
 #include <ascend/general/ltmatrix.h>
 #include <ascend/general/mem.h>
+#include <ascend/solver/solver.h>
 #include <ascend/system/relman.h>
 #include <ascend/system/lsq.h>
 #include <ascend/system/slv_common.h>
@@ -430,6 +431,28 @@ static A4SqpBool asc_a4sqp_eval_jac_g(
 	return A4SQP_TRUE;
 }
 
+/* The native Hessian callback builds reverse AD tapes for token relations.
+ * A blackbox Jacobian suffices for SQP, but cannot supply such a tape. */
+static const struct relation *asc_a4sqp_hessian_relation(struct rel_relation *rel){
+	enum Expr_enum type;
+	const struct relation *r = GetInstanceRelation(rel_instance(rel),&type);
+	if(!r || type != e_token || NumberVariables(r) != (unsigned long)rel_n_incidences(rel))return NULL;
+	return r;
+}
+
+/* Check only the rows that can contribute to the requested Hessian, after
+ * PRE. Leaving eval_h unset makes the C interface resolve AUTO to BFGS. */
+static struct rel_relation *asc_a4sqp_unsupported_hessian(const struct A4SqpView *view, const char *mode){
+	if(!asc_a4sqp_hessian_relation(view->obj))return view->obj;
+	if(strcmp(mode,"EXACT_OBJ") != 0){
+		for(int32 i = 0; i < view->n_rel; ++i){
+			struct rel_relation *rel = view->rels[i];
+			if(rel_n_incidences(rel) > 0 && !asc_a4sqp_hessian_relation(rel))return rel;
+		}
+	}
+	return NULL;
+}
+
 static int asc_a4sqp_eval_relation_hessian_entries(
 	void *vctx,
 	int32 relation_index,
@@ -470,9 +493,8 @@ static int asc_a4sqp_eval_relation_hessian_entries(
 	if(incidence == NULL){
 		return 1;
 	}
-	enum Expr_enum type;
-	const struct relation *r = GetInstanceRelation(rel_instance(rel),&type);
-	if(!r || type != e_token || NumberVariables(r) != (unsigned long)len)return 1;
+	const struct relation *r = asc_a4sqp_hessian_relation(rel);
+	if(!r)return 1;
 	/* Reuse a single reverse AD tape within this relation evaluation.
 	 * Try compressed products before falling back to lower-triangle rows. */
 	enum safe_err serr = safe_ok;
@@ -1536,8 +1558,33 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 		}
 	}
 
-	sys->hessian_nnz = asc_a4sqp_hessian_pattern(sys,
-		SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_HESS_MODE),&ctx.hessian_positions);
+	const char *mode = SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_HESS_MODE);
+	int use_hessian = sys->view.obj && strncmp(mode,"BFGS",4) != 0;
+	if(use_hessian){
+		struct rel_relation *unsupported = asc_a4sqp_unsupported_hessian(&sys->view,mode);
+		if(unsupported){
+			char *name = rel_make_name(server,unsupported);
+			if(strcmp(mode,"AUTO") != 0){
+				ERROR_REPORTER_NOLINE(ASC_USER_ERROR,
+					"A4SQP %s requires second derivatives of '%s', which are unavailable.",
+					mode,name ? name : "?");
+				ASC_FREE(name);
+				sys->status.ok = sys->status.ready_to_solve = FALSE;
+				return 1;
+			}
+			char message[256];
+			snprintf(message,sizeof(message),"A4SQP AUTO selected BFGS because second derivatives are unavailable for %s '%s'.",
+				GetInstanceRelationType(rel_instance(unsupported)) == e_blackbox ? "blackbox" : "relation",
+				name ? name : "?");
+			ASC_FREE(name);
+			ERROR_REPORTER_NOLINE(ASC_USER_NOTE,"%s",message);
+			if(SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_PROGRESS_CALLBACKS)){
+				slv_report_progress(A4SQP_SOLVER_NAME,message);
+			}
+			use_hessian = 0;
+		}
+	}
+	if(use_hessian)sys->hessian_nnz = asc_a4sqp_hessian_pattern(sys,mode,&ctx.hessian_positions);
 	if(sys->hessian_nnz < 0){
 		sys->status.ok = FALSE;
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP cannot prepare Hessian storage for %d variables.",sys->view.n_var);
@@ -1565,7 +1612,7 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 		sys->view.n_rel > 0 ? asc_a4sqp_eval_g : NULL,
 		sys->view.obj != NULL ? asc_a4sqp_eval_grad_f : NULL,
 		sys->view.n_rel > 0 ? asc_a4sqp_eval_jac_g : NULL,
-		sys->view.obj != NULL ? asc_a4sqp_eval_h : NULL
+		use_hessian ? asc_a4sqp_eval_h : NULL
 	);
 	if(problem == NULL){
 		sys->status.ok = FALSE;

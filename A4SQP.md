@@ -508,9 +508,17 @@ update, it keeps the identity scale and applies the Lagrangian BFGS update.
 
 The following modes can use an exact Hessian callback.
 
-- `EXACT_OBJ` for objective curvature;
-- `EXACT_LAGRANGIAN` for Lagrangian curvature;
-- `AUTO` for conservative promotion when an exact Hessian callback exists.
+- `EXACT_OBJ` uses objective curvature.
+- `EXACT_LAGRANGIAN` uses objective and constraint curvature.
+- `AUTO` selects `EXACT_LAGRANGIAN` when available and BFGS otherwise.
+
+For native ASCEND models, `OPTION hessian 'AUTO';` checks the objective and
+the active, included constraints left after PRE. A retained blackbox has
+no second derivative support in ASCEND. A4SQP names the first such row in
+an informational message and uses BFGS for that solve. An explicit
+`EXACT_LAGRANGIAN` request fails with a diagnostic in this case.
+`EXACT_OBJ` remains available with blackbox constraints when the objective
+supports exact derivatives. The default remains BFGS.
 
 HiGHS requires a convex QP, so exact Hessians are regularized to a
 positive-semidefinite step model before QP assembly.
@@ -750,14 +758,30 @@ SQP retains the objective, all included active inequalities and all
 equations downstream of design choices, including reporting equations.
 The reduced view omits PRE rows and columns from trial points and
 derivative matrices. It bypasses the native least-squares shortcut, which
-uses the full variable list. Blackbox rows in OPT still require derivative
-support from the ASCEND adapter. The standalone C and CUTEst/SIFDecode
+uses the full variable list. The standalone C and CUTEst/SIFDecode
 solve paths have no PRE step.
+
+## Native blackbox derivatives
+
+A blackbox in OPT supplies first derivatives through its Jacobian callback
+or through ASCEND's one-sided finite differences. The initial step is
+`1e-6 * max(abs(input), abs(nominal))`, with unit scale when both are zero.
+ASCEND prefers a full step within the variable bounds and tries the
+opposite direction if the property call fails. It divides by the actual
+floating-point displacement. A failed derivative evaluation is reported
+if neither direction works.
+
+All output rows of one external call share a value vector and Jacobian at
+the same input point, subject to the external function's input tolerance.
+A new value invalidates the Jacobian. Failed or nonfinite results are
+never reused. A derivative failure leaves the valid base value available
+for another attempt.
 
 Run the focused tests with
 
 ```sh
-./a4 cutest solver_a4sqp.a4sqp_decomp solver_a4sqp.a4sqp_decomp_blackbox
+./a4 cutest solver_a4sqp.a4sqp_decomp solver_a4sqp.a4sqp_decomp_blackbox \
+    solver_a4sqp.a4sqp_blackbox_modes compiler_blackbox.cache_retry solver_fprops.property_cache_retry
 ```
 
 ## Presolve/Postsolve Pin
