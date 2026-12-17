@@ -209,9 +209,9 @@ static int BlackBoxUpdateJacobian(struct relation *r, struct BlackBoxCache *comm
 	if(common->jacobianValid)return 0;
 	ExtBBoxFunc *deriv = GetDerivFunc(common->efunc);
 	enum Request_type task = common->interp.task;
-	int error;
-	memcpy(common->inputsJac,common->inputs,common->inputsLen * sizeof(double));
+	int error = ASC_BBOX_DERIV_FD;
 	if(deriv){
+		memcpy(common->inputsJac,common->inputs,common->inputsLen * sizeof(double));
 		/* Some callbacks use outputs as a seed or overwrite them. */
 		memcpy(common->outputsJac,common->outputs,common->outputsLen * sizeof(double));
 		if(BlackBoxNeedsCurrentOutputSeed(common->efunc)){
@@ -220,7 +220,10 @@ static int BlackBoxUpdateJacobian(struct relation *r, struct BlackBoxCache *comm
 		common->interp.task = bb_deriv_eval;
 		error = deriv(&common->interp,common->inputsLen,common->outputsLen,
 			common->inputsJac,common->outputsJac,common->jacobian);
-	}else{
+	}
+	if(error == ASC_BBOX_DERIV_FD){
+		/* A callback requesting differences may have used the scratch inputs. */
+		memcpy(common->inputsJac,common->inputs,common->inputsLen * sizeof(double));
 		common->interp.task = bb_func_eval;
 		error = blackbox_fdiff(r,common);
 	}

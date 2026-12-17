@@ -248,6 +248,10 @@ static int test_derivatives(struct BBoxInterp *interp, int n, int m, double *x, 
 	++derivative_calls;
 	y[1] = -1000; /* This must not change another row's cached value. */
 	if(x[0] == 3.0)return 1;
+	if(x[0] == 5e7){
+		x[1] = -4; /* fallback must start with the cached inputs */
+		return ASC_BBOX_DERIV_FD;
+	}
 	memset(jac,0,n*m*sizeof(double));
 	jac[0] = 2e-4;
 	jac[4] = 2*x[1];
@@ -313,7 +317,6 @@ static void test_cache_retry(void){
 
 	/* Exercise the numerical fallback at a hidden domain boundary (x[1]),
 	 * a small input scale (x[2]) and a declared upper bound (x[3]). */
-	local.u.black.deriv = NULL;
 	SetRealAtomValue(x,5e7,0);
 	SetRealAtomValue(InstanceChild(xs,2),1e-5,0);
 	SetRealAtomValue(ChildByChar(InstanceChild(xs,2),AddSymbol("nominal")),1e-5,0);
@@ -327,7 +330,9 @@ static void test_cache_retry(void){
 	CU_ASSERT_EQUAL(RelationCalcResidGradRev(r2,&res,grad),0);
 	CU_ASSERT_EQUAL(value_calls,5);
 
+	CU_ASSERT_EQUAL(derivative_calls,6);
 	/* The lower bound now rules out the only usable direction. */
+	local.u.black.deriv = NULL;
 	SetRealAtomValue(ChildByChar(x,AddSymbol("lower_bound")),5e7,0);
 	SetRealAtomValue(InstanceChild(xs,2),2e-5,0);
 	CU_ASSERT_EQUAL(RelationCalcResidGradRevSafe(r1,&res,grad),safe_problem);
