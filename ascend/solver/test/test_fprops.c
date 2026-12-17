@@ -388,6 +388,43 @@ static void load_fprops_model(const char *modelfile, const char *modelname, SlvR
 	}
 }
 
+static void test_property_cache_retry(void){
+	static const struct {
+		const char *model, *function;
+		int n;
+		double p, h;
+	} cases[] = {
+		{"stream_state_test_co2", "fprops_Tvsx_ph", 2, 1e6, 350000.0},
+		{"stream_state_test_sodium_h", "fprops_Tvsx_ph", 2, 5e5, 1020000.0},
+		{"stream_state_test_sodium_h", "fprops_Tvsx_h_incomp", 1, 0, 1020000.0}
+	};
+	for(unsigned i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i){
+		SlvReqC S;
+		load_fprops_model("test/fprops/fprops_test_base.a4c",cases[i].model,&S);
+		struct Instance *root = GetSimulationRoot(S.siminst);
+		struct BlackBoxCache *cache = find_blackbox_cache_for_output(child_by_name(root,"T"),cases[i].function);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(cache);
+		ExtBBoxFunc *value = cache->efunc->u.black.value;
+		int n = cache->inputsLen;
+		CU_ASSERT_FATAL(n == cases[i].n && cache->outputsLen == 4);
+		double inputs[2] = {cases[i].p,0};
+		inputs[n-1] = cases[i].h;
+		double original[4], outputs[4];
+		cache->interp.task = bb_func_eval;
+		/* Call the function directly so the compiler cache can't hide a
+		 * stale result in the property callback itself. */
+		CU_ASSERT_EQUAL(value(&cache->interp,n,4,inputs,original,NULL),0);
+		inputs[n-1] = -1e8;
+		for(int k = 0; k < 2; ++k){
+			CU_ASSERT_NOT_EQUAL(value(&cache->interp,n,4,inputs,outputs,NULL),0);
+		}
+		inputs[n-1] = cases[i].h;
+		CU_ASSERT_EQUAL(value(&cache->interp,n,4,inputs,outputs,NULL),0);
+		for(int k = 0; k < 4; ++k)CU_ASSERT_DOUBLE_EQUAL(outputs[k],original[k],1e-8);
+		destroy_test_simulation(&S);
+	}
+}
+
 static void test_nox_air_debug_single_point(double T, int expect_success){
 	static const char *modelfile = "johnpye/fprops/reactive_equil_nox_air_demo.a4c";
 	static const char *modelname = "reactive_equil_nox_air_debug";
@@ -863,6 +900,7 @@ TESTS1(T,X)
 #define X
 #define TESTS(T) \
 	TESTS1(T,X) \
+	X T(property_cache_retry) \
 	X T(nox_air_debug_1100K) \
 	X T(nox_air_debug_lowT_fresh_characterization) \
 	X T(nox_air_debug_reuse_descending_pathology) \

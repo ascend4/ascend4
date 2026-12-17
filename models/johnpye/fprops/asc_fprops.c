@@ -1725,6 +1725,25 @@ int fprops_phsx_vT_calc(struct BBoxInterp *bbox,
 }
 
 
+/* Both incompressible interfaces use the same inversion and error checks. */
+static int incomp_Tvsx(const PureFluid *fluid, double p, double h, double *outputs, FpropsError *err){
+	FluidState2 state = fprops_solve_ph(p,h,fluid,err);
+	if(!*err){
+		double rho = fprops_rho(state,err);
+		double T = fprops_T(state,err);
+		double s = fprops_s(state,err);
+		if(!*err){
+			outputs[0] = T;
+			outputs[1] = 1./rho;
+			outputs[2] = s;
+			outputs[3] = 0;
+			return 0;
+		}
+	}
+	ERRMSGP("Failed to solve (p,h) for %s at h = %g kJ/kg. %s",fluid->name,h/1e3,fprops_error(*err));
+	return 9;
+}
+
 /**
 	Evaluation function for 'fprops_Tvsx_ph'
 	@return 0 on success
@@ -1736,18 +1755,8 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 ){
 	CALCPREPARE(2,4);
 
-	static const PureFluid *last = NULL;
-	static double p,h,T,v,s,x;
-	if(last == FLUID && p == inputs[0] && h == inputs[1]){
-		outputs[0] = T;
-		outputs[1] = v;
-		outputs[2] = s;
-		outputs[3] = x;
-		return 0;
-	}
-
-	p = inputs[0];
-	h = inputs[1];
+	/* ASCEND caches all four outputs together after a successful call. */
+	double p = inputs[0], h = inputs[1], T, v, s, x;
 	switch(FLUID->type){
 	case FPROPS_HELMHOLTZ:
 	case FPROPS_PENGROB:
@@ -1761,6 +1770,7 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 		return 5;
 	}
 			hft = FLUID->h_fn(FSU_TRHO(TTRIP(FLUID),rhoft),FLUID->data,&err);
+			if(err)return 5;
 	if(h < hft){
 				ERRMSGP("Input enthalpy %f kJ/kg is below triple point liquid enthalpy %f kJ/kg"
 			,h/1e3,hft/1e3
@@ -1796,6 +1806,7 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 		
 				double hf = FLUID->h_fn(FSU_TRHO(T_sat, rho_f),FLUID->data,&err);
 				double hg = FLUID->h_fn(FSU_TRHO(T_sat, rho_g),FLUID->data,&err);
+				if(err)return 8;
 
 		if(hf < h && h < hg){
 			/* saturated */
@@ -1803,11 +1814,11 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 			double vg = 1./rho_g;
 					double sf = FLUID->s_fn(FSU_TRHO(T_sat, rho_f),FLUID->data,&err);
 					double sg = FLUID->s_fn(FSU_TRHO(T_sat, rho_g),FLUID->data,&err);
+					if(err)return 8;
 			T = T_sat;
 			x = (h - hf)  /(hg - hf);
 			v = vf + x * (vg-vf);
 			s = sf + x * (sg-sf);
-			last = FLUID;
 			outputs[0] = T;
 			outputs[1] = v;
 			outputs[2] = s;
@@ -1818,17 +1829,15 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 	}
 
 			FluidState2 S = fprops_solve_ph(p,h, FLUID, &err); // prev code was use_guess=0
-			double rho = S.vals.Trho.rho;
-			T = S.vals.Trho.T;
-	if(err){
+			if(err){
 				ERRMSGP("Failed to solve for (p,h): %s",fprops_error(err));
-		return 9;
-	}
-	/* non-saturated */
-	v = 1./rho;
+				return 9;
+			}
+			T = S.vals.Trho.T;
+			v = 1./S.vals.Trho.rho;
 			s = FLUID->s_fn(S.vals, FLUID->data, &err); // straight to EOS, no sat test req.
+			if(err)return 9;
 	x = (v > 1./RHOCRIT(FLUID)) ? 1 : 0;
-	last = FLUID;
 	outputs[0] = T;
 	outputs[1] = v;
 	outputs[2] = s;
@@ -1837,27 +1846,7 @@ int fprops_Tvsx_ph_calc(struct BBoxInterp *bbox,
 	return 0;
 }
 	case FPROPS_INCOMP:
-		{
-			MSG("Solving for p=%f bar, h=%f kJ/kg.",p/1e5, h/1e3);
-			FluidState2 S;
-			S = fprops_solve_ph(p,h,FLUID,&err);
-			double rho = fprops_rho(S,&err);
-			T = fprops_T(S,&err);
-			s = fprops_s(S,&err);
-			v = 1./rho;
-			x = 0;
-			MSG("Got T = %f, rho = %f, s = %f",T,rho,s);
-			if(err){
-				ERRMSGP("Failed to solve (p,h): %s (fluid '%s')",fprops_error(err),FLUID->name);
-				return 9;
-			}
-			last = FLUID;
-			outputs[0] = T;
-			outputs[1] = v;
-			outputs[2] = s;
-			outputs[3] = x;
-			return 0;
-		}
+		return incomp_Tvsx(FLUID,p,h,outputs,&err);
 	default:
 		ERRMSGP("Invalid fluid type (type %u)",FLUID->type);
 		return 10;
@@ -1878,48 +1867,12 @@ int fprops_Tvsx_h_incomp_calc(struct BBoxInterp *bbox,
 ){
 	CALCPREPARE(1,4);
 
-	static const PureFluid *last = NULL;
-	double p = 1e5; // arbitrary!
-	static double h,T,v,s,x;
-	if(last == FLUID && h == inputs[0]){
-		outputs[0] = T;
-		outputs[1] = v;
-		outputs[2] = s;
-		outputs[3] = x;
-		return 0;
-	}
-
-	h = inputs[0];
-
-	MSG("hello!");
-
-	switch(FLUID->type){
-	case FPROPS_INCOMP:
-		{
-			MSG("Solving for p=%f bar, h=%f kJ/kg.",p/1e5, h/1e3);
-			FluidState2 S;
-			S = fprops_solve_ph(p,h,FLUID,&err);
-			double rho = fprops_rho(S,&err);
-			T = fprops_T(S,&err);
-			s = fprops_s(S,&err);
-			v = 1./rho;
-			x = 0;
-			if(err){
-				ERRMSGP("Failed to solve (p,h): %s (fluid '%s')",fprops_error(err),FLUID->name);
-				return 9;
-			}
-			last = FLUID;
-			outputs[0] = T;
-			outputs[1] = v;
-			outputs[2] = s;
-			outputs[3] = x;
-			MSG("...returning T = %f",T);
-			return 0;
-		}
-	default:
+	if(FLUID->type != FPROPS_INCOMP){
 		ERRMSGP("Invalid fluid type (type %u)",FLUID->type);
 		return 10;
 	}
+	/* The incompressible enthalpy model is independent of pressure. */
+	return incomp_Tvsx(FLUID,1e5,inputs[0],outputs,&err);
 }
 
 int fprops_rxn_h_TPn_calc(struct BBoxInterp *bbox,
