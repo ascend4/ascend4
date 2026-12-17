@@ -792,11 +792,19 @@ A new value invalidates the Jacobian. Failed or nonfinite results are
 never reused. A derivative failure leaves the valid base value available
 for another attempt.
 
+A Jacobian callback can return `ASC_BBOX_DERIV_FD` to request finite
+differences at the current point. The FPROPS stream callbacks use this
+when the analytic derivatives are unavailable. The exchanger callback
+also uses it when multiple slices tie for the minimum temperature
+difference. The [regenerative CO₂ benchmark](solvers/a4sqp/benchmarks/README.md#native-regenerative-co₂-cycle)
+compares property calls for both derivative paths and all four decomposition modes.
+
 Run the focused tests with
 
 ```sh
 ./a4 cutest solver_a4sqp.a4sqp_decomp solver_a4sqp.a4sqp_decomp_blackbox solver_a4sqp.a4sqp_post \
-    solver_a4sqp.a4sqp_blackbox_modes compiler_blackbox.cache_retry solver_fprops.property_cache_retry
+    solver_a4sqp.a4sqp_blackbox_modes compiler_blackbox.cache_retry solver_fprops.property_cache_retry \
+    solver_fprops.property_jacobians solver_fprops.heatex_slices
 ```
 
 ## Presolve/Postsolve Pin

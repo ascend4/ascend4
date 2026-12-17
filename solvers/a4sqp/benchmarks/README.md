@@ -188,3 +188,103 @@ the two expanded ACOPP models retained individual rows. Twelve generated
 32-variable models with shuffled incidence order, fixed coefficients
 and mixed nonlinear terms matched in both exact modes over five iterations
 per attempt. These short runs checked derivative recovery and endpoints.
+
+## Native regenerative CO₂ cycle
+
+From a built ASCEND tree with ascpy, QRSlv, A4SQP, extpy, matplotlib and
+the FPROPS external functions available, run the following from the root.
+Use the Python interpreter used to build ascpy.
+
+```sh
+export LD_LIBRARY_PATH="$PWD:$PWD/solvers/a4sqp:$HOME/.local/lib:${LD_LIBRARY_PATH:-}"
+export ASCENDSOLVERS="$PWD/solvers/qrslv:$PWD/solvers/a4sqp"
+export ASCENDLIBRARY="$PWD/models"
+export PYTHONPATH="$PWD/ascxx:$PWD/pygtk:$PWD/models/johnpye/fprops"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLBACKEND=Agg
+python3 solvers/a4sqp/benchmarks/brayton.py
+python3 solvers/a4sqp/benchmarks/brayton.py --decomp OFF
+python3 solvers/a4sqp/benchmarks/brayton.py --decomp QUICK
+python3 solvers/a4sqp/benchmarks/brayton.py --decomp CHECK
+```
+
+The benchmark defaults to `PRE`. A4SQP itself defaults to `OFF`.
+Each case starts from a fresh QRSlv solution at 50 MPa and 10 K
+(48.7779% efficiency). The script checks convergence, efficiency,
+design point and energy balance. Times cover the A4SQP call including
+its presolve and POST checks. Pass `--case pressure` or `--case pinch` to run one case.
+
+| Free specification | Range | PRE rows of 53 | Expected optimum | Efficiency |
+|---|---|---:|---:|---:|
+| Compressor discharge pressure | 10–60 MPa | 5 | 29.895 MPa | 49.7922% |
+| Regenerator minimum approach | 5–50 K | 31 | 5 K | 49.3919% |
+
+The pressure optimum agrees with a separate fixed-pressure QRSlv sweep.
+The pinch optimum is a bound on an efficiency problem without a cost model.
+Both use AUTO with first derivatives and BFGS. The pressure case uses
+start-value scales because the initial pressure changes are 42.6 MPa
+with nominal magnitudes near 0.1 MPa. With default scaling the original
+solve took zero steps despite a nonzero efficiency slope. Scaling alone
+still gave short steps as the penalty for nonlinear infeasibility grew.
+The script enables feasibility corrections and limits penalty growth for
+this case. It requires two consecutive acceptable iterates at 1e-6.
+These settings are local to the benchmark.
+
+### Where the cycle spends its evaluations
+
+These local times are medians of three Python runs per mode with
+`MALLOC_DEBUG=0` and analytical callbacks. The equation counts always
+sum to 53. `QUICK` retains the same problem as `PRE` because of the
+model's finite bounds. See [decomposition details](../DECOMPOSITION.md).
+
+| Case | Mode | PRE | OPT | POST | SQP iterations | Seconds | Stream (p,h) calls | Exchanger profiles |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Pinch | OFF | 0 | 53 | 0 | 22 | 0.399 | 267 | 65 |
+| Pinch | PRE | 31 | 22 | 0 | 22 | 0.269 | 136 | 65 |
+| Pinch | QUICK | 31 | 22 | 0 | 22 | 0.270 | 136 | 65 |
+| Pinch | CHECK | 31 | 8 | 14 | 8 | 0.031 | 8 | 9 |
+| Pressure | OFF | 0 | 53 | 0 | 9 | 4.891 | 5,151 | 678 |
+| Pressure | PRE | 5 | 48 | 0 | 9 | 3.897 | 3,966 | 576 |
+| Pressure | QUICK | 5 | 48 | 0 | 9 | 3.890 | 3,966 | 576 |
+| Pressure | CHECK | 5 | 16 | 32 | 18 | 3.767 | 2,616 | 877 |
+
+For pinch, `CHECK` cut both the iteration count and the number of property
+calculations per iteration. For pressure, the smaller problem took twice
+as many iterations. The increased number of exchanger profiles offset
+much of the reduction in stream evaluations.
+
+Pinch reached strict convergence. Pressure reached the configured
+acceptable tolerance. The `CHECK` pressure result was 29.8944 MPa with
+a 0.0397 W energy imbalance (benchmark limit 0.1 W). At each returned
+`CHECK` design a separate fixed-input QRSlv solve reproduced the
+efficiency within 2e-8 in absolute terms. Re-evaluating all 53 equations
+with cleared caches also reproduced the stored residuals in both cases.
+
+A separate C probe counted calls to the registered value functions after
+clearing the blackbox caches at the QRSlv warm start. The counts include
+PRE and POST and exclude the independent verification. The probe used a
+local workaround for extpy shutdown. The Python benchmark above uses
+the normal extpy module.
+
+For the derivative comparison below, the probe used `PRE` and switched
+both derivative pointers between NULL (compiler finite differences)
+and the analytical callbacks. Both runs used the corrected Helmholtz
+equation of state.
+
+| Case | First derivatives | Iterations | Stream (p,h) calls | Exchanger profiles |
+|---|---|---:|---:|---:|
+| Pinch | Finite differences | 22 | 228 | 226 |
+| Pinch | Analytical | 22 | 136 | 65 |
+| Pressure | Finite differences | 11 | 12,237 | 3,611 |
+| Pressure | Analytical | 9 | 3,966 | 576 |
+
+Each analytical pinch Jacobian reuses the two limiting fluid states.
+In the pinch case, 23 Jacobians saved 23 × 7 whole profiles at the same
+iteration count. In the pressure case the line search and iteration
+count also changed. Counts are for this run and exclude the cheaper
+derivative calls. A stream call can supply four residual rows.
+
+The stream derivatives cover smooth single-phase Helmholtz states and
+the incompressible enthalpy model. Unsupported states, including the
+two-phase region, request bounded numerical differences. A tied minimum
+also uses differences, which may give a directional slope at a kink.
+The callbacks provide no second derivatives.

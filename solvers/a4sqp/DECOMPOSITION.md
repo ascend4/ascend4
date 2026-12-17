@@ -127,3 +127,40 @@ The [ASCEND port](../../models/test/a4sqp/dembo7.a4c) defines a score
 equal to throughput and bounds that variable between 50 and 250.
 This adds a variable and an equality. Compare the original objective
 and feasibility at a common point when checking a translation.
+
+## Transferring a bound to OPT
+
+Bound substitution (policy 4) is a separate idea. Neither POST mode
+does it automatically. When a bounded output depends on a single design
+variable through an affine equation, a model can impose the equivalent
+bound directly and leave the output in POST.
+
+For example, the [Brayton model](../../models/test/a4sqp/brayton.a4c)
+uses the [pump equation](../../models/johnpye/fprops/rankine_fprops.a4c)
+`inlet.p + dp = outlet.p`. The inlet is fixed at 7.4 MPa. Suppose the
+pressure rise must be at most 20 MPa. These two assignments after the
+`pressure` method impose the limit and transfer it to the design variable.
+
+```ascend
+PU.dp.upper_bound := 20 {MPa};
+PU.outlet.p.upper_bound := PU.inlet.p + PU.dp.upper_bound;
+```
+
+The new pressure limit of 27.4 MPa tightens the model's 60 MPa upper
+bound. In general, intersect the implied bounds with the existing ones.
+With the [pressure benchmark settings](benchmarks/README.md#native-regenerative-co₂-cycle)
+the following three runs used the same QRSlv starting point.
+
+| Mode | Upper limits imposed | OPT equations | Result |
+| --- | --- | ---: | --- |
+| `CHECK` | Pressure rise only | 16 | Failed the check at a pressure rise of 22.494 MPa |
+| `QUICK` | Pressure rise only | 48 | 27.4 MPa discharge, 20 MPa rise, 4 iterations |
+| `CHECK` | Pressure rise and implied discharge limit | 16 | 27.4 MPa discharge, 20 MPa rise, 4 iterations |
+
+For a general explicit output `y = f(x)` with `L ≤ y ≤ U`, SQP could
+keep a bounded row instead. If ASCEND's residual is `r = y - f(x)`,
+holding `y` at a reference value `y₀` gives the equivalent constraint
+`y₀ - U ≤ r(x,y₀) ≤ y₀ - L`. This would reuse the model residual and
+its derivatives with respect to `x`. It would still evaluate `f` during
+SQP. This shortcut requires the inputs to be available in OPT or PRE
+and the output to have no other retained uses.
