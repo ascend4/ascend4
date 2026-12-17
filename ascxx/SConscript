@@ -154,7 +154,7 @@ for swigf in Split("""
 		, SWIGFLAGS=['-python','-c++'] + get_new_swig_flags(env)
 	)
 	#swig_env.SideEffect(['ascpy.py','ascpy_wrap.h'],'ascpy$SWIGCXXFILESUFFIX')
-	envs.Depends('ascpy$SWIGCXXFILESUFFIX',['ascpy.i','solver.i','plot.i'])
+	envs.Depends('ascpy$SWIGCXXFILESUFFIX',['ascpy.i','solver.i','plot.i','extpy.i'])
 	envs.Clean('ascpy_wrap$SWIGCXXFILESUFFIX',swigobj)
 	envs.Clean('ascpy.py','ascpy$SWIGCXXFILESUFFIX')
 	envs.Clean('ascpy_wrap.h','ascpy$SWIGCXXFILESUFFIX')
