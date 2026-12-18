@@ -75,7 +75,9 @@ struct StoredOption{
 struct StoredSolverConfig{
 	bool have_solver = false;
 	std::string solver_name;
-	std::vector<StoredOption> options;
+	/* A method can initialise with QRSlv, optimise and return to QRSlv.
+	 * Replay each solver's own options when rebuilding its system. */
+	std::map<std::string, std::vector<StoredOption> > options_by_solver;
 };
 
 struct StoredIntegratorConfig{
@@ -279,13 +281,14 @@ static int apply_option_to_system(Simulation *S, const StoredOption &stored){
 }
 
 static void remember_option(StoredSolverConfig &config, const char *optionname, const value_t *val){
-	for(std::vector<StoredOption>::iterator i = config.options.begin(); i != config.options.end(); ++i){
+	std::vector<StoredOption> &options = config.options_by_solver[config.solver_name];
+	for(std::vector<StoredOption>::iterator i = options.begin(); i != options.end(); ++i){
 		if(i->name == optionname){
 			*i = StoredOption(optionname, *val);
 			return;
 		}
 	}
-	config.options.push_back(StoredOption(optionname, *val));
+	options.push_back(StoredOption(optionname, *val));
 }
 
 static void remember_option(StoredIntegratorConfig &config, const char *optionname, const value_t *val){
@@ -304,7 +307,8 @@ static int apply_stored_solver_config(Simulation *S){
 		Solver solver(config.solver_name.c_str());
 		S->setSolver(solver);
 	}
-	for(std::vector<StoredOption>::const_iterator i = config.options.begin(); i != config.options.end(); ++i){
+	const std::vector<StoredOption> &options = config.options_by_solver[config.solver_name];
+	for(std::vector<StoredOption>::const_iterator i = options.begin(); i != options.end(); ++i){
 		int res = apply_option_to_system(S, *i);
 		if(res != 0){
 			return res;
@@ -494,11 +498,11 @@ SolverHooks::setSolver(const char *solvername, Simulation *S){
 	/* note desired return codes from slvreq.h */
 	try{
 		Solver solver(solvername);
+		S->build();
+		S->setSolver(solver);
 		StoredSolverConfig &config = get_solver_config(S);
 		config.have_solver = true;
 		config.solver_name = solvername;
-		S->build();
-		S->setSolver(solver);
 	}catch(std::runtime_error &E){
 		return SLVREQ_UNKNOWN_SOLVER;
 	}
