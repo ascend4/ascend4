@@ -761,6 +761,58 @@ static void test_a4sqp_hessian_dimensions(void){
 	(void)Asc_DynamicUnLoad(lib);
 }
 
+static void test_a4sqp_multiplier_fit(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	typedef int (*fit_fn)(struct A4SqpCoreMultiplierEstimate *,const struct A4SqpCoreView *,real64);
+	typedef void (*destroy_fn)(struct A4SqpCoreMultiplierEstimate *);
+	fit_fn fit = (fit_fn)Asc_DynamicFunction(lib,"a4sqp_core_multiplier_estimate_recover_stationarity");
+	destroy_fn destroy = (destroy_fn)Asc_DynamicFunction(lib,"a4sqp_core_multiplier_estimate_destroy");
+	CU_ASSERT_FATAL(fit && destroy);
+
+	struct A4SqpCoreMultiplierEstimate est = {0};
+	int32 start[] = {0,1,3,5,6}, col[] = {0,1,0,1,0,1};
+	real64 jac[] = {1,9,9,1,1,1}, grad[] = {-4,-5}, x[] = {1,1}, lo[] = {0,0};
+	enum A4SqpRelKind kind[] = {A4SQP_REL_KIND_EQUALITY,A4SQP_REL_KIND_INEQUALITY,
+		A4SQP_REL_KIND_EQUALITY,A4SQP_REL_KIND_EQUALITY};
+	real64 lower[] = {0,0,0,0}, upper[] = {0,2,0,0}, residual[] = {0,1,0,0};
+	struct A4SqpCoreView v = {.n_var=2,.n_rel=4,.has_objective=1,.rel_kind=kind,
+		.scaled_var_value=x,.scaled_var_lower=lo,.scaled_obj_gradient=grad,
+		.scaled_rel_lower=lower,.scaled_rel_upper=upper,.scaled_rel_residual=residual,
+		.jac_nnz=6,.jac_row_start=start,.jac_col_index=col,.scaled_jac_value=jac};
+
+	/* Minimum-norm solution for x, x+y, y. Skip the inactive second
+	 * row. At y=0 the first fit has the wrong bound sign and adds y. */
+	for(int i = 0; i < 2; ++i){
+		x[1] = 1-i;
+		CU_ASSERT_EQUAL_FATAL(fit(&est,&v,1e-7),0);
+		CU_ASSERT(est.ready && est.good_count == 3);
+		CU_ASSERT_DOUBLE_EQUAL(est.lambda[0],1,1e-12);
+		CU_ASSERT_EQUAL(est.lambda[1],0);
+		CU_ASSERT_DOUBLE_EQUAL(est.lambda[2],3,1e-12);
+		CU_ASSERT_DOUBLE_EQUAL(est.lambda[3],2,1e-12);
+	}
+	grad[1] = 2;
+	CU_ASSERT_EQUAL_FATAL(fit(&est,&v,1e-7),0);
+	CU_ASSERT_DOUBLE_EQUAL(est.lambda[0],2,1e-12);
+	CU_ASSERT_DOUBLE_EQUAL(est.lambda[2],2,1e-12);
+	CU_ASSERT_EQUAL(est.lambda[3],0);
+
+	/* Two dependent columns, with explicit zeros in the other rows.
+	 * The remaining row [1,2] gives (4 + 2*5) / (1 + 4). */
+	x[1] = 1;
+	grad[1] = -5;
+	jac[0] = jac[5] = 0;
+	jac[3] = 2;
+	CU_ASSERT_EQUAL_FATAL(fit(&est,&v,1e-7),0);
+	CU_ASSERT_DOUBLE_EQUAL(est.lambda[2],2.8,1e-12);
+	CU_ASSERT_EQUAL(est.lambda[0],0);
+	CU_ASSERT_EQUAL(est.lambda[1],0);
+	CU_ASSERT_EQUAL(est.lambda[3],0);
+	destroy(&est);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 static void test_a4sqp_projection_basis(void){
 	const char *lib = A4SQP_CORE_LIBRARY;
 	if(Asc_DynamicLoad(lib,NULL) != 0){
@@ -4625,6 +4677,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_view_reuse) \
 	T(a4sqp_option_table) \
 	T(a4sqp_qp_highs_spike) \
+	T(a4sqp_multiplier_fit) \
 	T(a4sqp_projection_basis) \
 	T(a4sqp_banded_exact) \
 	T(a4sqp_sparse_hessian_assembly) \

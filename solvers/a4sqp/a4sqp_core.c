@@ -89,7 +89,7 @@ real64 a4sqp_core_view_merit(
 	return a4sqp_core_merit(&core,penalty);
 }
 
-/* Modified Gram-Schmidt can fill a sparse row. Store just its nonzero
+/* Modified Gram-Schmidt can fill a sparse vector. Store just its nonzero
  * coordinates while that saves space, otherwise keep the dense vector. */
 struct A4SqpNormal {
 	int32 count;
@@ -98,7 +98,9 @@ struct A4SqpNormal {
 };
 
 static int a4sqp_core_save_normal(struct A4SqpNormal *row, const real64 *normal,
-		int32 n, int32 nz, real64 inv_norm){
+		int32 n){
+	int32 nz = 0;
+	for(int32 j = 0; j < n; ++j)nz += normal[j] != 0.0;
 	int sparse = (size_t)nz * (sizeof(real64) + sizeof(int32)) < (size_t)n * sizeof(real64);
 	const int32 count = sparse ? nz : n;
 	row->value = A4SQP_NEW_ARRAY(real64,count);
@@ -109,7 +111,7 @@ static int a4sqp_core_save_normal(struct A4SqpNormal *row, const real64 *normal,
 		if(sparse && normal[j] == 0.0)continue;
 		if(k >= count)goto fail;
 		if(sparse)row->index[k] = j;
-		row->value[k++] = normal[j] * inv_norm;
+		row->value[k++] = normal[j];
 	}
 	/* Project only a complete row, with every stored coordinate initialized. */
 	if(k != count)goto fail;
@@ -121,15 +123,28 @@ fail:
 	return 1;
 }
 
-static void a4sqp_core_project_normal(const struct A4SqpNormal *row, real64 *x){
+static real64 a4sqp_core_project_normal(const struct A4SqpNormal *row, real64 *x){
 	real64 dot = 0.0;
-	for(int32 k = 0; k < row->count; ++k){
-		dot += row->value[k] * x[row->index ? row->index[k] : k];
+	if(row->index){
+		for(int32 k = 0; k < row->count; ++k)dot += row->value[k] * x[row->index[k]];
+		if(dot != 0.0){
+			for(int32 k = 0; k < row->count; ++k)x[row->index[k]] -= dot * row->value[k];
+		}
+	}else{
+		for(int32 k = 0; k < row->count; ++k)dot += row->value[k] * x[k];
+		if(dot != 0.0){
+			for(int32 k = 0; k < row->count; ++k)x[k] -= dot * row->value[k];
+		}
 	}
-	if(dot == 0.0)return;
-	for(int32 k = 0; k < row->count; ++k){
-		x[row->index ? row->index[k] : k] -= dot * row->value[k];
+	return dot;
+}
+
+static void a4sqp_core_free_basis(struct A4SqpNormal *basis, int32 rank){
+	for(int32 i = 0; i < rank; ++i){
+		A4SQP_FREE(basis[i].index);
+		A4SQP_FREE(basis[i].value);
 	}
+	A4SQP_FREE(basis);
 }
 
 static int a4sqp_core_at_bound(const struct A4SqpCoreView *view, int32 i, real64 tol){
@@ -191,13 +206,11 @@ real64 a4sqp_core_projected_gradient_inf_for_view(
 		}
 		for(int32 i = 0; i < rank; ++i)a4sqp_core_project_normal(&basis[i],normal);
 		real64 norm2 = 0.0;
-		int32 nz = 0;
-		for(int32 j = 0; j < n; ++j){
-			norm2 += normal[j] * normal[j];
-			if(normal[j] != 0.0)++nz;
-		}
+		for(int32 j = 0; j < n; ++j)norm2 += normal[j] * normal[j];
 		if(norm2 > 1e-12){
-			if(a4sqp_core_save_normal(&basis[rank],normal,n,nz,1.0/sqrt(norm2)))goto cleanup;
+			real64 scale = 1.0 / sqrt(norm2);
+			for(int32 j = 0; j < n; ++j)normal[j] *= scale;
+			if(a4sqp_core_save_normal(&basis[rank],normal,n))goto cleanup;
 			a4sqp_core_project_normal(&basis[rank],proj);
 			++rank;
 		}
@@ -205,11 +218,7 @@ real64 a4sqp_core_projected_gradient_inf_for_view(
 	result = 0.0;
 	for(int32 i = 0; i < n; ++i)result = fmax(result,fabs(proj[i]));
 cleanup:
-	for(int32 i = 0; i < rank; ++i){
-		A4SQP_FREE(basis[i].index);
-		A4SQP_FREE(basis[i].value);
-	}
-	A4SQP_FREE(basis);
+	a4sqp_core_free_basis(basis,rank);
 	A4SQP_FREE(normal);
 	A4SQP_FREE(proj);
 	return result;
@@ -705,157 +714,147 @@ int a4sqp_core_solve_dense_system(real64 *a, real64 *b, int32 n, enum A4SqpDense
 	return 0;
 }
 
-static real64 a4sqp_core_jac_value_for_row_col(
-	const struct A4SqpCoreView *view,
-	int32 row,
-	int32 col
+/* Positions of the active Jacobian entries, grouped by variable. Keep
+ * the original order within each column, including any repeated entries. */
+struct A4SqpActiveEntry {
+	int32 row;  /* Index into active[]. */
+	int32 pos;  /* Index into scaled_jac_value[]. */
+};
+
+struct A4SqpActiveColumns {
+	int32 *start;
+	struct A4SqpActiveEntry *entry;
+};
+
+static int a4sqp_core_active_columns(
+	struct A4SqpActiveColumns *cols, const struct A4SqpCoreView *view,
+	const int32 *active, int32 nactive
 ){
-	int32 k;
-	if(
-		view == NULL
-		|| row < 0
-		|| row >= view->n_rel
-		|| col < 0
-		|| col >= view->n_var
-		|| view->jac_row_start == NULL
-		|| view->jac_col_index == NULL
-		|| view->scaled_jac_value == NULL
-	){
-		return 0.0;
-	}
-	for(k = view->jac_row_start[row]; k < view->jac_row_start[row + 1]; ++k){
-		if(view->jac_col_index[k] == col && isfinite(view->scaled_jac_value[k])){
-			return view->scaled_jac_value[k];
+	int32 *start = A4SQP_NEW_ARRAY_CLEAR(int32,(size_t)view->n_var + 1);
+	if(!start)return 1;
+	cols->start = start;
+	for(int32 i = 0; i < nactive; ++i){
+		int32 row = active[i];
+		for(int32 k = view->jac_row_start[row]; k < view->jac_row_start[row+1]; ++k){
+			int32 col = view->jac_col_index[k];
+			if(col >= 0 && col < view->n_var && isfinite(view->scaled_jac_value[k]))++start[col];
 		}
 	}
-	return 0.0;
+	/* Cumulative ends become starts as the columns are filled backwards. */
+	for(int32 j = 0; j < view->n_var; ++j)start[j+1] += start[j];
+	if(!start[view->n_var])return 0;
+	cols->entry = A4SQP_NEW_ARRAY(struct A4SqpActiveEntry,start[view->n_var]);
+	if(!cols->entry)return 1;
+	for(int32 i = nactive; i-- > 0;){
+		int32 row = active[i];
+		for(int32 k = view->jac_row_start[row+1]; k-- > view->jac_row_start[row];){
+			int32 col = view->jac_col_index[k];
+			if(col < 0 || col >= view->n_var || !isfinite(view->scaled_jac_value[k]))continue;
+			struct A4SqpActiveEntry *entry = &cols->entry[--start[col]];
+			entry->row = i;
+			entry->pos = k;
+		}
+	}
+	return 0;
 }
 
+/* Factor the selected columns of the active Jacobian A = QR, then solve
+ * A^T lambda = -g with the minimum-norm lambda = Q y, R^T y = -g.
+ * Store the nonzeros of Q in row order. The jth column of R is needed
+ * only for the jth forward substitution, so we need one work vector. */
 static int a4sqp_core_multiplier_estimate_solve_column_qr(
 	struct A4SqpCoreMultiplierEstimate *estimate,
 	const struct A4SqpCoreView *view,
 	const int32 *active,
 	int32 active_count,
-	const int *selected_var
+	const int *selected_var,
+	const struct A4SqpActiveColumns *cols
 ){
-	int32 selected_count = 0;
-	int32 *selected = NULL;
-	real64 *q = NULL;
-	real64 *r = NULL;
-	real64 *rhs = NULL;
-	real64 *y = NULL;
-	int32 i;
-	int32 j;
-	int32 arow;
+	int32 count = 0;
 	int status = 1;
-	if(
-		estimate == NULL
-		|| estimate->lambda == NULL
-		|| view == NULL
-		|| active == NULL
-		|| selected_var == NULL
-		|| active_count <= 0
-		|| view->n_var <= 0
-		|| view->scaled_obj_gradient == NULL
-	){
-		return 1;
-	}
-	for(i = 0; i < view->n_var; ++i){
-		if(selected_var[i]){
-			++selected_count;
+	for(int32 i = 0; i < view->n_var; ++i)count += selected_var[i] != 0;
+	if(!count || count > active_count)return 1;
+
+	int32 j = 0;
+	struct A4SqpNormal *q = A4SQP_NEW_ARRAY(struct A4SqpNormal,count);
+	real64 *work = A4SQP_NEW_ARRAY(real64,active_count);
+	real64 *r = A4SQP_NEW_ARRAY(real64,count);
+	real64 *y = A4SQP_NEW_ARRAY(real64,count);
+	if(!q || !work || !r || !y)goto cleanup;
+	for(int32 col = 0; col < view->n_var; ++col){
+		if(!selected_var[col])continue;
+		memset(work,0,(size_t)active_count * sizeof(*work));
+		/* As in the original row lookup, use the first finite entry. */
+		for(int32 t = cols->start[col+1]; t-- > cols->start[col];){
+			const struct A4SqpActiveEntry *entry = &cols->entry[t];
+			work[entry->row] = view->scaled_jac_value[entry->pos];
 		}
-	}
-	if(selected_count <= 0 || selected_count > active_count){
-		return 1;
-	}
-	selected = A4SQP_NEW_ARRAY_OR_NULL(int32,selected_count);
-	q = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)active_count * (size_t)selected_count);
-	r = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)selected_count * (size_t)selected_count);
-	rhs = A4SQP_NEW_ARRAY_OR_NULL(real64,selected_count);
-	y = A4SQP_NEW_ARRAY_OR_NULL(real64,selected_count);
-	if(selected == NULL || q == NULL || r == NULL || rhs == NULL || y == NULL){
-		goto cleanup;
-	}
-	selected_count = 0;
-	for(i = 0; i < view->n_var; ++i){
-		if(selected_var[i]){
-			selected[selected_count++] = i;
+		/* Modified Gram-Schmidt with one reorthogonalisation pass. */
+		for(int pass = 0; pass < 2; ++pass){
+			for(int32 k = 0; k < j; ++k){
+				real64 dot = a4sqp_core_project_normal(&q[k],work);
+				r[k] = pass ? r[k] + dot : dot;
+			}
 		}
-	}
-	for(i = 0; i < selected_count; ++i){
-		rhs[i] = -view->scaled_obj_gradient[selected[i]];
-		for(arow = 0; arow < active_count; ++arow){
-			q[(size_t)arow * (size_t)selected_count + (size_t)i] =
-				a4sqp_core_jac_value_for_row_col(view,active[arow],selected[i]);
-		}
-	}
-	for(j = 0; j < selected_count; ++j){
 		real64 norm = 0.0;
-		int32 prev;
-		for(prev = 0; prev < j; ++prev){
-			real64 dot = 0.0;
-			for(arow = 0; arow < active_count; ++arow){
-				dot += q[(size_t)arow * (size_t)selected_count + (size_t)prev]
-					* q[(size_t)arow * (size_t)selected_count + (size_t)j];
-			}
-			r[(size_t)prev * (size_t)selected_count + (size_t)j] = dot;
-			for(arow = 0; arow < active_count; ++arow){
-				q[(size_t)arow * (size_t)selected_count + (size_t)j] -=
-					dot * q[(size_t)arow * (size_t)selected_count + (size_t)prev];
-			}
-		}
-		for(prev = 0; prev < j; ++prev){
-			real64 dot = 0.0;
-			for(arow = 0; arow < active_count; ++arow){
-				dot += q[(size_t)arow * (size_t)selected_count + (size_t)prev]
-					* q[(size_t)arow * (size_t)selected_count + (size_t)j];
-			}
-			r[(size_t)prev * (size_t)selected_count + (size_t)j] += dot;
-			for(arow = 0; arow < active_count; ++arow){
-				q[(size_t)arow * (size_t)selected_count + (size_t)j] -=
-					dot * q[(size_t)arow * (size_t)selected_count + (size_t)prev];
-			}
-		}
-		for(arow = 0; arow < active_count; ++arow){
-			real64 value = q[(size_t)arow * (size_t)selected_count + (size_t)j];
-			norm += value * value;
-		}
+		for(int32 i = 0; i < active_count; ++i)norm += work[i] * work[i];
 		norm = sqrt(norm);
-		if(!isfinite(norm) || norm <= 1e-14){
-			goto cleanup;
-		}
-		r[(size_t)j * (size_t)selected_count + (size_t)j] = norm;
-		for(arow = 0; arow < active_count; ++arow){
-			q[(size_t)arow * (size_t)selected_count + (size_t)j] /= norm;
-		}
-	}
-	for(i = 0; i < selected_count; ++i){
-		real64 sum = rhs[i];
-		for(j = 0; j < i; ++j){
-			sum -= r[(size_t)j * (size_t)selected_count + (size_t)i] * y[j];
-		}
-		y[i] = sum / r[(size_t)i * (size_t)selected_count + (size_t)i];
-		if(!isfinite(y[i])){
-			goto cleanup;
-		}
+		if(!isfinite(norm) || norm <= 1e-14)goto cleanup;
+		real64 sum = -view->scaled_obj_gradient[col];
+		for(int32 k = 0; k < j; ++k)sum -= r[k] * y[k];
+		y[j] = sum / norm;
+		if(!isfinite(y[j]))goto cleanup;
+
+		for(int32 i = 0; i < active_count; ++i)work[i] /= norm;
+		if(a4sqp_core_save_normal(&q[j],work,active_count))goto cleanup;
+		++j;
 	}
 	memset(estimate->lambda,0,(size_t)estimate->n * sizeof(*estimate->lambda));
-	for(arow = 0; arow < active_count; ++arow){
-		real64 lambda = 0.0;
-		for(i = 0; i < selected_count; ++i){
-			lambda += q[(size_t)arow * (size_t)selected_count + (size_t)i] * y[i];
+	for(int32 k = 0; k < count; ++k){
+		const struct A4SqpNormal *v = &q[k];
+		for(int32 t = 0; t < v->count; ++t){
+			int32 row = active[v->index ? v->index[t] : t];
+			estimate->lambda[row] += v->value[t] * y[k];
 		}
-		estimate->lambda[active[arow]] = lambda;
 	}
 	status = 0;
-
 cleanup:
-	A4SQP_FREE(selected);
-	A4SQP_FREE(q);
+	a4sqp_core_free_basis(q,j);
+	A4SQP_FREE(work);
 	A4SQP_FREE(r);
-	A4SQP_FREE(rhs);
 	A4SQP_FREE(y);
 	return status;
+}
+
+/* Regularised least squares when there are too many selected variables
+ * for an exact fit or QR encounters a dependent column. Only rows that
+ * share a selected variable can contribute to the normal matrix. */
+static int a4sqp_core_multiplier_normal(
+	struct A4SqpCoreMultiplierEstimate *estimate, const struct A4SqpCoreView *view,
+	const int32 *active, int32 count, const int *selected,
+	const struct A4SqpActiveColumns *cols, real64 *normal, real64 *rhs
+){
+	memset(normal,0,(size_t)count * count * sizeof(*normal));
+	for(int32 i = 0; i < count; ++i){
+		int32 row = active[i];
+		real64 *a = normal + (size_t)i * count;
+		rhs[i] = 0.0;
+		for(int32 k = view->jac_row_start[row]; k < view->jac_row_start[row+1]; ++k){
+			int32 col = view->jac_col_index[k];
+			real64 value = view->scaled_jac_value[k];
+			if(col < 0 || col >= view->n_var || !selected[col] || !isfinite(value))continue;
+			rhs[i] -= value * view->scaled_obj_gradient[col];
+			for(int32 t = cols->start[col]; t < cols->start[col+1]; ++t){
+				const struct A4SqpActiveEntry *entry = &cols->entry[t];
+				a[entry->row] += value * view->scaled_jac_value[entry->pos];
+			}
+		}
+		a[i] += 1e-14;
+	}
+	if(a4sqp_core_solve_dense_system(normal,rhs,count,A4SQP_DENSE_SQP))return 1;
+	memset(estimate->lambda,0,(size_t)estimate->n * sizeof(*estimate->lambda));
+	for(int32 i = 0; i < count; ++i)estimate->lambda[active[i]] = rhs[i];
+	return 0;
 }
 
 int a4sqp_core_multiplier_estimate_recover_stationarity(
@@ -865,7 +864,8 @@ int a4sqp_core_multiplier_estimate_recover_stationarity(
 ){
 	int32 row;
 	int32 i;
-	int32 arow;
+	int status = 1;
+	struct A4SqpActiveColumns cols = {0};
 	int32 active_count = 0;
 	int32 *active = NULL;
 	int *selected_var = NULL;
@@ -873,7 +873,6 @@ int a4sqp_core_multiplier_estimate_recover_stationarity(
 	real64 *rhs = NULL;
 	real64 *lag_grad = NULL;
 	real64 near_tol;
-	int iter;
 	if(
 		estimate == NULL
 		|| view == NULL
@@ -893,16 +892,12 @@ int a4sqp_core_multiplier_estimate_recover_stationarity(
 	if(a4sqp_core_multiplier_estimate_sync(estimate,view->n_rel)){
 		return 1;
 	}
+	estimate->ready = 0;
 	memset(estimate->lambda,0,(size_t)estimate->n * sizeof(*estimate->lambda));
 	active = A4SQP_NEW_ARRAY_OR_NULL(int32,view->n_rel);
 	selected_var = A4SQP_NEW_ARRAY_OR_NULL(int,view->n_var);
 	lag_grad = A4SQP_NEW_ARRAY_OR_NULL(real64,view->n_var);
-	if(active == NULL || selected_var == NULL || lag_grad == NULL){
-		A4SQP_FREE(active);
-		A4SQP_FREE(selected_var);
-		A4SQP_FREE(lag_grad);
-		return 1;
-	}
+	if(!active || !selected_var || !lag_grad)goto cleanup;
 	for(i = 0; i < view->n_var; ++i){
 		real64 value = view->scaled_var_value != NULL ? view->scaled_var_value[i] : 0.0;
 		real64 lower = view->scaled_var_lower != NULL ? view->scaled_var_lower[i] : A4SQP_NO_LOWER_BOUND;
@@ -918,82 +913,23 @@ int a4sqp_core_multiplier_estimate_recover_stationarity(
 			active[active_count++] = row;
 		}
 	}
-	if(active_count <= 0){
-		estimate->ready = 1;
-		estimate->good_count = 0;
-		estimate->required_count = 0;
-		A4SQP_FREE(active);
-		A4SQP_FREE(selected_var);
-		A4SQP_FREE(lag_grad);
-		return 0;
-	}
-	normal = A4SQP_NEW_ARRAY_CLEAR(real64,(size_t)active_count * (size_t)active_count);
-	rhs = A4SQP_NEW_ARRAY_CLEAR(real64,active_count);
-	if(normal == NULL || rhs == NULL){
-		A4SQP_FREE(active);
-		A4SQP_FREE(selected_var);
-		A4SQP_FREE(lag_grad);
-		A4SQP_FREE(normal);
-		A4SQP_FREE(rhs);
-		return 1;
-	}
-	for(iter = 0; iter <= view->n_var; ++iter){
-		int added = 0;
-		if(a4sqp_core_multiplier_estimate_solve_column_qr(estimate,view,active,active_count,selected_var)){
-			memset(normal,0,(size_t)active_count * (size_t)active_count * sizeof(*normal));
-			memset(rhs,0,(size_t)active_count * sizeof(*rhs));
-			for(arow = 0; arow < active_count; ++arow){
-				int32 r = active[arow];
-				int32 k;
-				for(k = view->jac_row_start[r]; k < view->jac_row_start[r + 1]; ++k){
-					int32 col = view->jac_col_index[k];
-					real64 jac = view->scaled_jac_value[k];
-					if(col < 0 || col >= view->n_var || !selected_var[col] || !isfinite(jac)){
-						continue;
-					}
-					rhs[arow] -= jac * view->scaled_obj_gradient[col];
-				}
+	int refit = active_count > 0;
+	if(refit && a4sqp_core_active_columns(&cols,view,active,active_count))goto cleanup;
+	/* Each further fit admits at least one previously excluded column. */
+	while(refit){
+		refit = 0;
+		if(a4sqp_core_multiplier_estimate_solve_column_qr(estimate,view,active,active_count,selected_var,&cols)){
+			if(!normal){
+				if(!a4sqp_dense_square_fits(active_count))goto cleanup;
+				normal = A4SQP_NEW_ARRAY(real64,(size_t)active_count * active_count);
+				rhs = A4SQP_NEW_ARRAY(real64,active_count);
+				if(!normal || !rhs)goto cleanup;
 			}
-			for(arow = 0; arow < active_count; ++arow){
-				int32 r1 = active[arow];
-				int32 brow;
-				for(brow = 0; brow < active_count; ++brow){
-					int32 r2 = active[brow];
-					int32 k1;
-					for(k1 = view->jac_row_start[r1]; k1 < view->jac_row_start[r1 + 1]; ++k1){
-						int32 k2;
-						int32 col1 = view->jac_col_index[k1];
-						real64 jac1 = view->scaled_jac_value[k1];
-						if(col1 < 0 || col1 >= view->n_var || !selected_var[col1] || !isfinite(jac1)){
-							continue;
-						}
-						for(k2 = view->jac_row_start[r2]; k2 < view->jac_row_start[r2 + 1]; ++k2){
-							if(view->jac_col_index[k2] == col1 && isfinite(view->scaled_jac_value[k2])){
-								normal[(size_t)arow * (size_t)active_count + (size_t)brow] += jac1 * view->scaled_jac_value[k2];
-							}
-						}
-					}
-				}
-			}
-			for(i = 0; i < active_count; ++i){
-				normal[(size_t)i * (size_t)active_count + (size_t)i] += 1e-14;
-			}
-			if(a4sqp_core_solve_dense_system(normal,rhs,active_count,A4SQP_DENSE_SQP)){
-				A4SQP_FREE(active);
-				A4SQP_FREE(selected_var);
-				A4SQP_FREE(lag_grad);
-				A4SQP_FREE(normal);
-				A4SQP_FREE(rhs);
-				return 1;
-			}
-			memset(estimate->lambda,0,(size_t)estimate->n * sizeof(*estimate->lambda));
-			for(arow = 0; arow < active_count; ++arow){
-				estimate->lambda[active[arow]] = rhs[arow];
+			if(a4sqp_core_multiplier_normal(estimate,view,active,active_count,selected_var,&cols,normal,rhs)){
+				goto cleanup;
 			}
 		}
-		if(a4sqp_core_lagrangian_gradient_for_view(view,estimate->lambda,1.0,lag_grad)){
-			break;
-		}
+		if(a4sqp_core_lagrangian_gradient_for_view(view,estimate->lambda,1.0,lag_grad))goto cleanup;
 		for(i = 0; i < view->n_var; ++i){
 			real64 value = view->scaled_var_value != NULL ? view->scaled_var_value[i] : 0.0;
 			real64 lower = view->scaled_var_lower != NULL ? view->scaled_var_lower[i] : A4SQP_NO_LOWER_BOUND;
@@ -1007,22 +943,23 @@ int a4sqp_core_multiplier_estimate_recover_stationarity(
 			residual = a4sqp_core_bound_stationarity_residual(lag_grad[i],value,lower,upper,active_tol,NULL);
 			if(residual > active_tol){
 				selected_var[i] = 1;
-				added = 1;
+				refit = 1;
 			}
-		}
-		if(!added){
-			break;
 		}
 	}
 	estimate->ready = 1;
 	estimate->good_count = active_count;
 	estimate->required_count = active_count;
+	status = 0;
+cleanup:
+	A4SQP_FREE(cols.start);
+	A4SQP_FREE(cols.entry);
 	A4SQP_FREE(active);
 	A4SQP_FREE(selected_var);
 	A4SQP_FREE(lag_grad);
 	A4SQP_FREE(normal);
 	A4SQP_FREE(rhs);
-	return 0;
+	return status;
 }
 
 int a4sqp_core_bound_stats_for_view(

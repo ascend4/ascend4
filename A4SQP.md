@@ -543,6 +543,13 @@ the multiplier workspace after a QP invalidates the fit. The QP row duals
 remain separate. A relaxed projected-gradient test with a different
 activity tolerance computes its own projection.
 
+For the stationarity fit the core indexes the active Jacobian by column.
+It stores each orthonormal vector sparsely while this saves space and
+uses each column of the triangular factor immediately. The two passes
+of modified Gram–Schmidt and the order of the arithmetic are unchanged.
+The regularised least-squares fallback builds a dense normal matrix only
+when needed, accumulating contributions from rows sharing a variable.
+
 A4SQP tries LM by default on recognised unconstrained least-squares
 objectives. The ASCEND parameter `try_lsq` also accepts `OFF`, `GAUSS`,
 `PROJECTED_NEWTON` and, in LAPACK builds, `CONTINUATION`. To request reduced Newton on a native model, use

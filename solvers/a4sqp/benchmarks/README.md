@@ -383,10 +383,35 @@ The iteration counts separate the steps before and after expansion.
 | `simple` | 0.700 n-pentane | 1.204010 | 149.960495 | 149.960784 | +0.289 | 3 + 3 |
 | `abc` | 0.530 acetone | 1.148743 | 150.912192 | 150.912203 | +0.011 | 3 + 2 |
 
-With all phase equations on methanol–water, `PRE` took three iterations
-and returned 124.106324 kW. Its 1,101 equations made each step expensive.
-One local run took 224 CPU seconds with `PRE` and 40 with `EXPAND`.
-Fixing the slacks reduced the `EXPAND` time to 9.6 CPU seconds.
+With all phase equations on methanol–water, `PRE` and `OFF` each took
+three iterations and returned 124.106324 kW. The smaller `EXPAND`
+problems were quicker overall despite taking seven iterations.
+
+### Cost of stationarity checks
+
+The methanol–water `EXPAND` run visits nine complete points across the
+two OPT problems. Convergence tests and statistics used to request 23
+multiplier fits and 23 gradient projections. Reusing both results at
+the same point and activity tolerance reduced each count to nine.
+
+Indexing the active Jacobian by column also made each fit cheaper.
+The first fit on the full problem with phase disappearance took 31.0
+CPU seconds at `35206a41` and 1.73 after the change. The fitted
+multipliers matched on all 19 saved evaluations from the two `EXPAND`
+runs and the first full evaluation.
+
+These are single local runs of `column.py --case mw` with
+`MALLOC_DEBUG=0` and one BLAS thread. CPU time includes A4SQP presolve,
+expansion and POST checks. It excludes initialisation and the independent
+QRSlv checks. Reflux, purity, duty and iteration counts matched in each
+pair.
+
+| Decomposition | Phase disappearance | Iterations | CPU s at `35206a41` | CPU s after changes |
+|---|---|---:|---:|---:|
+| EXPAND | Disabled | 7 | 7.85 | 4.04 |
+| EXPAND | Enabled | 7 | 31.04 | 5.61 |
+| PRE | Enabled | 3 | 215.56 | 12.25 |
+| OFF | Enabled | 3 | 315.20 | 17.08 |
 
 ### Cost of a zero objective Hessian
 
@@ -436,7 +461,7 @@ Initialisation and independent QRSlv checks are excluded.
 The full `OFF` problem was much slower. Before the change it completed
 six iterations in a 12-minute trial. In a separate one-step run after
 the change, fitting multipliers took 121 CPU seconds and HiGHS took
-5 seconds. This cost remains even with cheap objective derivatives.
+5 seconds. That measurement predates the [stationarity changes](#cost-of-stationarity-checks).
 
 ### Phase disappearance
 
