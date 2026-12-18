@@ -11,14 +11,15 @@ srcs = Split("""
 # get compile/link settings for libpython, Python.h
 extfn_env.ParseConfig('pkg-config $PYTHON_PKG_EMBED --cflags --libs')
 extfn_env.Append(LIBS=['ascend'],LIBPATH=['#'])
+if env['PLATFORM'] == 'posix':
+	extfn_env.Append(LIBS=['dl'])
 
 lib = extfn_env.SharedLibrary("extpy",srcs
 	,SHLIBSUFFIX = env['EXTLIB_SUFFIX']
 	,SHLIBPREFIX = env['EXTLIB_PREFIX']
 )
 
-# To run the test, type
-#     ascdev johnpye/extpy/extpytest.py
+# Run ./a4 pytest test/test_extpy.py after building ascpy and extpy.
 
 # Return the targs
 env['extfns'] += [lib]

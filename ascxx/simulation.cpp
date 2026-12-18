@@ -238,17 +238,18 @@ void
 Simulation::run(const Method &method, Instanc &model){
 	struct MethodScope{
 		Instance *siminst;
-		explicit MethodScope(Instance *siminst) : siminst(siminst){
+		void *previous;
+		explicit MethodScope(Simulation *sim) : siminst(sim->getInternalType()),
+				previous(importhandler_getsharedpointer("sim")){
 			asc_simstatus_method_enter(siminst);
+			importhandler_setsharedpointer("sim",sim);
 		}
 		~MethodScope(){
+			// An EXTERNAL method may have called another simulation.
+			importhandler_setsharedpointer("sim",previous);
 			asc_simstatus_method_leave(siminst);
 		}
-	} method_scope(getInternalType());
-
-	// set the 'sim' pointer to our local variable...
-	//CONSOLE_DEBUG("Setting shared pointer 'sim' = %p",this);
-	importhandler_setsharedpointer("sim",this);
+	} method_scope(this);
 
 	/*if(not is_built){
 		CONSOLE_DEBUG("WARNING, SIMULATION NOT YET BUILT");
@@ -276,10 +277,6 @@ Simulation::run(const Method &method, Instanc &model){
 		haserror=1;
 	}
 	error_reporter_tree_end();
-
-	// clear out the 'sim' pointer (soon it will be invalid)
-	importhandler_setsharedpointer("sim",NULL);
-	//CONSOLE_DEBUG("Cleared shared pointer 'sim'");
 
 	if(pe == Proc_all_ok){
 		if(haserror){

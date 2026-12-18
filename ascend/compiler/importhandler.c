@@ -62,8 +62,8 @@ struct Table *importhandler_sharedpointers=NULL;
 
 ASC_DLLSPEC int importhandler_add(struct ImportHandler *handler){
 	int i;
-	if(handler==NULL){
-		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Handler is NULL");
+	if(!handler || !handler->name){
+		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Missing import handler or name");
 		return 2;
 	}
 	if(importhandler_library == NULL){
@@ -71,10 +71,12 @@ ASC_DLLSPEC int importhandler_add(struct ImportHandler *handler){
 	}
 	for(i=0; i< IMPORTHANDLER_MAX; ++i){
 		if(importhandler_library->handlers[i] == NULL)break;
-		if(importhandler_library->handlers[i]->name == handler->name){
+		if(importhandler_library->handlers[i] == handler)return 0;
+		if(strcmp(importhandler_library->handlers[i]->name,handler->name)==0){
 #ifdef IMPORTHANDLER_VERBOSE
 			ERROR_REPORTER_HERE(ASC_USER_NOTE,"Handler already loaded");
 #endif
+			ASC_FREE(handler);
 			return 0;
 		}
 	}
@@ -115,29 +117,26 @@ int importhandler_import(struct ImportHandler *handler, struct FilePath *fp
 }
 
 
-static int importhandler_unload(struct ImportPackage *p){
-	int err;
-	struct ImportHandler *h = p->handler;
-	if(NULL==p)return 2;
-	if(NULL==h)return 1;
-	if(h->unloadfn){
-		if(NULL!=p->partialpath && NULL!=h->name){
-			MSG("Unloading '%s' using handler '%s'",p->partialpath,h->name);
-		}else if(NULL!=h->name){
-			MSG("Unloading package using handler '%s'",h->name);
-		}else{
-			MSG("Unloading package using handler");
+/* Release script packages first. Their handlers (including destroyfn) may
+   themselves be implemented by a native package that is about to be closed. */
+static int importhandler_unload_packages(int native){
+	struct gl_list_t *packages = importhandler_library->packages;
+	int err = 0;
+	for(unsigned long i = gl_length(packages); i > 0; --i){
+		struct ImportPackage *p = gl_fetch(packages,i);
+		struct ImportHandler *h = p->handler;
+		if((h == importhandler_library->handlers[0]) != native)continue;
+		if(h->unloadfn && h->unloadfn(p->fp,p->cleanupfunc)){
+			ERROR_REPORTER_HERE(ASC_PROG_ERR,"Error unloading '%s'",p->partialpath);
+			err = 1;
+			continue; /* Keep only failed packages for a retry. */
 		}
-
-		err = (*(h->unloadfn))(p->fp,p->cleanupfunc);
-
+		gl_delete(packages,i,0);
 		ASC_FREE(p->partialpath);
 		ospath_free(p->fp);
 		ASC_FREE(p);
-		return err;
 	}
-	MSG("No unloadfn for handler '%s' for package '%s'",h->name,p->partialpath);
-	return 0;
+	return err;
 }
 
 /*------------------------------------------------------------------------------
@@ -340,53 +339,29 @@ struct ImportHandler *importhandler_lookup(const char *name){
 
 /** @return 0 on success */
 int importhandler_destroylibrary(){
-	unsigned long i;
-	int err = 0, thiserr;
-	struct ImportPackage *p;
-	MSG("Destroying importhandler library...");
-
-	///importhandler_printlibrary(stderr);
-	if(importhandler_library!=NULL && importhandler_library->handlers!=NULL){
-		/* first unload the packages that we loaded */
-		if(importhandler_library->packages!=NULL){
-			MSG("Unloading %lu packages",gl_length(importhandler_library->packages));
-			for(i=gl_length(importhandler_library->packages); i>0; i--){
-				MSG("i = %lu",i);
-				p = (struct ImportPackage *)gl_fetch(importhandler_library->packages, i);
-				thiserr = importhandler_unload(p);
-				if(thiserr){
-					ERROR_REPORTER_HERE(ASC_PROG_ERR,"Error unloading '%s'",p->partialpath);
-				}
-				err = err | thiserr;
+	struct ImportHandlerLibrary *lib = importhandler_library;
+	if(lib){
+		if(importhandler_unload_packages(0))return 1;
+		/* Slot zero is the built-in extlib handler, installed first. */
+		for(int i = IMPORTHANDLER_MAX - 1; i > 0; --i){
+			if(!lib->handlers[i])continue;
+			if(importhandler_destroy(lib->handlers[i])){
+				ERROR_REPORTER_HERE(ASC_PROG_ERR,"Failed to destroy import handler '%s'",lib->handlers[i]->name);
+				return 1;
 			}
-			if(!err){
-				gl_destroy(importhandler_library->packages);
-			}
+			lib->handlers[i] = NULL;
 		}
-		if(!err){
-			/* now unload the handlers */
-			for(i=0; i<IMPORTHANDLER_MAX; i++){
-				//MSG("i = %lu",i);
-				if(NULL!=importhandler_library->handlers[i]){
-					MSG("Unloading handler #%lu, '%s'",i,importhandler_library->handlers[i]->name);
-					thiserr = importhandler_destroy(importhandler_library->handlers[i]);
-					if(!thiserr){
-						importhandler_library->handlers[i] = NULL;
-						MSG("Destroyed import handler");
-					}
-					err = err | thiserr;
-				}
-			}
-			if(!err){
-				ASC_FREE(importhandler_library->handlers);
-				importhandler_library->handlers = NULL;
-				ASC_FREE(importhandler_library);
-				importhandler_library = NULL;
-			}
-		}
+		if(importhandler_unload_packages(1))return 1;
+		gl_destroy(lib->packages);
+		importhandler_destroy(lib->handlers[0]);
+		ASC_FREE(lib->handlers);
+		ASC_FREE(lib);
+		importhandler_library = NULL;
 	}
-	if(err)ERROR_REPORTER_HERE(ASC_PROG_WARNING,"Unable to destroy importhandler library");
-	return err;
+	/* Keys belong to the table. Objects are borrowed from the host. */
+	DestroyTable(importhandler_sharedpointers,0);
+	importhandler_sharedpointers = NULL;
+	return 0;
 }
 
 /** @return 0 on success */
@@ -697,7 +672,7 @@ int importhandler_setsharedpointer(const char *key, void *ptr){
 	/* woops! 'AddTableData' does *not* overwrite table entries! */
 	RemoveTableData(importhandler_sharedpointers,(char *)key);
 
-	AddTableData(importhandler_sharedpointers,ptr,key);
+	if(ptr)AddTableData(importhandler_sharedpointers,ptr,key);
 #ifdef IMPORTHANDLER_VERBOSE
 	CONSOLE_DEBUG("Set shared pointer '%s' to %p",key, ptr);
 #endif
@@ -706,7 +681,7 @@ int importhandler_setsharedpointer(const char *key, void *ptr){
 }
 
 void *importhandler_getsharedpointer(const char *key){
-	importhandler_createsharedpointertable();
+	if(!importhandler_sharedpointers)return NULL;
 	if(key==NULL){
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"key is NULL");
 		return NULL;

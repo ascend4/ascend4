@@ -18,7 +18,9 @@ Registry::setPointer(const char *key, void *val){
 
 Instanc *
 Registry::getInstance(const char *key){
-	return new Instanc((struct Instance*)importhandler_getsharedpointer(key));
+	struct Instance *instance = (struct Instance *)importhandler_getsharedpointer(key);
+	if(!instance)throw std::runtime_error("No active instance in the registry");
+	return new Instanc(instance);
 }
 
 Simulation &

@@ -242,9 +242,9 @@ void Asc_CompilerDestroy(void)
   DestroyStringSpace();
   Asc_DestroyScannerWorkBuffer();
 
+  /* Method destructors can live in the shared libraries we imported. */
+  DestroyExtFuncLibrary();
   importhandler_destroylibrary();
-
-  DestroyExtFuncLibrary();      /* deallocate external function nodes */
 
   /* some of the following calls are order dependent. see the headers.
    * In general, larger complex objects should be cleared before their

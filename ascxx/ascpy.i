@@ -593,13 +593,32 @@ void clearDisplayUnitsNameOverride(
 	be registered with libascend so that they can be accessed from external
 	script methods
 */
+%newobject Registry::getInstance;
 %include "registry.h"
 %extend Registry{
-	void set(const char *key, PyObject *obj){
-		/* CONSOLE_DEBUG("Registry::set(PyObject *obj=%p)",obj); */
+	void _set(const char *key, PyObject *obj){
 		self->setPyObject(key,obj);
 	}
+	%pythoncode %{
+		_browser = None
+
+		def set(self, key, obj):
+			if key != "browser":
+				return self._set(key, obj)
+			# The GUI owns the browser. Never dereference a borrowed PyObject*
+			# after the GUI has dropped its last reference.
+			if obj is None:
+				Registry._browser = None
+			else:
+				try:
+					Registry._browser = _weakref.ref(obj)
+				except TypeError:
+					# Some hosts (e.g. SimpleNamespace) lack weak reference support.
+					Registry._browser = lambda: obj
+	%}
 }
+
+%include "extpy.i"
 
 void shutdown();
 
