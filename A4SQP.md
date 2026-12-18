@@ -536,6 +536,13 @@ Restoration, acceptable convergence, KKT convergence, multiplier recovery, and
 bound-stationarity diagnostics are core policy. The adapters only pass options
 and relay the resulting status/progress data.
 
+The core reuses a successful stationarity fit and projected gradient for
+repeated checks of one complete evaluation at the same activity tolerance.
+Starting any new trial invalidates both, even if the trial fails. Updating
+the multiplier workspace after a QP invalidates the fit. The QP row duals
+remain separate. A relaxed projected-gradient test with a different
+activity tolerance computes its own projection.
+
 A4SQP tries LM by default on recognised unconstrained least-squares
 objectives. The ASCEND parameter `try_lsq` also accepts `OFF`, `GAUSS`,
 `PROJECTED_NEWTON` and, in LAPACK builds, `CONTINUATION`. To request reduced Newton on a native model, use

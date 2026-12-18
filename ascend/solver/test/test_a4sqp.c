@@ -627,6 +627,29 @@ static void test_a4sqp_c_api_objective_only(void){
 		(void)solve(problem,x,NULL,&obj,NULL,NULL,NULL,&data);
 		CU_ASSERT_DOUBLE_EQUAL(data.largest_trial,x_u[0],1e-14);
 	}
+	/* The first trust step stops just short of the upper bound. At the
+	 * same x only the relaxed projection should count that bound as active. */
+	free_problem(problem);
+	x_l[0] = -10.0;
+	x_u[0] = 5e-6;
+	problem = create_problem(1,x_l,x_u,0,NULL,NULL,0,0,0,
+		a4sqp_c_smoke_eval_f,NULL,a4sqp_c_smoke_eval_grad_f,NULL,NULL);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(problem);
+	CU_ASSERT(add_int_option(problem,"trust_unconstrained",1));
+	CU_ASSERT(add_int_option(problem,"kkt_convergence",0));
+	CU_ASSERT(add_int_option(problem,"max_iter",1));
+	for(int relaxed = 0; relaxed <= 1; ++relaxed){
+		x[0] = -1;
+		CU_ASSERT(add_int_option(problem,"acceptable_iter",relaxed));
+		status = solve(problem,x,NULL,NULL,NULL,NULL,NULL,NULL);
+		CU_ASSERT_DOUBLE_EQUAL(x[0],0,1e-12);
+		CU_ASSERT_EQUAL(status,relaxed ? A4SqpSolvedToAcceptableLevel : A4SqpMaximumIterationsExceeded);
+		CU_ASSERT_FATAL(termination(problem,0,&stop));
+		CU_ASSERT_DOUBLE_EQUAL(stop.projected_gradient,relaxed ? 0 : 2,1e-12);
+		/* The final statistics recompute the strict projection. */
+		CU_ASSERT(get_stats(problem,&stats));
+		CU_ASSERT_DOUBLE_EQUAL(stats.projected_gradient_inf,2,1e-12);
+	}
 
 cleanup:
 	if(problem != NULL && free_problem != NULL){
@@ -1649,6 +1672,53 @@ static A4SqpBool trial_jacobian(int n, double *x, int fresh, int m, int nnz,
 		row[0] = col[0] = 0;
 	}
 	return A4SQP_TRUE;
+}
+
+struct recovered_balance {
+	struct balance_test_data balance;
+	int hessians;
+};
+
+static A4SqpBool recovered_hessian(int n, double *x, int new_x, double factor, int m,
+		double *lambda, int new_lambda, int nnz, int *row, int *col, double *values, void *data){
+	if(!values){
+		row[0] = col[0] = 0;
+		return A4SQP_TRUE;
+	}
+	struct recovered_balance *test = data;
+	++test->hessians;
+	/* (x-1)^2 subject to x + x^2 = 6. The gradient and Jacobian both
+	 * change on each step. The last QP dual is for a different problem. */
+	CU_ASSERT_DOUBLE_EQUAL(lambda[0],2*(1-x[0])/(1+2*x[0]),1e-12);
+	values[0] = 2*(factor+lambda[0]);
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_recovered_hessian(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	CU_ASSERT_FATAL(create && release && set_str && solve);
+
+	double lo = 0, hi = 10, rhs = 6;
+	A4SqpProblem p = create(1,&lo,&hi,1,&rhs,&rhs,1,1,0,a4sqp_c_smoke_eval_f,
+		balance_value,a4sqp_c_smoke_eval_grad_f,balance_jacobian,recovered_hessian);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+	CU_ASSERT(set_str(p,"scaleopt","NONE"));
+	CU_ASSERT(set_str(p,"hessian","EXACT_LAGRANGIAN"));
+	CU_ASSERT(set_str(p,"exact_lagrangian_multipliers","RECOVERED"));
+	for(int i = 0; i < 2; ++i){
+		struct recovered_balance test = {{CURVED_BALANCE,0},0};
+		double x = i ? 3.5 : 0.25;
+		CU_ASSERT_EQUAL(solve(p,&x,NULL,NULL,NULL,NULL,NULL,&test),A4SqpSolveSucceeded);
+		CU_ASSERT_DOUBLE_EQUAL(x,2,1e-7);
+		CU_ASSERT(test.hessians >= 2);
+	}
+	release(p);
+	(void)Asc_DynamicUnLoad(lib);
 }
 
 static void test_a4sqp_trial_derivatives(void){
@@ -4568,6 +4638,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_supplied_scale_continuation) \
 	T(a4sqp_feasibility_start) \
 	T(a4sqp_attempt_history) \
+	T(a4sqp_recovered_hessian) \
 	T(a4sqp_trial_derivatives) \
 	T(a4sqp_complementarity) \
 	T(a4sqp_phase_slack) \

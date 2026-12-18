@@ -205,6 +205,13 @@ struct A4SqpCSolve {
 	int bfgs_fallback_count;
 	struct A4SqpCoreRestorationState restoration_state;
 	struct A4SqpCoreMultiplierEstimate lambda_est;
+	/* lambda_est can also hold QP duals. Only a successful stationarity
+	 * fit for the current complete view can be reused by KKT checks. */
+	int stationarity_valid;
+	double stationarity_tol;
+	int projection_valid;
+	double projection_tol;
+	double projection_inf;
 };
 
 static void a4sqp_c_refresh_stats(struct A4SqpCSolve *solve, int iterations);
@@ -653,6 +660,8 @@ static int a4sqp_c_view_values(struct A4SqpCSolve *solve, const double *x){
 
 	const int n = p->n, m = p->m;
 	solve->view_valid = 0;
+	solve->stationarity_valid = 0;
+	solve->projection_valid = 0;
 	solve->trial_jacobian_ready = 0;
 	if(a4sqp_view_prepare(view,n,m,0))return 1;
 	for(i = 0; i < n; ++i){
@@ -807,6 +816,10 @@ static const double *a4sqp_c_stationarity_multipliers(struct A4SqpCSolve *solve)
 	){
 		return solve->lambda;
 	}
+	if(solve->stationarity_valid && solve->stationarity_tol == solve->problem->opt.feas_tol){
+		return solve->lambda_est.lambda;
+	}
+	solve->stationarity_valid = 0;
 	a4sqp_view_get_core(&solve->view,&core);
 	core.has_objective = solve->has_objective;
 	if(a4sqp_core_multiplier_estimate_recover_stationarity(
@@ -819,6 +832,8 @@ static const double *a4sqp_c_stationarity_multipliers(struct A4SqpCSolve *solve)
 	if(solve->lambda_est.lambda == NULL || solve->lambda_est.n != solve->problem->m){
 		return solve->lambda;
 	}
+	solve->stationarity_tol = solve->problem->opt.feas_tol;
+	solve->stationarity_valid = solve->view_valid && !solve->callback_error;
 	return solve->lambda_est.lambda;
 }
 
@@ -2211,7 +2226,14 @@ static int a4sqp_c_try_active_bound_release(
 static double a4sqp_c_measure_convergence(struct A4SqpCSolve *solve, double active_tol){
 	struct A4SqpSolveStats *stats = &solve->problem->stats;
 	double sum = a4sqp_c_view_violation(&solve->view,&stats->max_constraint_violation);
-	stats->projected_gradient_inf = a4sqp_core_projected_gradient_inf(&solve->view,solve->has_objective,active_tol);
+	/* Unlike the multiplier fit, this projection is independent of QP
+	 * duals. The acceptable stopping test can use a different active set. */
+	if(!solve->projection_valid || solve->projection_tol != active_tol){
+		solve->projection_inf = a4sqp_core_projected_gradient_inf(&solve->view,solve->has_objective,active_tol);
+		solve->projection_tol = active_tol;
+		solve->projection_valid = solve->view_valid && !solve->callback_error && isfinite(solve->projection_inf);
+	}
+	stats->projected_gradient_inf = solve->projection_inf;
 	a4sqp_c_update_kkt_stats(solve);
 	return sum;
 }
@@ -2350,6 +2372,7 @@ static void a4sqp_c_core_after_qp_solve(void *vctx, const struct A4SqpQp *qp, in
 		options.feas_tol = p->opt.feas_tol;
 		options.elastic_penalty = solve->elastic_penalty;
 		options.row_dual_scale = solve->view.rel_scale;
+		solve->stationarity_valid = 0;
 		(void)a4sqp_core_multiplier_estimate_update_view(
 			&solve->lambda_est,
 			&solve->view,
