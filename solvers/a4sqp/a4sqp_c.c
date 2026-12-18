@@ -179,7 +179,6 @@ struct A4SqpCSolve {
 	int callback_error;
 	int view_valid;
 	int trial_jacobian_ready;
-	int fd_probe_failed;
 	enum A4SqpCoreStepStatus terminal_step;
 	int terminal_highs_model_status;
 	int step_evaluation_errors;
@@ -579,20 +578,25 @@ static int a4sqp_c_valid_index(int index, int base, int count){
 }
 
 /* A callback may rewrite coordinates on a values request. Check both
- * passes before using the coordinates to count or fill sparse rows. */
+ * passes for Jacobians and Hessians, including explicit zero entries. */
+static int a4sqp_c_valid_entries(const struct A4SqpProblemInfo *p, int nrows, int nnz,
+		const A4SqpIndex *row, const A4SqpIndex *col, const double *values){
+	for(int k = 0; k < nnz; ++k){
+		if(!a4sqp_c_valid_index(row[k],p->index_style,nrows)
+			|| !a4sqp_c_valid_index(col[k],p->index_style,p->n)
+			|| (values && !isfinite(values[k]))) return 0;
+	}
+	return 1;
+}
+
 static int a4sqp_c_eval_jacobian(const struct A4SqpProblemInfo *p, double *x, A4SqpBool new_x,
 		int nnz, A4SqpIndex *row, A4SqpIndex *col, double *values, void *user){
 	for(int k = 0; k < nnz; ++k){
 		if(values) values[k] = NAN;
 		else row[k] = col[k] = -1;
 	}
-	if(!p->eval_jac_g(p->n,x,new_x,p->m,nnz,row,col,values,user)) return 0;
-	for(int k = 0; k < nnz; ++k){
-		if(!a4sqp_c_valid_index(row[k],p->index_style,p->m)
-			|| !a4sqp_c_valid_index(col[k],p->index_style,p->n)
-			|| (values && !isfinite(values[k]))) return 0;
-	}
-	return 1;
+	return p->eval_jac_g(p->n,x,new_x,p->m,nnz,row,col,values,user)
+		&& a4sqp_c_valid_entries(p,p->m,nnz,row,col,values);
 }
 
 static int a4sqp_c_view_jacobian(struct A4SqpCSolve *solve, const double *x){
@@ -1059,118 +1063,6 @@ static int a4sqp_c_uses_exact_hessian(const struct A4SqpProblemInfo *p){
 		);
 }
 
-static int a4sqp_c_hess_values_are_zero(const double *values, int nnz){
-	int k;
-	if(values == NULL || nnz <= 0){
-		return 1;
-	}
-	for(k = 0; k < nnz; ++k){
-		if(!isfinite(values[k])){
-			return 0;
-		}
-		if(fabs(values[k]) > 1e-18){
-			return 0;
-		}
-	}
-	return 1;
-}
-
-static int a4sqp_c_hess_fill_objective_fd(
-	struct A4SqpCSolve *solve,
-	const double *x,
-	int nnz,
-	const A4SqpIndex *irow,
-	const A4SqpIndex *jcol,
-	double *values
-){
-	struct A4SqpProblemInfo *p;
-	double *xp = NULL;
-	double *xm = NULL;
-	double *gp = NULL;
-	double *gm = NULL;
-	double *g0 = NULL;
-	double *dense = NULL;
-	int i;
-	int j;
-	int k;
-	int status = 1;
-	if(solve == NULL || solve->problem == NULL || x == NULL || values == NULL){
-		return 1;
-	}
-	p = solve->problem;
-	const int n = p->n;
-	if(p->eval_grad_f == NULL || n <= 0){
-		return 1;
-	}
-	xp = A4SQP_NEW_ARRAY_OR_NULL(double,n);
-	xm = A4SQP_NEW_ARRAY_OR_NULL(double,n);
-	gp = A4SQP_NEW_ARRAY_OR_NULL(double,n);
-	gm = A4SQP_NEW_ARRAY_OR_NULL(double,n);
-	g0 = A4SQP_NEW_ARRAY_OR_NULL(double,n);
-	dense = A4SQP_NEW_ARRAY_CLEAR(double,(size_t)n * (size_t)n);
-	if(xp == NULL || xm == NULL || gp == NULL || gm == NULL || g0 == NULL || dense == NULL){
-		goto cleanup;
-	}
-	memcpy(xp,x,(size_t)n * sizeof(*xp));
-	memcpy(xm,x,(size_t)n * sizeof(*xm));
-	for(j = 0; j < n; ++j){
-		double old = x[j];
-		double h = sqrt(1e-12) * (fabs(old) > 1.0 ? fabs(old) : 1.0);
-		if(!isfinite(h) || h <= 0.0){
-			h = 1e-6;
-		}
-		xp[j] = old + h;
-		xm[j] = old - h;
-		if(
-			!p->eval_grad_f(n,xp,A4SQP_TRUE,gp,solve->user_data)
-			|| !p->eval_grad_f(n,xm,A4SQP_TRUE,gm,solve->user_data)
-		){
-			solve->fd_probe_failed = 1;
-			solve->callback_error = 1;
-			goto cleanup;
-		}
-		for(i = 0; i < n; ++i){
-			double value = p->obj_scaling * (gp[i] - gm[i]) / (2.0 * h);
-			if(!isfinite(value)){
-				solve->fd_probe_failed = 1;
-				solve->callback_error = 1;
-				goto cleanup;
-			}
-			dense[(size_t)i * n + j] = value;
-		}
-		xp[j] = old;
-		xm[j] = old;
-	}
-	for(i = 0; i < n; ++i){
-		for(j = i + 1; j < n; ++j){
-			double sym = 0.5 * (dense[(size_t)i * n + j] + dense[(size_t)j * n + i]);
-			dense[(size_t)i * n + j] = sym;
-			dense[(size_t)j * n + i] = sym;
-		}
-	}
-	for(k = 0; k < nnz; ++k){
-		if(!a4sqp_c_valid_index(irow[k],p->index_style,n)
-			|| !a4sqp_c_valid_index(jcol[k],p->index_style,n)){
-			values[k] = 0.0;
-		}else{
-			int row = irow[k] - p->index_style;
-			int col = jcol[k] - p->index_style;
-			values[k] = dense[(size_t)row * n + col];
-		}
-	}
-	(void)p->eval_grad_f(n,(double *)x,A4SQP_TRUE,g0,solve->user_data);
-	status = 0;
-
-cleanup:
-	A4SQP_FREE(xp);
-	A4SQP_FREE(xm);
-	A4SQP_FREE(gp);
-	A4SQP_FREE(gm);
-	A4SQP_FREE(g0);
-	A4SQP_FREE(dense);
-	return status;
-}
-
 /* Estimate row Hessians in physical coordinates. Keep each row separate so
  * its multiplier can change while the Jacobian remains locally affine. */
 #define A4SQP_PROBE_MAX_VARIABLES 9
@@ -1306,24 +1198,17 @@ static int a4sqp_c_assemble_exact(struct A4SqpCSolve *solve, const double *x,
 	int n = p->n;
 	/* Normalise once for both representations. Preserve callback order
 	 * when summing duplicates, including entries from opposite triangles. */
-	int count = 0;
 	for(int k = 0; k < nnz; ++k){
-		if(!a4sqp_c_valid_index(rows[k],p->index_style,n)
-			|| !a4sqp_c_valid_index(cols[k],p->index_style,n))continue;
-		if(!isfinite(values[k])){
-			solve->callback_error = 1;
-			return 0;
-		}
 		int i = rows[k] - p->index_style;
 		int j = cols[k] - p->index_style;
-		rows[count] = i >= j ? i : j;
-		cols[count] = i >= j ? j : i;
-		values[count++] = values[k] * (solve->view.var_scale[i] * solve->view.var_scale[j]);
+		rows[k] = i >= j ? i : j;
+		cols[k] = i >= j ? j : i;
+		values[k] *= solve->view.var_scale[i] * solve->view.var_scale[j];
 	}
 	/* Correction solves and small constraint-curvature probes need dense
 	 * access. Leave all shifts and equality-normal regularization to them. */
 	if(step && (n > A4SQP_PROBE_MAX_VARIABLES || (!solve->probe_calls_left && !solve->row_hessians_valid))){
-		int ok = a4sqp_hessian_try_band(&solve->sparse,n,count,rows,cols,values,p->opt.hess_reg);
+		int ok = a4sqp_hessian_try_band(&solve->sparse,n,nnz,rows,cols,values,p->opt.hess_reg);
 		if(ok < 0)return 1;
 		if(ok){
 			step->is_sparse = 1;
@@ -1338,7 +1223,7 @@ static int a4sqp_c_assemble_exact(struct A4SqpCSolve *solve, const double *x,
 	if(!solve->hess.dense && a4sqp_c_hess_reset_identity(solve,1.0))return 1;
 	double *dense = solve->hess.dense;
 	memset(dense,0,(size_t)n * n * sizeof(*dense));
-	for(int k = 0; k < count; ++k){
+	for(int k = 0; k < nnz; ++k){
 		int i = rows[k], j = cols[k];
 		dense[(size_t)i*n+j] += values[k];
 		if(i != j)dense[(size_t)j*n+i] += values[k];
@@ -1398,54 +1283,23 @@ static int a4sqp_c_hess_update_exact(struct A4SqpCSolve *solve, const double *x,
 		}
 	}
 	void *hessian_data = p->fit_workspace ? p->fit_workspace : solve->user_data;
-	if(!p->eval_h(
-		p->n,
-		(double *)x,
-		A4SQP_TRUE,
-		obj_factor,
-		p->m,
-		lambda,
-		A4SQP_TRUE,
-		nnz,
-		irow,
-		jcol,
-		NULL,
-		hessian_data
-	) || !p->eval_h(
-		p->n,
-		(double *)x,
-		A4SQP_FALSE,
-		obj_factor,
-		p->m,
-		lambda,
-		A4SQP_FALSE,
-		nnz,
-		irow,
-		jcol,
-		values,
-		hessian_data
-	)){
-		A4SQP_FREE(irow);
-		A4SQP_FREE(jcol);
-		A4SQP_FREE(values);
-		A4SQP_FREE(lambda);
+	/* A linear objective or a locally flat point can have an all-zero
+	 * Hessian. Detect missing entries directly, without probing gradients. */
+	for(k = 0; k < nnz; ++k){
+		irow[k] = jcol[k] = -1;
+		values[k] = NAN;
+	}
+	int status = 0;
+	if(!p->eval_h(p->n,(double *)x,A4SQP_TRUE,obj_factor,p->m,lambda,A4SQP_TRUE,
+			nnz,irow,jcol,NULL,hessian_data)
+		|| !a4sqp_c_valid_entries(p,p->n,nnz,irow,jcol,NULL)
+		|| !p->eval_h(p->n,(double *)x,A4SQP_FALSE,obj_factor,p->m,lambda,A4SQP_FALSE,
+			nnz,irow,jcol,values,hessian_data)
+		|| !a4sqp_c_valid_entries(p,p->n,nnz,irow,jcol,values)){
 		solve->callback_error = 1;
-		return 0;
+	}else{
+		status = a4sqp_c_assemble_exact(solve,x,step,nnz,irow,jcol,values);
 	}
-	if(
-		!p->fit_workspace && a4sqp_c_streq(p->opt.hessian,"EXACT_OBJ")
-		&& solve->has_objective
-		&& a4sqp_c_hess_values_are_zero(values,nnz)
-	){
-		if(a4sqp_c_hess_fill_objective_fd(solve,x,nnz,irow,jcol,values)){
-			A4SQP_FREE(irow);
-			A4SQP_FREE(jcol);
-			A4SQP_FREE(values);
-			A4SQP_FREE(lambda);
-			return 1;
-		}
-	}
-	int status = a4sqp_c_assemble_exact(solve,x,step,nnz,irow,jcol,values);
 	A4SQP_FREE(irow);
 	A4SQP_FREE(jcol);
 	A4SQP_FREE(values);
@@ -2409,7 +2263,6 @@ static int a4sqp_c_core_prepare_hessian(void *vctx, struct A4SqpStepHessian *ste
 	p = solve->problem;
 	memset(step_hess,0,sizeof(*step_hess));
 	solve->using_bfgs_fallback = 0;
-	solve->fd_probe_failed = 0;
 	step_hess->n = p->n;
 	if(!a4sqp_c_uses_exact_hessian(p)){
 		if(!solve->hess.dense && a4sqp_c_hess_reset_identity(solve,1.0)){
@@ -3033,13 +2886,6 @@ static int a4sqp_c_should_retry_auto_scaling(
 	if(p->x_scale != NULL || p->g_scale != NULL){
 		return 0;
 	}
-	/* An auxiliary finite-difference probe can leave the domain even though
-	 * the incumbent is valid. Retry only if feasibility restoration has a
-	 * different starting point to try. */
-	if(status == A4SqpInvalidNumberDetected && solve->terminal_step == A4SQP_CORE_STEP_HESSIAN_ERROR
-		&& solve->fd_probe_failed && solve->view_valid){
-		return p->opt.restoration && a4sqp_c_balance_outside_trust_box(&solve->view,&p->opt);
-	}
 	return status == A4SqpMaximumIterationsExceeded || status == A4SqpErrorInStepComputation;
 }
 
@@ -3056,7 +2902,6 @@ static const char *a4sqp_c_termination_reason(const struct A4SqpCSolve *solve,
 		if(solve->view.obj_derivative_errors) return "objective_gradient";
 		if(solve->view.calc_errors) return "constraint_values";
 		if(solve->view.derivative_errors) return "constraint_jacobian";
-		if(solve->fd_probe_failed) return "hessian_gradient_probe";
 		if(solve->terminal_step == A4SQP_CORE_STEP_HESSIAN_ERROR) return "hessian_evaluation";
 		return "evaluation";
 	case A4SqpErrorInStepComputation:

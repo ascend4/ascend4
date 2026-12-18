@@ -77,6 +77,9 @@ typedef A4SqpBool (*A4SqpEvalJacGCB)(
 	A4SqpUserDataPtr user_data
 );
 
+/* As for eval_jac_g, supply every coordinate and every finite value.
+ * An all-zero result is valid curvature at this point. Return A4SQP_FALSE
+ * for an evaluation failure and omit the callback if unsupported. */
 typedef A4SqpBool (*A4SqpEvalHCB)(
 	A4SqpIndex n,
 	A4SqpNumber *x,

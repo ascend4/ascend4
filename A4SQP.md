@@ -520,8 +520,16 @@ an informational message and uses BFGS for that solve. An explicit
 `EXACT_OBJ` remains available with blackbox constraints when the objective
 supports exact derivatives. The default remains BFGS.
 
-HiGHS requires a convex QP, so exact Hessians are regularized to a
-positive-semidefinite step model before QP assembly.
+An exact Hessian can be zero, for example when minimising a calculated
+heat duty. A4SQP accepts explicit zeros without differencing objective
+gradients. Missing entries or a failed callback cause an evaluation
+error. HiGHS requires a convex QP, so exact Hessians are regularized to
+a positive-semidefinite step model before QP assembly. The option
+`hess_fallback_ratio` controls when a large regularization triggers
+BFGS. On small constrained problems, an `EXACT_OBJ` retry with automatic
+scaling can still estimate constraint curvature by differencing
+Jacobians. The option `constraint_probe_limit` caps those extra calls.
+See the [callback contract](A4SQP_C_API.md).
 
 Restoration, acceptable convergence, KKT convergence, multiplier recovery, and
 bound-stationarity diagnostics are core policy. The adapters only pass options

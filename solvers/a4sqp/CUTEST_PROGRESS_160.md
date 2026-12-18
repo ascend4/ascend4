@@ -8,6 +8,8 @@ CRESC4, CRESC50 and CRESC100 reach verified strict success in all three A4SQP pr
 
 ## What derivative information does the solver use?
 
+Accepting a supplied zero objective Hessian reduced `EXACT_OBJ` objective-gradient calls from 110,638 to 36,293 (67.2%) across 159 completed pairs against `0916c2be`. All returned the same status, primal vector and objective. Calls fell on 22 problems, including FEEDLOC (34,225 to 197), and rose only on [WATER](CUTEST_NETWORK_CONSTRAINTS.md#water-feasibility-restart). DMN37143LS timed out in both builds. DMN15103LS was repeated in isolation in both builds after a timeout under concurrent load. All three profiles retained their classified and verified outcomes.
+
 Deferring trial derivatives in `4ec9d041` reduced CUTEst's reported objective gradient evaluations by 47.6% and constraint Jacobian evaluations by 17.8% across 464 paired runs against `162e60c1`. Each pair returned the same status, primal vector, objective and iteration count. The comparison covers all 160 Lagrangian BFGS runs and the 152 non-diffraction runs in each exact profile. The full replay also includes 16 exact-profile diffraction runs. Fourteen returned directly from least squares and both DMN37143LS runs timed out at 30 seconds.
 
 All three A4SQP columns use analytical first derivatives and the same automatic least-squares policy (`--try-lsq AUTO`) on every problem. The columns differ in access to second derivatives. Both exact profiles can discover affine variables in eligible least-squares fits. The first-derivative profile can use the residual Jacobian and runs Levenberg–Marquardt without a Hessian probe. [CUTEst driver](cutest/a4sqp_main.c) · [Automatic discovery](CUTEST_DIAMON.md#blind-cutest-fallback-and-memory-limits)

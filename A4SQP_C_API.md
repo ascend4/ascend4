@@ -278,9 +278,16 @@ The following semantics are intended to match IPOPT where practical:
   Missing entries and invalid coordinates cause a Jacobian evaluation error.
 - `eval_h(..., values == NULL)` requests lower-triangle Hessian sparsity.
 - `eval_h(..., values != NULL)` requests Hessian values for `x`,
-  `obj_factor`, and `lambda`.
-- `eval_h == NULL` or `nele_hess == 0` means use the selected approximation
-  mode, normally BFGS.
+  `obj_factor`, and `lambda`. Supply all `nele_hess` coordinates in the
+  structure call and a finite value for every slot in the values call.
+  Both calls must leave the coordinates in range. An all-zero Hessian is
+  valid. A4SQP uses it directly without differencing objective gradients.
+  Missing entries, invalid coordinates and callback failures report
+  `hessian_evaluation`.
+- With `eval_h == NULL`, `AUTO` selects BFGS and explicit exact modes are
+  unavailable. With a callback and `nele_hess == 0`, exact modes start
+  with an identity matrix. To supply zero curvature explicitly, declare
+  diagonal entries and return zeros.
 - `eval_f == NULL` is allowed only for feasibility-only problems; the
   objective is treated as zero.
 - `m == 0` objective-only problems are valid.

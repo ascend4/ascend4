@@ -868,6 +868,89 @@ static void test_a4sqp_jacobian_validation(void){
 	(void)Asc_DynamicUnLoad(lib);
 }
 
+/* A linear objective supplies a valid zero, even at a variable bound.
+ * No gradient request should move away from the last objective point. */
+enum hessian_case {
+	HESS_ZERO, HESS_MISSING_COL, HESS_BAD_ROW, HESS_MISSING_VALUE, HESS_NONFINITE, HESS_FAILED
+};
+
+struct hessian_test_data {
+	int base, gradients, hessians;
+	enum hessian_case kind;
+	double point;
+};
+
+static A4SqpBool linear_cost(int n, double *x, int fresh, double *f, void *data){
+	struct hessian_test_data *test = data;
+	(void)n; (void)fresh;
+	test->point = x[0];
+	*f = -x[0];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool linear_cost_gradient(int n, double *x, int fresh, double *grad, void *data){
+	struct hessian_test_data *test = data;
+	(void)n;
+	CU_TEST(!fresh && x[0] == test->point);
+	++test->gradients;
+	grad[0] = -1;
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool linear_cost_hessian(int n, double *x, int fresh, double factor,
+		int m, double *lambda, int new_lambda, int nnz, int *row, int *col, double *values, void *data){
+	struct hessian_test_data *test = data;
+	(void)n; (void)x; (void)fresh; (void)factor; (void)m; (void)lambda; (void)new_lambda; (void)nnz;
+	if(!values){
+		row[0] = test->base;
+		if(test->kind != HESS_MISSING_COL)col[0] = test->base;
+		return A4SQP_TRUE;
+	}
+	++test->hessians;
+	if(test->kind == HESS_BAD_ROW)row[0] = INT_MIN;
+	if(test->kind != HESS_MISSING_VALUE)values[0] = test->kind == HESS_NONFINITE ? INFINITY : 0;
+	return test->kind != HESS_FAILED;
+}
+
+static void test_a4sqp_hessian_validation(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	a4sqp_termination_fn termination = (a4sqp_termination_fn)Asc_DynamicFunction(lib,"GetA4SqpTermination");
+	CU_ASSERT_FATAL(create && release && set_str && solve && termination);
+	for(int base = 0; base <= 1; ++base){
+		double lo = 0, hi = 1;
+		A4SqpProblem p = create(1,&lo,&hi,0,NULL,NULL,0,1,base,
+			linear_cost,NULL,linear_cost_gradient,NULL,linear_cost_hessian);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"hessian","EXACT_OBJ"));
+		for(int kind = HESS_ZERO; kind <= HESS_FAILED; ++kind){
+			struct hessian_test_data test = {.base = base, .kind = kind};
+			double x = 0;
+			enum A4SqpApplicationReturnStatus status = solve(p,&x,NULL,NULL,NULL,NULL,NULL,&test);
+			if(kind == HESS_ZERO){
+				CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
+				CU_ASSERT_DOUBLE_EQUAL(x,1,1e-7);
+				CU_ASSERT_EQUAL(test.hessians,1);
+				CU_ASSERT_EQUAL(test.gradients,2);
+			}else{
+				struct A4SqpTermination stop;
+				CU_ASSERT_EQUAL(status,A4SqpInvalidNumberDetected);
+				CU_ASSERT_FATAL(termination(p,0,&stop));
+				CU_ASSERT_STRING_EQUAL(stop.reason,"hessian_evaluation");
+				CU_ASSERT_EQUAL(x,0);
+				CU_ASSERT_EQUAL(test.hessians,kind == HESS_MISSING_COL ? 0 : 1);
+				CU_ASSERT_EQUAL(test.gradients,1);
+			}
+		}
+		release(p);
+	}
+	(void)Asc_DynamicUnLoad(lib);
+}
+
 static void test_a4sqp_feasible_restart(void){
 	const char *lib = A4SQP_CORE_LIBRARY;
 	if(Asc_DynamicLoad(lib,NULL) != 0){
@@ -2202,7 +2285,7 @@ cleanup:
 	Asc_CompilerDestroy();
 }
 
-static void a4sqp_check_evaluation_domain(const char *model, int probe){
+static void a4sqp_check_evaluation_domain(const char *model, int exact){
 	int status;
 	struct Instance *sim = NULL;
 	slv_system_t sys = NULL;
@@ -2223,16 +2306,18 @@ static void a4sqp_check_evaluation_domain(const char *model, int probe){
 	SLV_PARAM_BOOL(&params,find_param_index(&params,"safeeval")) = TRUE;
 	SLV_PARAM_BOOL(&params,find_param_index(&params,"kkt_convergence")) = TRUE;
 	slv_set_char_parameter(&SLV_PARAM_CHAR(&params,find_param_index(&params,"try_lsq")),"OFF");
-	slv_set_char_parameter(&SLV_PARAM_CHAR(&params,find_param_index(&params,"hessian")),probe ? "EXACT_OBJ" : "BFGS");
+	slv_set_char_parameter(&SLV_PARAM_CHAR(&params,find_param_index(&params,"hessian")),exact ? "EXACT_OBJ" : "BFGS");
 	slv_set_parameters(sys,&params);
 	struct var_variable *x = slv_get_solvers_var_list(sys)[0];
 	struct A4SqpSystem *a4sys = slv_get_client_token(sys);
-	if(probe){
+	if(exact){
+		/* The initial curvature is tiny. A central gradient probe at
+		 * x = -1e-6 would leave the fractional power's domain. */
 		var_set_value(x,0);
 		CU_ASSERT_FATAL(slv_presolve(sys) == 0);
-		CU_ASSERT(slv_solve(sys) != 0);
-		CU_ASSERT(!a4sys->status.converged);
-		CU_ASSERT_EQUAL(var_value(x),0);
+		CU_ASSERT_EQUAL(slv_solve(sys),0);
+		CU_ASSERT(a4sys->status.converged);
+		CU_ASSERT_DOUBLE_EQUAL(var_value(x),pow(1.0/6.5,1.0/5.5)-5e-7,1e-6);
 		CU_ASSERT_EQUAL(a4sys->view.obj_calc_errors,0);
 		CU_ASSERT_EQUAL(a4sys->view.obj_derivative_errors,0);
 		goto cleanup;
@@ -4294,6 +4379,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_sparse_hessian_assembly) \
 	T(a4sqp_hessian_dimensions) \
 	T(a4sqp_jacobian_validation) \
+	T(a4sqp_hessian_validation) \
 	T(a4sqp_feasible_restart) \
 	T(a4sqp_constraint_curvature) \
 	T(a4sqp_failed_retry) \
