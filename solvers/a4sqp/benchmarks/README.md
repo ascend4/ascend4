@@ -304,3 +304,146 @@ the incompressible enthalpy model. Unsupported states, including the
 two-phase region, request bounded numerical differences. A tied minimum
 also uses differences, which may give a directional slope at a kink.
 The callbacks provide no second derivatives.
+
+## Native distillation columns
+
+[column.a4c](../../../models/test/a4sqp/column.a4c) extends the four
+`solver_column` examples in [column.a4l](../../../models/column.a4l).
+Each starts with the original QRSlv mass balance, full thermodynamics
+and adiabatic solves and runs the original self-test. The optimisation
+varies the reflux ratio from 1 to 1.6, starting at 1.3, with reboil ratio
+fixed at 1. It minimises reboiler duty subject to a lower bound on the
+light component's mole fraction in the distillate. The simple column
+and the C5–C7 demo describe the same separation.
+
+From a built tree with ascpy, QRSlv, A4SQP and HiGHS, use the Python
+interpreter used to build ascpy. The default case is `mw` with `EXPAND`.
+
+```sh
+export LD_LIBRARY_PATH="$PWD:$PWD/solvers/a4sqp:$HOME/.local/lib:${LD_LIBRARY_PATH:-}"
+export ASCENDSOLVERS="$PWD/solvers/qrslv:$PWD/solvers/a4sqp"
+export ASCENDLIBRARY="$PWD/models"
+export PYTHONPATH="$PWD/ascxx:$PWD/pygtk"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python3 solvers/a4sqp/benchmarks/column.py --case mw
+python3 solvers/a4sqp/benchmarks/column.py --case abc --reference
+python3 solvers/a4sqp/benchmarks/column.py --case c567 --decomp QUICK --presolve
+```
+
+The progress log on stderr gives the partition. The ascpy instance check
+also reports unassigned triple-point constants (`Tt`) in the original
+demos. These constants do not enter the active equations.
+
+### What EXPAND brings back
+
+The duty depends on the column balances. The distillate mole fraction
+is a downstream calculation. In every case the first solve takes reflux
+to 1 and misses the purity specification. `CHECK` reports the violation
+and fails, as expected. `EXPAND` adds just the purity variable and its
+defining equation, then solves once more. The table counts equations.
+Each OPT problem has one more variable than equations.
+
+| Case | OFF | PRE equations removed | OPT with PRE or QUICK | OPT with CHECK | OPT after EXPAND | Remaining POST |
+|---|---:|---:|---:|---:|---:|---:|
+| Methanol–water (`mw`) | 1,198 | 123 | 1,075 | 627 | 628 | 447 |
+| C5–C7 (`c567`, `simple`) | 1,509 | 150 | 1,359 | 809 | 810 | 549 |
+| Acetone–benzene–chloroform (`abc`) | 1,573 | 154 | 1,419 | 865 | 866 | 553 |
+
+`QUICK` keeps all the bounded downstream outputs here. On methanol–water,
+both `PRE` and `QUICK` needed 37 iterations. `EXPAND` took four before
+and two after bringing the purity bound back. These settings are local
+to the benchmark. The linear objective uses `EXACT_OBJ`, regularisation
+of 1e-6, second-order corrections, a 12,000-iteration QP limit and a
+scaled feasibility tolerance of 5e-6. The acetone case uses
+`ROW_2NORM_T5` to avoid short steps after expansion.
+
+### Independent checks
+
+In a separate simulation QRSlv fixes the purity at the target and solves
+for reflux. Fixed-reflux solves 0.001 either side check that duty and
+purity both increase locally. QRSlv also replays the A4SQP reflux with
+the original phase equations. The benchmark checks the design against
+the reference within 1e-4 in reflux, 1e-5 in purity and 5 W in duty.
+It allows at most 1e-7 purity shortfall, 1e-5 mol/s component imbalance
+and 1 W energy imbalance. The CSV includes the SQP and replayed duties at
+the returned reflux. `delta_W` compares the SQP duty with the duty at the
+QRSlv purity limit.
+
+| Case | Minimum purity | QRSlv reflux | QRSlv duty (kW) | EXPAND duty (kW) | SQP iterations |
+|---|---:|---:|---:|---:|---:|
+| `mw` | 0.965 methanol | 1.112549 | 124.106320 | 124.107042 | 6 |
+| `c567` | 0.700 n-pentane | 1.204010 | 149.960495 | 149.960773 | 7 |
+| `simple` | 0.700 n-pentane | 1.204010 | 149.960495 | 149.960748 | 7 |
+| `abc` | 0.530 acetone | 1.148743 | 150.912192 | 150.912203 | 5 |
+
+### Cost of a zero objective Hessian
+
+The gradient fallback once recovered missing curvature. In a replay of
+`b682454a`, ASCEND returned a zero Hessian for Rosenbrock at `(-1.2, 1)`.
+Differencing gradients recovered the diagonal entries 1,330 and 200.
+Disabling the fallback broke that test. Applying just the integer-power
+reverse AD fix from `2224c4b2` let all 18 active tests from that revision
+pass with the fallback disabled. The current [Rosenbrock
+test](../../../ascend/solver/test/test_a4sqp.c) checks the derivatives
+directly.
+
+The column objective is a single SQP variable divided by 100 kW. Its
+gradient is constant, so its Hessian is exactly zero. Duty varies
+nonlinearly with reflux through the column equations. Differencing the
+objective gradient alone cannot recover that constraint curvature.
+
+The [native adapter](../asc_a4sqp_hessian.c) supplies
+explicit zeros on the diagonal because an empty pattern asks the core
+for the identity matrix. At `0916c2be`, when every supplied entry had
+magnitude at most 1e-18, `EXACT_OBJ` would build a dense Hessian by
+differencing gradients in **every** coordinate, then extract the requested
+sparse entries. Each perturbation caused ASCEND to recalculate all the
+retained residuals and their Jacobian.
+For methanol–water, four steps with 628 variables and two with 629
+account for `4 × (2 × 628 + 1) + 2 × (2 × 629 + 1) = 7,546` extra
+gradient calls, including the calls to restore the original points.
+
+In a local instrumented `EXPAND` run, calls to
+[`a4sqp_view_capture_derivatives`](../asc_a4sqp_view.c) fell from
+7,594 to 48 and CPU time from 31.1 to 11.0 seconds.
+All four cases returned identical designs and iteration counts with
+the supplied Hessian. The times below are single runs with
+`MALLOC_DEBUG=0`, including SQP presolve, expansion and POST verification.
+Initialisation and independent QRSlv checks are excluded.
+
+| Case | Mode | Previous CPU s | CPU s with supplied zeros |
+|---|---|---:|---:|
+| `mw` | QUICK | 483.7 | 227.2 |
+| `mw` | EXPAND | 28.2 | 9.6 |
+| `c567` | EXPAND | 65.8 | 31.3 |
+| `simple` | EXPAND | 73.1 | 41.6 |
+| `abc` | EXPAND | 70.7 | 34.4 |
+
+The full `OFF` problem was much slower. Before the change it completed
+six iterations in a 12-minute trial. In a separate one-step run after
+the change, fitting multipliers took 121 CPU seconds and HiGHS took
+5 seconds. This cost remains even with cheap objective derivatives.
+
+### Phase disappearance
+
+The benchmark requires both phases on the 13 equilibrium stages,
+including the reboiler. It fixes the two phase-disappearance slacks per
+stage at zero and excludes their product equations together, as described
+in [thermodynamics.a4l](../../../models/thermodynamics.a4l). The feed
+is unchanged. In QRSlv sweeps from 1 to 1.6 in steps of 0.1 the smaller
+phase fraction on every stage exceeded 0.328. Recheck this assumption
+before applying the simplification to a different operating range.
+
+`--allow-disappearance` retains those 26 variables and equations.
+On methanol–water A4SQP reported convergence at 128.590 kW after one
+iteration. The benchmark rejects this result. A tiny positive slack
+can be treated as active while the multiplier fit assigns a very large
+multiplier to its product equation.
+
+The same stopping problem occurs with decomposition off. Minimise
+`x` subject to `s*(2-x) = 0`, `1 <= x <= 1.8` and `0 <= s <= 1`.
+At `x = 1.5`, `s = 3e-8` the equality residual is 1.5e-8. The fitted
+equality multiplier can cancel the objective gradient with magnitude
+`1/s`, leaving an implied lower-bound multiplier of `0.5/s`. Its
+product with the bound gap is still 0.5. A4SQP accepts this start.
+Starting at exactly `s = 0` gives the correct solution `x = 1`.

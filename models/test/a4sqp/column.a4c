@@ -1,0 +1,45 @@
+REQUIRE "column.a4l";
+
+(* Keep the staged QRSlv initialisation and the original column self-tests.
+   The reboil ratio remains fixed. Vary reflux to minimise reboiler duty
+   subject to a minimum mole fraction in the distillate. *)
+MODEL a4sqp_reflux_study(
+	tower WILL_BE simple_column;
+	light IS_A symbol_constant;
+	target IS_A real_constant;
+);
+	reflux ALIASES tower.condenser.reflux_ratio;
+	purity ALIASES tower.distillate.y[light];
+	duty: MINIMIZE tower.Qin_reboiler / 100 {kW};
+METHODS
+METHOD both_phases;
+	(* Use the two-phase branch described in thermodynamics.a4l for the
+	   trays and reboiler. The feed can still be a saturated liquid. *)
+	FOR j IN tower.VLE_set DO
+		FIX tower.Tray[j].state.slack_PhaseDisappearance['liquid1','vapor'] := 0;
+		tower.Tray[j].state.complementarity['liquid1','vapor'].included := FALSE;
+	END FOR;
+END both_phases;
+METHOD design;
+	reflux.lower_bound := 1;
+	reflux.upper_bound := 1.6;
+	FREE reflux;
+	purity.lower_bound := target;
+END design;
+END a4sqp_reflux_study;
+
+MODEL a4sqp_column_mw REFINES mw_demo_column;
+	study IS_A a4sqp_reflux_study(demo.Column, 'methanol', 0.965);
+END a4sqp_column_mw;
+
+MODEL a4sqp_column_c567 REFINES c567_demo_column;
+	study IS_A a4sqp_reflux_study(demo.Column, 'n_pentane', 0.70);
+END a4sqp_column_c567;
+
+MODEL a4sqp_column_abc REFINES abc_demo_column;
+	study IS_A a4sqp_reflux_study(demo.Column, 'acetone', 0.53);
+END a4sqp_column_abc;
+
+MODEL a4sqp_column_simple REFINES test_simple_column;
+	study IS_A a4sqp_reflux_study(Column, 'n_pentane', 0.70);
+END a4sqp_column_simple;

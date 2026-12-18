@@ -529,7 +529,8 @@ a positive-semidefinite step model before QP assembly. The option
 BFGS. On small constrained problems, an `EXACT_OBJ` retry with automatic
 scaling can still estimate constraint curvature by differencing
 Jacobians. The option `constraint_probe_limit` caps those extra calls.
-See the [callback contract](A4SQP_C_API.md).
+See the [callback contract](A4SQP_C_API.md) and the
+[distillation column benchmark](solvers/a4sqp/benchmarks/README.md#native-distillation-columns).
 
 Restoration, acceptable convergence, KKT convergence, multiplier recovery, and
 bound-stationarity diagnostics are core policy. The adapters only pass options
