@@ -8,7 +8,7 @@ A4SQP_OPTION(SCALEOPT,STR,scaleopt,"Scaling option",1,
 		"Scaling option for the A4SQP problem view.",
 		"ROW_2NORM",((const char *const[]){"AUTO","NONE","ROW_2NORM","ROW_2NORM_T2","ROW_2NORM_T5","ROW_2NORM_T10","ROW_2NORM_T100","ROW_2NORM_F1E-2","ROW_2NORM_F1E-4","RELNOM",NULL}),A4SQP_TRUE)
 A4SQP_OPTION(HESS_MODE,STR,hessian,"Hessian model",1,
-		"AUTO uses the exact Lagrangian Hessian when available and BFGS otherwise. BFGS uses objective gradients. BFGS_LAGRANGIAN also uses constraint gradients and signed QP multipliers.",
+		"AUTO uses the exact Lagrangian Hessian when available and BFGS otherwise. BFGS uses objective gradients. BFGS_LAGRANGIAN also uses constraint gradients and signed QP multipliers. ASCEND starts with EXACT_OBJ for a one-variable least-squares target with affine residuals and complementary variables.",
 		"BFGS",((const char *const[]){"AUTO","BFGS","EXACT_OBJ","EXACT_LAGRANGIAN","BFGS_LAGRANGIAN",NULL}),A4SQP_TRUE)
 A4SQP_OPTION(EXACT_LAGRANGIAN_MULTIPLIERS,STR,exact_lagrangian_multipliers,"Exact Hessian multipliers",3,
 		"Multiplier source for exact Lagrangian Hessian callbacks: ROW_DUAL_SIGNED, ROW_DUAL, or RECOVERED.",
@@ -89,10 +89,10 @@ A4SQP_OPTION(FILTER_MARGIN,NUM,filter_margin,"Filter-lite margin",2,
 		"Required fractional constraint-violation reduction for filter-lite acceptance.",
 		1e-4,0.0,0.999999,A4SQP_TRUE)
 A4SQP_OPTION(SECOND_ORDER_CORRECTION,BOOL,second_order_correction,"Second-order correction",3,
-		"Try the linearised constraints without elastic variables first and correct infeasible SQP trials before backtracking.",
+		"Try the linearised constraints without elastic variables first and correct infeasible SQP trials before backtracking. ASCEND enables this for direct products of two nonnegative variables constrained to zero.",
 		0,A4SQP_TRUE)
 A4SQP_OPTION(SOC_MAX_ITER,INT,soc_max_iter,"SOC maximum corrections",3,
-		"Maximum feasibility-correction sweeps applied to a regular SQP trial step when second_order_correction is enabled.",
+		"Maximum feasibility-correction sweeps applied to a regular SQP trial step when second_order_correction is enabled. ASCEND starts with eight sweeps for direct complementarity products.",
 		2,0,20,A4SQP_TRUE)
 A4SQP_OPTION(TRUST_RADIUS_INIT,NUM,trust_radius_init,"Initial trust radius",2,
 		"Initial scaled infinity-norm trust-region radius for the primal SQP step.",
@@ -174,7 +174,7 @@ A4SQP_OPTION(NLP_UPPER_BOUND_INF,NUM,nlp_upper_bound_inf,"NLP upper infinity",3,
 		"Values greater than or equal to this are treated as absent upper bounds.",
 		A4SQP_C_DEFAULT_UPPER_INF,0.0,1e300,A4SQP_TRUE)
 A4SQP_OPTION(VARIABLE_SCALE_PRIORITY,STR,variable_scale_priority,"Variable scale priority",1,
-		"AUTO prefers supplied nominals and permits inference on a mixed-scale AUTO retry without supplied scales. MODEL disables inference. START prefers starting magnitudes from the first attempt.",
+		"AUTO prefers supplied nominals. It can rescale weak output columns in ASCEND complementarity problems and infer missing scales on mixed-scale AUTO retries. MODEL disables inference. START prefers starting magnitudes from the first attempt.",
 		"AUTO",((const char *const[]){"AUTO","MODEL","START",NULL}),A4SQP_TRUE)
 A4SQP_OPTION(CONSTRAINT_PROBE_LIMIT,INT,constraint_probe_limit,"Constraint curvature probe calls",3,
 		"Maximum extra Jacobian callbacks per solve on a small constrained exact-objective AUTO retry. Zero disables curvature probes.",

@@ -36,6 +36,7 @@
 #include <solvers/a4sqp/a4sqp_lsq.h>
 #include <solvers/a4sqp/a4sqp_hessian.h>
 #include <solvers/a4sqp/a4sqp_qp_highs.h>
+#include <solvers/a4sqp/a4sqp_scale.h>
 
 #include <test/common.h>
 
@@ -2005,6 +2006,9 @@ static void test_a4sqp_phase_flash(void){
 	if(result < 0)CU_SKIP("A4SQP and QRSlv required for the flash");
 	CU_ASSERT_EQUAL(result,0);
 	CU_ASSERT_EQUAL(a4sqp_run_model(file,"a4sqp_heat_flash","heat",1),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model(file,"a4sqp_heat_from_liquid","from_liquid",0),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model(file,"a4sqp_cool_from_vapour","from_vapour",0),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model(file,"a4sqp_cool_bfgs","cool_bfgs",0),0);
 }
 
 static void test_a4sqp_second_order_correction(void){
@@ -2125,6 +2129,35 @@ static void test_a4sqp_view_reuse(void){
 	CU_ASSERT_PTR_NULL(view.jac_row_start);
 	CU_ASSERT_PTR_NULL(view.jac_value);
 	destroy(&view);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
+static void test_a4sqp_balance_nominals(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	typedef int (*balance_fn)(const struct A4SqpView *,const int32 *,real64 *);
+	balance_fn balance = (balance_fn)Asc_DynamicFunction(lib,"a4sqp_balance_nominals");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(balance);
+
+	/* Only columns 1 and 2 should grow. Column 4 occurs in another row
+	 * with zero derivative, 6 occurs in the objective, 7 has a narrow
+	 * range and 8 occurs in an inequality. */
+	int32 start[] = {0,8,11}, col[] = {0,1,2,3,4,5,6,7,0,8,4};
+	int32 uses[] = {2,1,1,1,2,1,2,1,1};
+	real64 jac[] = {1,1e-4,-1e-5,0,2e-4,1e-2,1e-4,1e-4,1,1e-5,0};
+	real64 scale[] = {1,2,3,4,5,6,7,8,9}, adjusted[9];
+	real64 lower[9] = {0}, upper[] = {1,A4SQP_NO_UPPER_BOUND,12,400,500,600,700,5,900};
+	enum A4SqpRelKind kind[] = {A4SQP_REL_KIND_EQUALITY,A4SQP_REL_KIND_INEQUALITY};
+	struct A4SqpView v = {.n_var=9,.n_rel=2,.rel_kind=kind,.var_scale=scale,
+		.var_lower=lower,.var_upper=upper,.jac_nnz=11,.jac_row_start=start,
+		.jac_col_index=col,.scaled_jac_value=jac};
+	CU_ASSERT_EQUAL(balance(&v,uses,adjusted),2);
+	CU_ASSERT_EQUAL(adjusted[1],200);
+	CU_ASSERT_EQUAL(adjusted[2],12);
+	for(int i = 0; i < v.n_var; ++i){
+		CU_ASSERT_EQUAL(scale[i],i+1);
+		if(i != 1 && i != 2)CU_ASSERT_EQUAL(adjusted[i],scale[i]);
+	}
 	(void)Asc_DynamicUnLoad(lib);
 }
 
@@ -4675,6 +4708,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 #define TESTS(T) \
 	T(a4sqp_register) \
 	T(a4sqp_view_reuse) \
+	T(a4sqp_balance_nominals) \
 	T(a4sqp_option_table) \
 	T(a4sqp_qp_highs_spike) \
 	T(a4sqp_multiplier_fit) \

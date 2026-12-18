@@ -96,6 +96,66 @@ class SolverOptions(unittest.TestCase):
         finally:
             sim.invalidateSystem()
 
+    def test_a4sqp_complementarity_defaults(self):
+        import ascpy
+
+        self.lib.load("test/a4sqp/phase_slack.a4c")
+        if "A4SQP" not in {s.getName() for s in ascpy.getSolvers()}:
+            self.skipTest("Requires A4SQP")
+        self.lib.loadString("""
+            MODEL reversed_product;
+                x, y IS_A generic_real;
+                product: 0 = y*x;
+                cost: MINIMIZE (x^2 - 1)^2;
+            METHODS
+                METHOD on_load;
+                    x.lower_bound := 0;
+                    y.lower_bound := 0;
+                    SOLVER A4SQP;
+                END on_load;
+            END reversed_product;
+        """, "reversed_product")
+        for name, hessian, sweeps in (
+            ("a4sqp_phase_optimum", "EXACT_OBJ", 8),
+            ("reversed_product", "BFGS", 8),
+            ("a4sqp_phase_slack", "BFGS", 0),
+        ):
+            model = self.lib.findType(name)
+            sim = model.getSimulation("options_" + name, False)
+            try:
+                sim.run(model.getMethod("on_load"))
+                self.assertEqual(sim.getParameterValue("hessian"), hessian)
+                self.assertEqual(sim.getParameterValue("second_order_correction"), bool(sweeps))
+                if sweeps:
+                    self.assertEqual(sim.getParameterValue("soc_max_iter"), sweeps)
+                    sim.setParameter("second_order_correction", False)
+                    sim.setParameter("hessian", "BFGS")
+                    sim.invalidateSystem()
+                    sim.run(model.getMethod("on_load"))
+                    self.assertFalse(sim.getParameterValue("second_order_correction"))
+                    self.assertEqual(sim.getParameterValue("hessian"), "BFGS")
+            finally:
+                sim.invalidateSystem()
+
+    def test_flash_with_solver_selected_before_initialisation(self):
+        import ascpy
+
+        self.lib.load("test/a4sqp/phase_flash.a4c")
+        if not {"QRSlv", "A4SQP"}.issubset(s.getName() for s in ascpy.getSolvers()):
+            self.skipTest("Requires QRSlv and A4SQP")
+        model = self.lib.findType("a4sqp_heat_from_liquid")
+        sim = model.getSimulation("flash_options", False)
+        try:
+            sim.setSolver(ascpy.Solver("A4SQP"))
+            sim.setParameter("decomp", "EXPAND")
+            sim.run(model.getMethod("on_load"))
+            sim.run(model.getMethod("self_test"))
+            self.assertTrue(sim.getStatus().isConverged())
+            self.assertEqual(sim.getParameterValue("decomp"), "EXPAND")
+            self.assertEqual(sim.getParameterValue("hessian"), "EXACT_OBJ")
+        finally:
+            sim.invalidateSystem()
+
     def test_options_survive_switch_and_rebuild(self):
         import ascpy
 

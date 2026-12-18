@@ -522,40 +522,66 @@ A4SQP runs the full elastic QP. Restoration always uses the full QP.
 
 Both phases remain present at the column optima. The
 [ethanol–water flash](../../../models/test/a4sqp/phase_flash.a4c)
-uses the original thermodynamics equations and starts with a QRSlv
-solution at one atmosphere, 354.3901 K and 50% vapour. A4SQP minimises
-the squared temperature error with `PRE`, `EXACT_OBJ` and second-order
-corrections (`soc_max_iter = 8`). At 350 K the vapour disappears in 10
-steps. At 360 K the liquid disappears in 8. The corresponding slacks,
-0.12897149 and 0.09235965, agree with separate fixed-temperature QRSlv
-solves. Switching decomposition to `OFF` gave the same results and step
-counts. Each case passed six consecutive solves on the same simulation.
+uses the original thermodynamics equations at one atmosphere. QRSlv
+provides an initial state. A4SQP then minimises the squared temperature
+error. At 350 K the vapour disappears and its slack reaches 0.12897149.
+At 360 K the liquid disappears and its slack reaches 0.09235965. Both
+agree with independent fixed-temperature QRSlv solves.
 
-With default A4SQP settings (BFGS), both fits from the same starting
-state reached the 200-step limit near 354.4 K. Changing only the
-Hessian to `EXACT_OBJ` also exhausted the limit. With second-order
-corrections enabled at the default two sweeps, fresh runs took 11 and
-13 steps. On a repeat cooling run the temperature was correct but the
-stationarity residual of 3.05e-6 remained above the 1e-7 tolerance.
+The two-phase start is at 354.3901 K with 50% vapour. With the old
+defaults both fits reached the 200-step limit near their starting
+temperature. Selecting only `EXACT_OBJ` also exhausted that limit.
+The [native defaults](../../../A4SQP.md#native-complementarity-models)
+now recognise the phase-fraction times slack equations and enable up
+to eight second-order corrections. The one-variable quadratic target
+also selects `EXACT_OBJ`. Each of the following cases passed six
+consecutive solves on the same simulation.
 
-Scaling matters when crossing from one single-phase state to the other.
-Starting at 350 K with `OFF` and `EXACT_OBJ`, using the liquid molar
-volume as its nominal value gave 354.56 K after 200 steps. Changing only
-that nominal from 4.16e-5 to 0.0146 m³/mol (the two-phase value) let
-A4SQP reach 360 K in 16 steps. With the liquid nominal and
-`EXACT_LAGRANGIAN`, the same fit
-stalled at the bubble point near 353.50 K. A product has zero gradient
-where both factors vanish. The ordinary SQP linearisation there cannot
-tell which branch to take.
+| Model | Initial state | Target (K) | Explicit A4SQP options | Steps |
+|---|---|---:|---|---:|
+| `a4sqp_cool_flash` | Two phases | 350 | `decomp='PRE'` | 10 |
+| `a4sqp_heat_flash` | Two phases | 360 | `decomp='PRE'` | 8 |
+| `a4sqp_heat_from_liquid` | Liquid at 350 K | 360 | None | 17 |
+| `a4sqp_cool_from_vapour` | Vapour at 360 K | 350 | None | 18 |
+| `a4sqp_cool_bfgs` | Vapour at 360 K | 350 | `hessian='BFGS'` | 44 |
+
+The two fits from the two-phase state also took 10 and 8 steps with
+`decomp='OFF'`. Two other effects matter when crossing both boundaries.
+
+- At 350 K the liquid molar volume is just 4.16e-5 m³/mol. Using this
+  as the step scale left the heating run at 354.56 K after 200 steps.
+  The overall volume occurs in one balance and its scaled derivative
+  is about 0.17% of the largest in that row. Automatic scaling increases
+  its step scale by a factor of 100 and leaves the model nominal intact.
+  Enable `progress_log` to see this adjustment.
+- With BFGS, cooling from vapour used to stall near 353.50 K. Rounding
+  small residuals to zero led to repeated zero steps with a nonzero
+  stationarity error. With second-order corrections and KKT checks
+  enabled, a zero step at a feasible, nonstationary point now causes
+  the next QP to retain the actual gaps. The usual convergence tests
+  still apply.
+
+The single-phase starts also illustrate why POST bounds matter. With
+`CHECK`, the first OPT problem contains just temperature. The POST solve
+follows the original phase branch to a negative slack and the check
+fails. With `EXPAND`, the same violation brings 31 variables and their
+equations back into OPT, leaving 28 outputs in POST. Heating then takes
+six steps in total and cooling takes 13. To reproduce either run, set
+`OPTION decomp 'EXPAND';` after selecting A4SQP in the starting method.
+
+The setup method discards any previously built equation list before
+enabling equilibrium. This lets QRSlv see the two equations selected
+by the `equilibrated` WHEN even if a solver was selected before loading
+the starting values.
 
 To inspect the two phase transitions and run the regression tests from
 a built tree, use the following commands. The original component data
 also produce the `Tt` messages described above.
 
 ```sh
-./a4 run models/test/a4sqp/phase_flash.a4c -m a4sqp_cool_flash \
+./a4 run models/test/a4sqp/phase_flash.a4c -m a4sqp_cool_from_vapour \
     -r self_test --progress -p state.T "state.phase_fraction['vapor']"
-./a4 run models/test/a4sqp/phase_flash.a4c -m a4sqp_heat_flash \
+./a4 run models/test/a4sqp/phase_flash.a4c -m a4sqp_heat_from_liquid \
     -r self_test --progress -p state.T "state.phase_fraction['vapor']"
 ./a4 cutest -- --list-failures solver_a4sqp.a4sqp_phase_slack \
     solver_a4sqp.a4sqp_product_corner solver_a4sqp.a4sqp_phase_flash

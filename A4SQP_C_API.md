@@ -392,6 +392,14 @@ Integer options:
 - `filter_accept`: enables experimental constrained filter-lite acceptance.
 - `trust_unconstrained`: applies trust-region bounds to objective-only QPs.
 - `kkt_convergence`: requires KKT residual convergence for objective problems.
+- `second_order_correction` enables feasibility corrections before backtracking.
+  It defaults to off in the C API. With KKT checks enabled, a zero step at
+  a feasible point that fails stationarity makes the next regular QP retain
+  small gaps and the line search evaluate even very small steps. This leaves
+  the convergence tolerances unchanged.
+- `soc_max_iter` limits the number of correction sweeps. The C default is
+  two. The [native ASCEND defaults](A4SQP.md#native-complementarity-models)
+  depend on the structure of the model.
 - `restoration`: enables core-owned feasibility restoration.
 - `active_bound_restoration` is obsolete. Both values are accepted for
   compatibility and have no effect. The `restoration` and `active_bound_release`

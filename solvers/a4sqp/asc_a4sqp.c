@@ -13,6 +13,7 @@
 #include "asc_a4sqp_diag.h"
 #include "a4sqp_hessian.h"
 #include "a4sqp_lsq.h"
+#include "a4sqp_scale.h"
 #include "asc_a4sqp_internal.h"
 #include "asc_a4sqp_report.h"
 
@@ -155,6 +156,8 @@ static void a4sqp_spoof_block_status(struct A4SqpSystem *sys){
 	block->residual = sys->last_violation_max;
 }
 
+static void asc_a4sqp_model_defaults(struct A4SqpSystem *sys);
+
 static SlvClientToken a4sqp_create(slv_system_t server, int *statusindex){
 	struct A4SqpSystem *sys;
 
@@ -170,6 +173,7 @@ static SlvClientToken a4sqp_create(slv_system_t server, int *statusindex){
 	sys->params.parms = sys->param_data;
 	sys->params.dynamic_parms = 0;
 	a4sqp_get_default_parameters(server,(SlvClientToken)sys,&sys->params);
+	asc_a4sqp_model_defaults(sys);
 	if(statusindex != NULL){
 		sys->params.whose = *statusindex;
 	}
@@ -431,23 +435,75 @@ static A4SqpBool asc_a4sqp_eval_jac_g(
 	return A4SQP_TRUE;
 }
 
-/* The native Hessian callback builds reverse AD tapes for token relations.
- * A blackbox Jacobian suffices for SQP, but cannot supply such a tape. */
-static const struct relation *asc_a4sqp_hessian_relation(struct rel_relation *rel){
+/* Match the infix tree to solver incidences before inspecting its structure
+ * or building reverse AD tapes. A blackbox can still supply a Jacobian. */
+static const struct relation *asc_a4sqp_token_relation(struct rel_relation *rel){
 	enum Expr_enum type;
 	const struct relation *r = GetInstanceRelation(rel_instance(rel),&type);
 	if(!r || type != e_token || NumberVariables(r) != (unsigned long)rel_n_incidences(rel))return NULL;
 	return r;
 }
 
+/* Recognise u*v = 0 on two distinct, free, nonnegative solver variables.
+ * A zero residual and a vanishing partial at one point are insufficient. */
+static int asc_a4sqp_product_equality(struct rel_relation *row){
+	if(rel_n_incidences(row) != 2 || !rel_active(row) || !rel_equality(row) || !rel_included(row))return 0;
+	const struct relation *r = asc_a4sqp_token_relation(row);
+	if(!r)return 0;
+	const struct relation_term *product = Infix_LhsSide(r), *zero = Infix_RhsSide(r);
+	if(!product || !zero)return 0;
+	if(RelationTermType(zero) == e_times){
+		product = zero;
+		zero = Infix_LhsSide(r);
+	}
+	if(RelationTermType(product) != e_times || RelationTermType(TermBinLeft(product)) != e_var
+		|| RelationTermType(TermBinRight(product)) != e_var)return 0;
+	if(RelationTermType(zero) != e_zero
+		&& !(RelationTermType(zero) == e_int && TermInteger(zero) == 0)
+		&& !(RelationTermType(zero) == e_real && TermReal(zero) == 0.0))return 0;
+	struct var_variable **vars = rel_incidence_list_to_modify(row);
+	for(int i = 0; i < 2; ++i){
+		if(!var_flagbit(vars[i],VAR_SVAR) || !var_active(vars[i]) || var_fixed(vars[i])
+			|| var_lower_bound(vars[i]) != 0.0)return 0;
+	}
+	return vars[0] != vars[1];
+}
+
+static int asc_a4sqp_affine_residual(const struct relation_term *term, double weight, void *data){
+	const unsigned char mask[] = {0,1};
+	(void)weight;
+	(void)data;
+	return !RelationTermIsAffineInVariables(term,mask,sizeof(mask));
+}
+
+/* Set ordinary, editable starting values when the solver is selected.
+ * Later METHOD and GUI choices survive presolves and EXPAND retries. */
+static void asc_a4sqp_model_defaults(struct A4SqpSystem *sys){
+	struct rel_relation *obj = sys->server ? slv_get_obj_relation(sys->server) : NULL;
+	if(!obj)return;
+	struct rel_relation **rows = slv_get_solvers_rel_list(sys->server);
+	for(int32 i = 0; rows && rows[i]; ++i){
+		if(!asc_a4sqp_product_equality(rows[i]))continue;
+		SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_SECOND_ORDER_CORRECTION) = TRUE;
+		SLV_PARAM_INT(&sys->params,A4SQP_PARAM_SOC_MAX_ITER) = 8;
+		/* A single-variable quadratic target costs one Hessian entry.
+		 * Constraint rows can still be blackboxes. */
+		if(rel_n_incidences(obj) == 1 && RelationAnalyzeLeastSquaresObjectiveWithResiduals(
+			asc_a4sqp_token_relation(obj),NULL,asc_a4sqp_affine_residual,NULL)){
+			slv_set_char_parameter(&SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_HESS_MODE),"EXACT_OBJ");
+		}
+		return;
+	}
+}
+
 /* Check only the rows that can contribute to the requested Hessian, after
  * PRE. Leaving eval_h unset makes the C interface resolve AUTO to BFGS. */
 static struct rel_relation *asc_a4sqp_unsupported_hessian(const struct A4SqpView *view, const char *mode){
-	if(!asc_a4sqp_hessian_relation(view->obj))return view->obj;
+	if(!asc_a4sqp_token_relation(view->obj))return view->obj;
 	if(strcmp(mode,"EXACT_OBJ") != 0){
 		for(int32 i = 0; i < view->n_rel; ++i){
 			struct rel_relation *rel = view->rels[i];
-			if(rel_n_incidences(rel) > 0 && !asc_a4sqp_hessian_relation(rel))return rel;
+			if(rel_n_incidences(rel) > 0 && !asc_a4sqp_token_relation(rel))return rel;
 		}
 	}
 	return NULL;
@@ -493,7 +549,7 @@ static int asc_a4sqp_eval_relation_hessian_entries(
 	if(incidence == NULL){
 		return 1;
 	}
-	const struct relation *r = asc_a4sqp_hessian_relation(rel);
+	const struct relation *r = asc_a4sqp_token_relation(rel);
 	if(!r)return 1;
 	/* Reuse a single reverse AD tape within this relation evaluation.
 	 * Try compressed products before falling back to lower-triangle rows. */
@@ -1413,8 +1469,42 @@ static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 	return a4sqp_prepare_opt(server,sys);
 }
 
+/* Capture any AUTO adjustments once per OPT problem. The derivative
+ * workspace is idle here. Count structural incidences, including zeros. */
+static int asc_a4sqp_balance_scales(struct A4SqpSystem *sys){
+	struct A4SqpView *v = &sys->view;
+	struct rel_relation *obj = v->obj;
+	const char *mode = SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_SCALEOPT);
+	if(!obj || !v->jac_nnz || strcmp(mode,"ROW_2NORM") != 0
+		|| strcmp(SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_VARIABLE_SCALE_PRIORITY),"AUTO") != 0)return 0;
+	int32 row = 0;
+	while(row < v->n_rel && !asc_a4sqp_product_equality(v->rels[row]))++row;
+	if(row == v->n_rel)return 0;
+	int32 *uses = sys->row_vars;
+	memset(uses,0,(size_t)v->n_var * sizeof(*uses));
+	for(int32 k = 0; k < v->jac_nnz; ++k)++uses[v->jac_col_index[k]];
+	const struct var_variable **inc = rel_incidence_list(obj);
+	for(int32 j = 0; j < rel_n_incidences(obj); ++j){
+		int32 col = a4sqp_view_var_col_from_var(sys,inc[j]);
+		if(col >= 0)uses[col] = 2; /* Exclude even a zero objective partial. */
+	}
+	int changed = a4sqp_balance_nominals(v,uses,sys->row_derivs);
+	if(!changed)return 0;
+	sys->start_nominals = ASC_NEW_ARRAY(real64,v->n_var);
+	if(!sys->start_nominals)return 1;
+	sys->start_nominals_n = v->n_var;
+	memcpy(sys->start_nominals,sys->row_derivs,(size_t)v->n_var * sizeof(real64));
+	if(a4sqp_view_apply_scaling_with_nominals(v,mode,sys->start_nominals))return 1;
+	char message[192];
+	snprintf(message,sizeof(message),
+		"AUTO scaling increased the step scale for %d output%s with a small scaled derivative. "
+		"Use variable_scale_priority=MODEL to retain the supplied nominals.",changed,changed == 1 ? "" : "s");
+	a4sqp_report_progress(&sys->params,message);
+	return 0;
+}
+
 /* Rebuild from current model values at presolve and after each expansion.
- * START scales are indexed by the columns of this particular OPT. */
+ * Captured scales are indexed by the columns of this particular OPT. */
 static int a4sqp_prepare_opt(slv_system_t server, struct A4SqpSystem *sys){
 	ASC_FREE(sys->start_nominals);
 	sys->start_nominals = NULL;
@@ -1445,6 +1535,13 @@ static int a4sqp_prepare_opt(slv_system_t server, struct A4SqpSystem *sys){
 	}
 
 	if(asc_a4sqp_check_evaluations(sys,"starting point")){
+		asc_a4sqp_report_view(sys);
+		return 1;
+	}
+	if(asc_a4sqp_balance_scales(sys)){
+		sys->status.ok = FALSE;
+		sys->status.ready_to_solve = FALSE;
+		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP failed to apply automatic variable scales.");
 		asc_a4sqp_report_view(sys);
 		return 1;
 	}

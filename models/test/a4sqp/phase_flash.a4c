@@ -2,13 +2,16 @@ REQUIRE "thermodynamics_example.a4c";
 IMPORT "qrslv";
 IMPORT "a4sqp";
 
-(* Equimolar ethanol and water at one atmosphere. Start both temperature
-   fits at the same two-phase state. At either target one phase vanishes. *)
+(* Equimolar ethanol and water at one atmosphere. At either target one
+   phase vanishes. Use QRSlv to obtain a physical starting state. *)
 MODEL a4sqp_phase_flash REFINES howto_thermo_ex8;
 	target IS_A temperature_constant;
 	cost: MINIMIZE ((state.T - target) / 10 {K})^2;
 METHODS
-METHOD on_load;
+METHOD two_phase_start;
+	(* A solver selected before values ran may have built the equation
+	   list with the equilibrium WHEN inactive. *)
+	DELETE SYSTEM;
 	RUN values;
 	RUN reset;
 	FREE state.T;
@@ -18,13 +21,13 @@ METHOD on_load;
 	SOLVER QRSlv;
 	SOLVE;
 	ASSERT abs(state.T - 354.3901 {K}) < 1e-3 {K};
-	RUN scale_self;
 	FREE state.phase_fraction['vapor'];
+END two_phase_start;
+METHOD on_load;
+	RUN two_phase_start;
+	RUN scale_self;
 	SOLVER A4SQP;
 	OPTION decomp 'PRE';
-	OPTION hessian 'EXACT_OBJ';
-	OPTION second_order_correction TRUE;
-	OPTION soc_max_iter 8;
 	SOLVE;
 END on_load;
 END a4sqp_phase_flash;
@@ -49,3 +52,48 @@ METHOD self_test;
 	ASSERT abs(state.slack_PhaseDisappearance['liquid1'] - 0.09235965) < 1e-4;
 END self_test;
 END a4sqp_heat_flash;
+
+(* Cross both phase boundaries using the stock solver settings. The
+   liquid molar volume is a poor nominal for the final vapour state. *)
+MODEL a4sqp_heat_from_liquid REFINES a4sqp_heat_flash;
+METHODS
+METHOD on_load;
+	RUN two_phase_start;
+	FIX state.T := 350 {K};
+	SOLVE;
+	ASSERT abs(state.phase_fraction['vapor']) < 1e-6;
+	FREE state.T;
+	RUN scale_self;
+	SOLVER A4SQP;
+	SOLVE;
+	ASSERT state.V.nominal < 1e-4 {m^3/mol};
+END on_load;
+END a4sqp_heat_from_liquid;
+
+MODEL a4sqp_cool_from_vapour REFINES a4sqp_cool_flash;
+METHODS
+METHOD vapour_start;
+	RUN two_phase_start;
+	FIX state.T := 360 {K};
+	SOLVE;
+	ASSERT abs(state.phase_fraction['liquid1']) < 1e-6;
+	FREE state.T;
+	RUN scale_self;
+	SOLVER A4SQP;
+END vapour_start;
+METHOD on_load;
+	RUN vapour_start;
+	SOLVE;
+END on_load;
+END a4sqp_cool_from_vapour;
+
+(* With BFGS, rounding small residuals to zero used to leave the
+   iteration stationary at the bubble point with a nonzero KKT error. *)
+MODEL a4sqp_cool_bfgs REFINES a4sqp_cool_from_vapour;
+METHODS
+METHOD on_load;
+	RUN vapour_start;
+	OPTION hessian 'BFGS';
+	SOLVE;
+END on_load;
+END a4sqp_cool_bfgs;

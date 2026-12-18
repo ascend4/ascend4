@@ -498,8 +498,10 @@ subject to  r_L - e_L <= r(x_k) + J_r(x_k) p <= r_U + e_U
             e_L, e_U >= 0
 ```
 
-The default Hessian model is damped objective-gradient BFGS on scaled primal
-variables. Select `OPTION hessian 'BFGS_LAGRANGIAN';` to include nonlinear
+The general default is damped objective-gradient BFGS on scaled primal
+variables. Native [complementarity models](#native-complementarity-models)
+with a single-variable quadratic target start with `EXACT_OBJ`.
+Select `OPTION hessian 'BFGS_LAGRANGIAN';` to include nonlinear
 constraint curvature using first derivatives. This mode holds the signed QP
 multipliers fixed in physical row units across each accepted regular step.
 When the objective gradient is identical at both endpoints of the first
@@ -518,7 +520,7 @@ no second derivative support in ASCEND. A4SQP names the first such row in
 an informational message and uses BFGS for that solve. An explicit
 `EXACT_LAGRANGIAN` request fails with a diagnostic in this case.
 `EXACT_OBJ` remains available with blackbox constraints when the objective
-supports exact derivatives. The default remains BFGS.
+supports exact derivatives.
 
 An exact Hessian can be zero, for example when minimising a calculated
 heat duty. A4SQP accepts explicit zeros without differencing objective
@@ -803,6 +805,27 @@ The reduced view omits PRE and POST rows and columns from trial points
 and derivative matrices. It bypasses the native least-squares shortcut,
 which uses the full variable list. The standalone C and CUTEst/SIFDecode
 solve paths have no ASCEND decomposition step.
+
+## Native complementarity models
+
+At solver selection ASCEND checks for an active, included equality of
+the form `u*v = 0` or `0 = u*v` with two distinct free variables whose
+lower bounds are zero. For an optimisation with such a row it enables
+second-order corrections with up to eight sweeps. If the objective is
+a sum of squares of affine residuals involving just one variable, the
+initial Hessian setting is `EXACT_OBJ`. These are editable solver
+parameters. Explicit METHOD and GUI choices take precedence. The
+standalone C defaults and the meaning of `hessian='AUTO'` are unchanged.
+
+With `variable_scale_priority='AUTO'` and `scaleopt='ROW_2NORM'`, presolve
+also checks for weakly scaled outputs when OPT contains a product of
+this form. A candidate must occur in one equality only and be absent
+from the objective. If its nonzero scaled derivative is less than 1%
+of the largest in the row, the solver increases its scale by up to 100
+times, capped by the finite bound range. The scales stay fixed for this
+OPT problem. Expansion repeats the check for the new columns. Model
+nominals are unchanged. Use `variable_scale_priority='MODEL'` to keep
+them as supplied. See the [phase boundary examples](solvers/a4sqp/benchmarks/README.md#crossing-a-phase-boundary).
 
 ## Native blackbox derivatives
 

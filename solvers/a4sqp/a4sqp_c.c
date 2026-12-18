@@ -2682,6 +2682,15 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 		step_options.elastic_penalty = solve->elastic_penalty;
 		step_options.feas_tol = p->opt.feas_tol;
 		step_options.refine_complementarity = a4sqp_c_refine_complementarity(p);
+		/* Snapping a small residual to zero can freeze a nearly singular
+		 * product row. If the corrected SQP iteration made no move at a
+		 * feasible, nonstationary point, keep the actual gaps next time. */
+		if(p->opt.second_order_correction && p->opt.kkt_convergence
+			&& solve->accepted_step_count && solve->last_step_norm == 0.0
+			&& p->stats.max_constraint_violation <= p->opt.feas_tol
+			&& p->stats.dual_infeasibility_inf > fmax(p->opt.feas_tol,p->opt.step_tol)){
+			step_options.refine_complementarity = 1;
+		}
 		step_options.restoration.enable = p->opt.restoration;
 		step_options.restoration.trigger_iter = p->opt.restoration_trigger_iter;
 		step_options.restoration.max_iter = p->opt.restoration_max_iter;

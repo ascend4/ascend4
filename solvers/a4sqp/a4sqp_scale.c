@@ -147,3 +147,32 @@ int a4sqp_view_apply_scaling_with_nominals(struct A4SqpView *view, const char *m
 int a4sqp_view_apply_scaling(struct A4SqpView *view, const char *mode){
 	return a4sqp_view_apply_scaling_with_nominals(view,mode,view ? view->var_nominal : NULL);
 }
+
+/* A nominal derived from one phase can severely understate the range of
+ * a calculated output after a phase change. Adjust only columns at least
+ * two orders smaller than the dominant term in their balance. Limit the
+ * change to two orders and to the variable's finite range. */
+int a4sqp_balance_nominals(const struct A4SqpView *view, const int32 *uses, real64 *nominals){
+	const real64 factor = 100.0;
+	int changed = 0;
+	memcpy(nominals,view->var_scale,(size_t)view->n_var * sizeof(*nominals));
+	for(int32 i = 0; i < view->n_rel; ++i){
+		if(view->rel_kind[i] != A4SQP_REL_KIND_EQUALITY)continue;
+		int32 first = view->jac_row_start[i], end = view->jac_row_start[i+1];
+		real64 largest = 0;
+		for(int32 k = first; k < end; ++k)largest = fmax(largest,fabs(view->scaled_jac_value[k]));
+		for(int32 k = first; k < end; ++k){
+			int32 col = view->jac_col_index[k];
+			real64 value = fabs(view->scaled_jac_value[k]);
+			if(uses[col] != 1 || !(value > 0.0 && value < largest/factor))continue;
+			real64 scale = view->var_scale[col] * factor;
+			if(!a4sqp_core_is_upper_inf(view->var_upper[col]) && !a4sqp_core_is_lower_inf(view->var_lower[col])){
+				scale = fmin(scale,view->var_upper[col] - view->var_lower[col]);
+			}
+			if(!isfinite(scale) || scale <= view->var_scale[col])continue;
+			nominals[col] = scale;
+			++changed;
+		}
+	}
+	return changed;
+}
