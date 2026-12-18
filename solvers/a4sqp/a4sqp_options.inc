@@ -183,5 +183,5 @@ A4SQP_OPTION(FEASIBILITY_START,STR,feasibility_start,"Feasibility start",3,
 		"Try a bounded feasibility repair in variables with zero initial objective derivative, followed by a short Lagrangian BFGS solve. FALLBACK waits for a failed first line search. FIRST tries before ordinary SQP. OFF skips the repair.",
 		"FALLBACK",((const char *const[]){"OFF","FIRST","FALLBACK",NULL}),A4SQP_TRUE)
 A4SQP_METADATA(DECOMP,STR,decomp,"ASCEND decomposition",1,
-		"OFF keeps the full problem. PRE solves independent equations once with QRSlv. QUICK adds downstream solves while retaining bounds and inequalities in SQP. CHECK also defers downstream bounds and inequalities. A failed downstream solve or check fails the solve.",
-		"OFF",((const char *const[]){"OFF","PRE","QUICK","CHECK",NULL}),A4SQP_FALSE)
+		"OFF keeps the full problem. PRE solves independent equations once with QRSlv. QUICK adds downstream solves while retaining bounds and inequalities in SQP. CHECK also defers downstream limits and fails if violated. EXPAND starts like CHECK and retries SQP with violated limits and their dependencies.",
+		"OFF",((const char *const[]){"OFF","PRE","QUICK","CHECK","EXPAND",NULL}),A4SQP_FALSE)

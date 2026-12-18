@@ -28,3 +28,35 @@ METHOD optimise;
 	SOLVE;
 END optimise;
 END a4sqp_decomp;
+
+(* At (0,0) the bound on a and the inequality on a+b fail. At (2,2)
+   the bound on a is slack but c is too large. At (1,4) a binds again. *)
+MODEL a4sqp_expand;
+	x, y, gain, a, b, c, total IS_A generic_real;
+	upstream: gain = 1;
+	a = gain*x;
+	b = y;
+	minimum_total: a + b >= 4;
+	c = 5*a - b;
+	total = a + b + c;
+	cost: MINIMIZE x^2 + y^2;
+METHODS
+METHOD on_load;
+	x := 1;
+	y := 4;
+	a.lower_bound := 1;
+	c.upper_bound := 1;
+	SOLVER A4SQP;
+	OPTION decomp 'EXPAND';
+	OPTION variable_scale_priority 'START';
+	SOLVE;
+END on_load;
+METHOD self_test;
+	ASSERT abs(x - 1) < 1e-6;
+	ASSERT abs(y - 4) < 1e-6;
+	ASSERT abs(a - 1) < 1e-6;
+	ASSERT abs(b - 4) < 1e-6;
+	ASSERT abs(c - 1) < 1e-6;
+	ASSERT abs(total - 6) < 1e-6;
+END self_test;
+END a4sqp_expand;

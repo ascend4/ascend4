@@ -2357,6 +2357,33 @@ static int a4sqp_solve_capture_post(slv_system_t sys){
 	return err;
 }
 
+static int a4sqp_capture_decomp(const char *solver, const char *message, void *data){
+	if(message && (strstr(message,"decomp ") || strstr(message,"EXPAND") || strstr(message,"AUTO selected"))){
+		return a4sqp_capture_progress(solver,message,data);
+	}
+	return 0;
+}
+
+static int a4sqp_stop_at_post(const char *solver, const char *message, void *data){
+	(void)solver;
+	(void)data;
+	if(message && strstr(message,"EXPAND: POST"))slv_set_solver_interrupt(1);
+	return 0;
+}
+
+static void test_a4sqp_expand(void){
+	struct a4sqp_progress_capture progress = {0};
+	slv_set_progress_callback(a4sqp_capture_decomp,&progress);
+	int result = a4sqp_run_model("test/a4sqp/decomp.a4c","a4sqp_expand","expand",1);
+	slv_clear_progress_callback();
+	if(result < 0)CU_SKIP("A4SQP and QRSlv required for EXPAND");
+	CU_ASSERT_EQUAL(result,0);
+	CU_ASSERT_PTR_NOT_NULL(strstr(progress.buffer,"pre=1 pre_blocks=1 opt_vars=2 opt_rels=0 post=4"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(progress.buffer,"retry=1 violations=2 added_vars=2 opt_vars=4 opt_rels=3 post=2"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(progress.buffer,"retry=2 violations=1 added_vars=1 opt_vars=5 opt_rels=4 post=1"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(progress.buffer,"decomp post=1 post_blocks=1"));
+}
+
 static void test_a4sqp_post(void){
 	int status;
 	Asc_CompilerInit(1);
@@ -2533,8 +2560,110 @@ static void test_a4sqp_post(void){
 	CU_ASSERT_EQUAL(a4->decomp.post_blocks,5);
 	CU_ASSERT(rel_residual(a4->decomp.post_rels[a4->decomp.npost]) != 42+a4->decomp.npost);
 
-	/* QUICK enforces the original limits during SQP. */
+	/* A feasible CHECK result needs no expansion. */
+	CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&p,"decomp","EXPAND"),0);
+	slv_set_parameters(sys,&p);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT_FATAL(slv_solve(sys) == 0 && a4->status.converged);
+	CU_ASSERT_EQUAL(a4->decomp.expansions,0);
+	CU_ASSERT_EQUAL(a4->decomp.npost,6);
+
+	/* Only the two inequalities fail. Protect q and y, including the
+	 * blackbox that now requires AUTO to select BFGS on the retry. */
 	var_set_upper_bound(x,1e20);
+	var_set_upper_bound(b,4);
+	var_set_upper_bound(u,3);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	/* Cancellation while collecting limits must not start another solve. */
+	real64 old_y = var_value(y);
+	slv_set_progress_callback(a4sqp_stop_at_post,NULL);
+	int error = a4sqp_solve_capture_post(sys);
+	slv_clear_progress_callback();
+	slv_set_solver_interrupt(0);
+	CU_ASSERT(error && a4->status.panic && !a4->status.converged && !a4->status.ready_to_solve);
+	CU_ASSERT_EQUAL(a4->decomp.expansions,0);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(y),old_y,1e-10);
+
+	/* The reduced problem supports an exact Hessian. Once the blackbox
+	 * enters OPT an explicit exact request must fail on the retry. */
+	CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&p,"hessian","EXACT_LAGRANGIAN"),0);
+	slv_set_parameters(sys,&p);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT(a4sqp_solve_capture_post(sys) != 0);
+	CU_ASSERT_EQUAL(a4->decomp.expansions,1);
+	CU_ASSERT(!a4->status.ok && !a4->status.converged && !a4->status.ready_to_solve);
+	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"requires second derivatives of 'calc[1]'"));
+
+	CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&p,"hessian","AUTO"),0);
+	slv_set_parameters(sys,&p);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	struct a4sqp_progress_capture progress = {0};
+	slv_set_progress_callback(a4sqp_capture_decomp,&progress);
+	error = a4sqp_solve_capture_post(sys);
+	slv_clear_progress_callback();
+	CU_ASSERT_FATAL(!error && a4->status.ok && a4->status.converged);
+	CU_ASSERT_STRING_EQUAL(post_errors,"");
+	CU_ASSERT_EQUAL(a4->decomp.expansions,1);
+	CU_ASSERT_EQUAL(a4->decomp.npost,4);
+	CU_ASSERT_EQUAL(a4->decomp.npost_ineq,0);
+	CU_ASSERT_EQUAL(a4->view.n_var,4);
+	CU_ASSERT_EQUAL(a4->view.n_rel,7);
+	CU_ASSERT(a4->decomp.post_var[var_sindex(z)] && !a4->decomp.post_var[var_sindex(y)]);
+	CU_ASSERT_PTR_NOT_NULL(strstr(progress.buffer,"inequality 'mixed_limit'"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(progress.buffer,"inequality 'q_limit'"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(progress.buffer,"AUTO selected BFGS"));
+	CU_ASSERT_DOUBLE_EQUAL(var_value(x),2.25,1e-6);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(z),sqrt(9.5),1e-6);
+
+	/* SQP ignores an upper bound at its numerical infinity threshold.
+	 * The native limit must still pass before reporting convergence. */
+	real64 infinity = SLV_PARAM_REAL(&p,A4SQP_PARAM_NLP_UPPER_BOUND_INF);
+	SLV_PARAM_REAL(&p,A4SQP_PARAM_NLP_UPPER_BOUND_INF) = 3;
+	slv_set_parameters(sys,&p);
+	var_set_upper_bound(b,3);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT(a4sqp_solve_capture_post(sys) != 0);
+	CU_ASSERT(!a4->status.ok && !a4->status.converged && a4->status.calc_ok);
+	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"variable 'b'"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"nlp_upper_bound_inf"));
+	SLV_PARAM_REAL(&p,A4SQP_PARAM_NLP_UPPER_BOUND_INF) = infinity;
+	slv_set_parameters(sys,&p);
+
+	/* A new presolve starts small again. Both bounds and both inequalities
+	 * fail together. The bound on u brings in the coupled pair and z. */
+	var_set_upper_bound(u,2.02);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT_EQUAL(a4->decomp.expansions,0);
+	CU_ASSERT_EQUAL(a4->decomp.npost,6);
+	memset(&progress,0,sizeof(progress));
+	slv_set_progress_callback(a4sqp_capture_decomp,&progress);
+	error = a4sqp_solve_capture_post(sys);
+	slv_clear_progress_callback();
+	CU_ASSERT_FATAL(!error && a4->status.ok && a4->status.converged);
+	CU_ASSERT_STRING_EQUAL(post_errors,"");
+	CU_ASSERT_PTR_NOT_NULL(strstr(progress.buffer,"retry=1 violations=4 added_vars=6"));
+	CU_ASSERT_EQUAL(a4->decomp.expansions,1);
+	CU_ASSERT_EQUAL(a4->decomp.npost,0);
+	CU_ASSERT_EQUAL(a4->view.n_var,8);
+	CU_ASSERT_EQUAL(a4->view.n_rel,11);
+	CU_ASSERT(a4->status.iteration > a4->decomp.prior_iterations && a4->decomp.prior_iterations > 0);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(x),2,1e-6);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(u),2,1e-6);
+	CU_ASSERT_DOUBLE_EQUAL(var_value(v),3,1e-6);
+
+	/* A domain failure cannot supply a bound to promote. */
+	CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol("fail")),"modes",
+		ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
+	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
+	CU_ASSERT(a4sqp_solve_capture_post(sys) != 0);
+	CU_ASSERT(!a4->status.calc_ok && !a4->status.ok && !a4->status.converged);
+	CU_ASSERT_EQUAL(a4->decomp.expansions,0);
+	CU_ASSERT_PTR_NOT_NULL(strstr(post_errors,"'PRE' or 'OFF'"));
+	CU_ASSERT_DOUBLE_EQUAL(var_value(y),11,1e-10);
+
+	/* QUICK enforces the original limits during SQP. */
+	CU_ASSERT_FATAL(Initialize(root,CreateIdName(AddSymbol("check_limits")),"modes",
+		ASCERR,WP_STOPONERR,NULL,NULL) == Proc_all_ok);
 	CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&p,"decomp","QUICK"),0);
 	slv_set_parameters(sys,&p);
 	CU_ASSERT_FATAL(slv_presolve(sys) == 0);
@@ -2586,7 +2715,7 @@ static void test_a4sqp_decomp(void){
 	int idx = find_param_index(&params,"decomp");
 	CU_ASSERT_FATAL(idx == A4SQP_PARAM_DECOMP && SLV_PARAM_TYPE(&params,idx) == char_parm);
 	CU_ASSERT_STRING_EQUAL(SLV_PARAM_CHAR(&params,idx),"OFF");
-	CU_ASSERT_EQUAL(params.parms[idx].info.c.high,4);
+	CU_ASSERT_EQUAL(params.parms[idx].info.c.high,5);
 	CU_ASSERT_EQUAL(find_param_index(&params,"decomp_post"),-1);
 	CU_ASSERT_FATAL(slv_solve(sys) == 0 && a4->status.converged);
 	CU_ASSERT_EQUAL(a4->view.n_var,5);
@@ -4175,6 +4304,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_trial_derivatives) \
 	T(a4sqp_second_order_correction) \
 	T(a4sqp_post) \
+	T(a4sqp_expand) \
 	T(a4sqp_decomp) \
 	T(a4sqp_blackbox_modes) \
 	T(a4sqp_decomp_blackbox) \

@@ -735,6 +735,7 @@ SOLVE;
 | `PRE` | Solve the equations determined by fixed inputs once before optimisation. |
 | `QUICK` | Apply PRE and defer unbounded downstream blocks. Keep finite bounds and inequalities in SQP. |
 | `CHECK` | Apply PRE and defer downstream blocks even when bounded. Check their limits and associated inequalities after SQP. |
+| `EXPAND` | Start with CHECK. If limits fail, add them and their dependencies to SQP and optimise again. |
 
 For models using the earlier boolean option, replace `TRUE` with `'PRE'`
 and `FALSE` with `'OFF'`. The progress log is optional. For the
@@ -762,12 +763,16 @@ problem. With multiple roots, the starting values
 can affect which branch QRSlv selects. Use this option when the upstream
 solution is unique or the chosen branch is appropriate.
 
-Both `QUICK` and `CHECK` can find downstream blocks (POST) even when
+`QUICK`, `CHECK` and `EXPAND` can find downstream blocks (POST) even when
 PRE is empty. QRSlv solves POST after SQP converges. A failed POST solve
-or check restores the deferred outputs and fails the overall solve.
-If `CHECK` reports a limit violation, use `QUICK` to enforce it during
-optimisation. If a downstream equation cannot be solved, use `PRE` or
-`OFF`. A4SQP does not repartition and retry automatically.
+restores the deferred outputs and fails the overall solve. If a downstream
+equation cannot be solved, use `PRE` or `OFF`.
+
+`CHECK` reports violated limits and fails the solve. `EXPAND` collects
+all violations at that point and moves the necessary blocks into OPT.
+Each retry keeps the previous OPT variables and equations, even if a
+bound later becomes slack. PRE runs once. A fresh presolve starts over.
+When a known limit is likely to bind, `QUICK` can avoid the cost of a retry.
 See [decomposition details](solvers/a4sqp/DECOMPOSITION.md) for how
 design variables are selected and a worked example.
 
@@ -797,13 +802,13 @@ differences at the current point. The FPROPS stream callbacks use this
 when the analytic derivatives are unavailable. The exchanger callback
 also uses it when multiple slices tie for the minimum temperature
 difference. The [regenerative CO₂ benchmark](solvers/a4sqp/benchmarks/README.md#native-regenerative-co₂-cycle)
-compares property calls for both derivative paths and all four decomposition modes.
+compares property calls for both derivative paths and illustrates the decomposition modes.
 
 Run the focused tests with
 
 ```sh
 ./a4 cutest solver_a4sqp.a4sqp_decomp solver_a4sqp.a4sqp_decomp_blackbox solver_a4sqp.a4sqp_post \
-    solver_a4sqp.a4sqp_blackbox_modes compiler_blackbox.cache_retry solver_fprops.property_cache_retry \
+    solver_a4sqp.a4sqp_expand solver_a4sqp.a4sqp_blackbox_modes compiler_blackbox.cache_retry solver_fprops.property_cache_retry \
     solver_fprops.property_jacobians solver_fprops.heatex_slices
 ```
 

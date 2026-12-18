@@ -707,7 +707,10 @@ static void asc_a4sqp_apply_solve_stats(
 	if(sys == NULL || stats == NULL){
 		return;
 	}
-	sys->status.iteration = stats->iterations;
+	/* Each expanded OPT gets a fresh core problem. Keep the iteration
+	 * counter cumulative across the returned attempts of all passes. */
+	sys->status.iteration = stats->iterations > INT_MAX - sys->decomp.prior_iterations
+		? INT_MAX : sys->decomp.prior_iterations + stats->iterations;
 	sys->last_phase = stats->algorithm_mode == A4SqpRestorationPhaseMode
 		? A4SQP_CORE_PHASE_RESTORATION
 		: A4SQP_CORE_PHASE_REGULAR;
@@ -1350,6 +1353,8 @@ static int asc_a4sqp_check_evaluations(struct A4SqpSystem *sys, const char *wher
 	return 1;
 }
 
+static int a4sqp_prepare_opt(slv_system_t server, struct A4SqpSystem *sys);
+
 static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 	struct A4SqpSystem *sys = (struct A4SqpSystem *)asys;
 	int32 sorted_rels = 0;
@@ -1364,9 +1369,6 @@ static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 
 	MSG("Presolve...");
 
-	ASC_FREE(sys->start_nominals);
-	sys->start_nominals = NULL;
-	sys->start_nominals_n = 0;
 	asc_a4sqp_clear_decomp(&sys->decomp);
 	sys->view.rels = NULL;
 	{
@@ -1408,6 +1410,15 @@ static int a4sqp_presolve(slv_system_t server, SlvClientToken asys){
 			sys->decomp.rels[n] = NULL;
 		}
 	}
+	return a4sqp_prepare_opt(server,sys);
+}
+
+/* Rebuild from current model values at presolve and after each expansion.
+ * START scales are indexed by the columns of this particular OPT. */
+static int a4sqp_prepare_opt(slv_system_t server, struct A4SqpSystem *sys){
+	ASC_FREE(sys->start_nominals);
+	sys->start_nominals = NULL;
+	sys->start_nominals_n = 0;
 	if(asc_a4sqp_build_view(sys,server)){
 		sys->status.ok = FALSE;
 		sys->status.calc_ok = FALSE;
@@ -1521,8 +1532,7 @@ static A4SqpProblem asc_a4sqp_recover_fit(struct A4SqpAscendProblemCtx *ctx, con
 	return retry;
 }
 
-static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
-	struct A4SqpSystem *sys = (struct A4SqpSystem *)asys;
+static int a4sqp_solve_partition(slv_system_t server, struct A4SqpSystem *sys, int *expanded){
 	struct A4SqpAscendProblemCtx ctx;
 	struct A4SqpSolveStats stats;
 	struct A4SqpTermination termination;
@@ -1530,15 +1540,6 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 	enum A4SqpApplicationReturnStatus solve_status;
 	real64 obj_value = 0.0;
 	real64 *g = NULL;
-
-	if(sys == NULL){
-		return 1;
-	}
-	if(!sys->status.ready_to_solve){
-		if(a4sqp_presolve(server,asys)){
-			return 1;
-		}
-	}
 
 	memset(&ctx,0,sizeof(ctx));
 	memset(&stats,0,sizeof(stats));
@@ -1674,11 +1675,19 @@ static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
 	}
 	/* Only announce convergence after the complete model has passed. */
 	int solved = solve_status == A4SqpSolveSucceeded || solve_status == A4SqpSolvedToAcceptableLevel;
-	if(solved && sys->decomp.npost && asc_a4sqp_postsolve(sys)){
-		sys->status.ok = FALSE;
-		sys->status.converged = FALSE;
-		sys->status.ready_to_solve = FALSE;
-		return 1;
+	if(solved && (sys->decomp.npost || sys->decomp.expansions)){
+		enum A4SqpPostResult post = asc_a4sqp_postsolve(sys);
+		if(post == A4SQP_POST_EXPANDED){
+			*expanded = 1;
+			return 0;
+		}
+		if(post == A4SQP_POST_FAILED){
+			sys->status.panic = slv_get_solver_interrupt();
+			sys->status.ok = FALSE;
+			sys->status.converged = FALSE;
+			sys->status.ready_to_solve = FALSE;
+			return 1;
+		}
 	}
 	if(have_termination){
 		asc_a4sqp_report_termination(sys,&termination);
@@ -1718,6 +1727,26 @@ setup_failed:
 	A4SQP_FREE(ctx.hessian_positions);
 	ASC_FREE(g);
 	return 1;
+}
+
+static int a4sqp_solve(slv_system_t server, SlvClientToken asys){
+	struct A4SqpSystem *sys = (struct A4SqpSystem *)asys;
+	if(!sys || (!sys->status.ready_to_solve && a4sqp_presolve(server,asys)))return 1;
+	for(;;){
+		int expanded = 0;
+		int result = a4sqp_solve_partition(server,sys,&expanded);
+		if(!expanded)return result;
+		/* POST strictly shrinks. Retain PRE and restart SQP with fresh
+		 * dimensions, scaling, Hessian selection and iteration budget. */
+		sys->decomp.prior_iterations = sys->status.iteration;
+		sys->status.ready_to_solve = FALSE;
+		if(slv_get_solver_interrupt()){
+			sys->status.ok = FALSE;
+			sys->status.panic = TRUE;
+			return 1;
+		}
+		if(a4sqp_prepare_opt(server,sys))return 1;
+	}
 }
 
 static int a4sqp_iterate(slv_system_t server, SlvClientToken asys){

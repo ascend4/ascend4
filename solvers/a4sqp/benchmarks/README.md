@@ -199,19 +199,22 @@ Use the Python interpreter used to build ascpy.
 export LD_LIBRARY_PATH="$PWD:$PWD/solvers/a4sqp:$HOME/.local/lib:${LD_LIBRARY_PATH:-}"
 export ASCENDSOLVERS="$PWD/solvers/qrslv:$PWD/solvers/a4sqp"
 export ASCENDLIBRARY="$PWD/models"
-export PYTHONPATH="$PWD/ascxx:$PWD/pygtk:$PWD/models/johnpye/fprops"
+export PYTHONPATH="$PWD/ascxx:$PWD/pygtk:$PWD/models/johnpye/fprops/python"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLBACKEND=Agg
 python3 solvers/a4sqp/benchmarks/brayton.py
 python3 solvers/a4sqp/benchmarks/brayton.py --decomp OFF
 python3 solvers/a4sqp/benchmarks/brayton.py --decomp QUICK
 python3 solvers/a4sqp/benchmarks/brayton.py --decomp CHECK
+python3 solvers/a4sqp/benchmarks/brayton.py --decomp EXPAND
+python3 solvers/a4sqp/benchmarks/brayton.py --decomp EXPAND --case pressure_limit
 ```
 
 The benchmark defaults to `PRE`. A4SQP itself defaults to `OFF`.
 Each case starts from a fresh QRSlv solution at 50 MPa and 10 K
 (48.7779% efficiency). The script checks convergence, efficiency,
 design point and energy balance. Times cover the A4SQP call including
-its presolve and POST checks. Pass `--case pressure` or `--case pinch` to run one case.
+its presolve and POST checks. Use `--case pressure`, `--case pinch` or
+`--case pressure_limit` to run a single case.
 
 | Free specification | Range | PRE rows of 53 | Expected optimum | Efficiency |
 |---|---|---:|---:|---:|
@@ -228,6 +231,19 @@ still gave short steps as the penalty for nonlinear infeasibility grew.
 The script enables feasibility corrections and limits penalty growth for
 this case. It requires two consecutive acceptable iterates at 1e-6.
 These settings are local to the benchmark.
+
+### A downstream pressure limit
+
+The optional `pressure_limit` case caps the pressure rise at 20 MPa.
+The 7.4 MPa inlet makes the best feasible discharge pressure 27.4 MPa.
+`CHECK` rejects the original optimum, which requires a 22.494 MPa rise.
+Running `--decomp CHECK --case pressure_limit` therefore exits with an error.
+`EXPAND` adds only `PU.dp` and its defining equation to OPT, leaving
+31 equations in POST. The first solve took 18 iterations and the retry
+took three. `QUICK` enforced the bound from the start and took four
+iterations. Both reached about 49.7595% efficiency. The default two
+cases have no violated POST limits, so `EXPAND` follows the same path as
+`CHECK` for them.
 
 ### Where the cycle spends its evaluations
 
