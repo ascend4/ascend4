@@ -1468,6 +1468,14 @@ static void a4sqp_c_record_line_search_result(
 	solve->last_ls_trials = result->trials;
 }
 
+/* A near-active constraint can pass both feasibility and stationarity
+ * while its multiplier times the remaining gap still prevents convergence. */
+static int a4sqp_c_refine_complementarity(const struct A4SqpProblemInfo *p){
+	double tol = fmax(p->opt.feas_tol,p->opt.step_tol);
+	return p->opt.kkt_convergence && p->stats.max_constraint_violation <= p->opt.feas_tol
+		&& p->stats.dual_infeasibility_inf <= tol && p->stats.complementarity_inf > tol;
+}
+
 static int a4sqp_c_try_stationarity_correction(
 	struct A4SqpCSolve *solve, double *x, int terminal_face
 ){
@@ -1592,6 +1600,7 @@ static int a4sqp_c_try_stationarity_correction(
 		system[(size_t)i * (size_t)dim + (size_t)i] += p->opt.hess_reg > 0.0 ? p->opt.hess_reg : 1e-8;
 		rhs[i] = -lag_grad[i];
 	}
+	const int regularize = terminal_face || a4sqp_c_refine_complementarity(p);
 	for(i = 0; i < nactive; ++i){
 		int erow = eq_rows[i];
 		int k;
@@ -1604,7 +1613,7 @@ static int a4sqp_c_try_stationarity_correction(
 		int sys_row = n + i;
 		/* A redundant balance leaves its multiplier undetermined. Regularize the
 		 * multiplier block in scaled units and check the original rows at the trial. */
-		if(terminal_face){
+		if(regularize){
 			system[(size_t)sys_row * (size_t)dim + (size_t)sys_row] = -DBL_EPSILON;
 		}
 		rhs[sys_row] = -(solve->view.scaled_rel_residual[erow] - target);
@@ -2470,6 +2479,77 @@ cleanup:
 	return error;
 }
 
+/* At a phase boundary both factors of u*v = 0 can be within the bound
+ * tolerance. Even the multiplier-gap products can then be small. A tiny
+ * nonzero Jacobian can still hide a descent direction at (0,0).
+ *
+ * For a product of distances to bounds, each partial derivative times
+ * its own signed distance equals the residual. Use this cheap necessary
+ * condition to screen rows before asking the model about the corner. */
+static int a4sqp_c_product_bounds(const struct A4SqpView *v, int row, double lambda,
+		double tol, double bound[2]){
+	int first = v->jac_row_start[row];
+	if(v->rel_lower[row] != v->rel_upper[row] || v->jac_row_start[row+1] - first != 2
+		|| v->jac_col_index[first] == v->jac_col_index[first+1])return 0;
+	/* A genuine optimum can itself be close to the corner. Only probe
+	 * if the multiplier affects the stationarity test. */
+	double norm = fmax(fabs(v->scaled_jac_value[first]),fabs(v->scaled_jac_value[first+1]));
+	if(!isfinite(lambda) || fabs(lambda) * norm <= tol)return 0;
+	double residual = v->rel_residual[row] - v->rel_lower[row];
+	for(int j = 0; j < 2; ++j){
+		int col = v->jac_col_index[first+j];
+		double x = v->var_value[col], lo = v->var_lower[col], hi = v->var_upper[col];
+		bound[j] = fabs(x - lo) < fabs(x - hi) ? lo : hi;
+		double d = x - bound[j];
+		if(a4sqp_core_is_lower_inf(bound[j]) || a4sqp_core_is_upper_inf(bound[j])
+			|| fabs(d) > tol * v->var_scale[col]
+			|| fabs(v->jac_value[first+j] * d - residual) > 64 * DBL_EPSILON * fabs(residual))return 0;
+	}
+	return 1;
+}
+
+static int a4sqp_c_check_product_corner(struct A4SqpCSolve *solve, double *x){
+	struct A4SqpProblemInfo *p = solve->problem;
+	struct A4SqpView *v = &solve->view;
+	const double tol = p->opt.feas_tol;
+	const double obj_limit = v->obj_value + fmax(tol,16 * DBL_EPSILON * fabs(v->obj_value));
+	const double *lambda = solve->lambda_est.ready && solve->lambda_est.n == v->n_rel
+		? solve->lambda_est.lambda : solve->lambda;
+	int changed = 0;
+	if(!solve->has_objective || !p->opt.kkt_convergence || !lambda || p->stats.max_constraint_violation > tol
+		|| p->stats.kkt_error > fmax(fmax(tol,p->opt.step_tol),p->opt.acceptable_tol))return 0;
+	for(int row = 0; row < v->n_rel; ++row){
+		double bound[2];
+		if(!a4sqp_c_product_bounds(v,row,lambda[row],tol,bound))continue;
+		int first = v->jac_row_start[row];
+		int a = v->jac_col_index[first], b = v->jac_col_index[first+1];
+		if(x[a] == bound[0] && x[b] == bound[1])continue;
+
+		/* Verify the original equations and the loss of the row gradient.
+		 * Recompute stationarity at the new point before allowing a stop. */
+		double old_a = x[a], old_b = x[b], worst;
+		x[a] = bound[0];
+		x[b] = bound[1];
+		if(!a4sqp_c_build_view(solve,x,A4SQP_VIEW_VIOLATION) && !solve->callback_error
+			&& v->obj_value <= obj_limit && v->rel_residual[row] == v->rel_lower[row]
+			&& !a4sqp_c_build_view(solve,x,A4SQP_VIEW_COMPLETE) && !solve->callback_error){
+			int k = v->jac_row_start[row];
+			while(k < v->jac_row_start[row+1] && v->jac_value[k] == 0.0)++k;
+			a4sqp_c_view_violation(v,&worst);
+			if(k == v->jac_row_start[row+1] && worst <= tol){
+				solve->lambda[row] = 0.0;
+				changed = 1;
+				continue;
+			}
+		}
+		x[a] = old_a;
+		x[b] = old_b;
+		solve->callback_error = 0;
+		if(a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL) || solve->callback_error)return -1;
+	}
+	return changed;
+}
+
 /* At an infeasible stationary point the objective supplies no first-order
  * direction. Let the existing nonlinear restoration step try feasibility. */
 static double a4sqp_c_stationary_start_violation(const struct A4SqpCSolve *solve){
@@ -2553,8 +2633,12 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 		enum A4SqpCoreStepStatus step_status;
 		double maxvio = 0.0;
 		if(a4sqp_c_has_converged(solve)){
-			p->stats.iterations = iter;
-			return A4SqpSolveSucceeded;
+			int changed = iter == 0 ? a4sqp_c_check_product_corner(solve,x) : 0;
+			if(changed < 0)return A4SqpInvalidNumberDetected;
+			if(!changed || a4sqp_c_has_converged(solve)){
+				p->stats.iterations = iter;
+				return A4SqpSolveSucceeded;
+			}
 		}
 		memset(&step_ctx,0,sizeof(step_ctx));
 		memset(&step_options,0,sizeof(step_options));
@@ -2574,6 +2658,7 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 		step_options.trust_tiny_radius_factor = p->opt.trust_tiny_radius_factor;
 		step_options.elastic_penalty = solve->elastic_penalty;
 		step_options.feas_tol = p->opt.feas_tol;
+		step_options.refine_complementarity = a4sqp_c_refine_complementarity(p);
 		step_options.restoration.enable = p->opt.restoration;
 		step_options.restoration.trigger_iter = p->opt.restoration_trigger_iter;
 		step_options.restoration.max_iter = p->opt.restoration_max_iter;
@@ -2727,6 +2812,9 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 		if(a4sqp_c_try_active_bound_release(solve,x,&line_options,&line_ops,&line_ctx)){
 			a4sqp_c_refresh_stats(solve,iter + 1);
 		}
+		int changed = a4sqp_c_check_product_corner(solve,x);
+		if(changed < 0)return A4SqpInvalidNumberDetected;
+		if(changed)a4sqp_c_refresh_stats(solve,iter + 1);
 		maxvio = p->stats.max_constraint_violation;
 		if(
 			solve->elastic_penalty_saturated
@@ -3275,7 +3363,7 @@ static int a4sqp_c_fit_endpoint(struct A4SqpRun *run, struct A4SqpView *v,
 	struct A4SqpCoreView core;
 	a4sqp_view_get_core(v,&core);
 	*dual = fit[p->m];
-	*comp = a4sqp_core_kkt_complementarity_inf(&core,fit,p->opt.feas_tol);
+	*comp = a4sqp_core_row_complementarity_inf(&core,fit,p->opt.feas_tol);
 	return isfinite(*comp);
 }
 

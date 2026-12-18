@@ -219,6 +219,8 @@ struct A4SqpSolveStats {
 	A4SqpNumber projected_gradient_inf;
 	A4SqpNumber kkt_error;
 	A4SqpNumber dual_infeasibility_inf;
+	/* Largest absolute multiplier times gap, in scaled coordinates,
+	 * over inequality rows and active variable bounds. */
 	A4SqpNumber complementarity_inf;
 	A4SqpInt kkt_lambda_sign;
 	A4SqpInt bound_lower_active;

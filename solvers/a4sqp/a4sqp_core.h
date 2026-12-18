@@ -150,6 +150,7 @@ struct A4SqpCoreStepOptions {
 	real64 trust_tiny_radius_factor;
 	real64 elastic_penalty;
 	real64 feas_tol;
+	int refine_complementarity;
 	struct A4SqpCoreRestorationOptions restoration;
 	struct A4SqpCoreRestorationState *restoration_state;
 };
@@ -202,10 +203,12 @@ real64 a4sqp_core_projected_gradient_inf(
 	int has_objective,
 	real64 active_tol
 );
-real64 a4sqp_core_kkt_complementarity_inf(
+/* Only failed-attempt ranking discounts gaps within the active set.
+ * Convergence uses the full KKT residual, including variable bounds. */
+real64 a4sqp_core_row_complementarity_inf(
 	const struct A4SqpCoreView *view,
 	const real64 *row_dual,
-	real64 active_tol
+	real64 gap_tol
 );
 real64 a4sqp_core_kkt_error_for_view(
 	const struct A4SqpCoreView *view,

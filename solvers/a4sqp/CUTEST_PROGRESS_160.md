@@ -2,6 +2,8 @@
 
 A4SQP verifies **150/160 with the exact objective Hessian**, **148/160 with the exact Lagrangian Hessian** and **132/160 with Lagrangian BFGS**. The exact-objective profile now covers all 150 problems verified by any of the three profiles. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
 
+The [complementarity checks](benchmarks/README.md#phase-disappearance) preserved the verified sets in a replay of all 480 A4SQP runs against `84013e28`. DEMBO7 moved from strict to acceptable success in all three profiles. DIPIGRI did so with the objective Hessian alone. In that profile ELATTAR now reaches the iteration limit instead of reporting an unverified success. Both exact profiles still time out on DMN37143LS.
+
 At `4ec9d041` the sets of classified and verified passes were unchanged in all three profiles. Six cells reflect the earlier change in `162e60c1` to return a better point after unsuccessful retries. In both Lagrangian profiles, ERRINBAR now reports an iteration limit with a stationarity residual above tolerance. SPANHYD with Lagrangian BFGS now reports a line-search failure. The `P` markers for AVION2, DNIEPER and ERRINBAR reflect polishing in the returned attempt. [How A4SQP selects a point](TERMINATION_DIAGNOSTICS.md#returning-an-earlier-point-after-unsuccessful-retries)
 
 CRESC4, CRESC50 and CRESC100 reach verified strict success in all three A4SQP profiles. The default feasibility fallback activates after the first line search fails at an infeasible start. [Crescent recovery results](CUTEST_QO_OO.md#restricted-feasibility-recovery-after-a-failed-first-line-search) · [Per-case audit results](cutest/results/current_160.tsv)
@@ -18,7 +20,7 @@ All three A4SQP columns use analytical first derivatives and the same automatic 
 | --- | ---: | ---: |
 | First derivatives only, quasi-Newton curvature | 134 / **132** | **130** (limited-memory) |
 | Objective and constraint Hessians available | 149 / **148** | **138** (exact) |
-| Objective Hessian only | 152 / **150** | — |
+| Objective Hessian only | 151 / **150** | — |
 
 SLSQP classified 96 passes and CONOPT 99. *Classified* means the benchmark accepted the solver’s outcome. *Verified* also requires original-unit violation and a sign-constrained stationarity residual both at most 1e-5, with activity tolerance 1e-6. The comparator runs have their own stopping rules and used a 30-second limit including setup. Current A4SQP runs allow 30 seconds per prebuilt problem, 200 major iterations per attempt and 2,000 iterations per QP. [Benchmark contract](CUTEST_PROFILE_MATRIX_160.md#benchmark-contract) · [Audit method](CUTEST_QO.md#regression-and-cost-checks)
 
@@ -26,10 +28,10 @@ SLSQP classified 96 passes and CONOPT 99. *Classified* means the benchmark accep
 
 - **A4SQP, approximate versus exact.** Exact Lagrangian curvature adds 16 verified cases over Lagrangian BFGS, including SPANHYD and six CUTEst diffraction cases. [Network results](CUTEST_NETWORK_CONSTRAINTS.md#spanhyd-terminal-newton-step)
 - **A4SQP, choice of approximation.** In the matched row-retry runs, objective BFGS verified 108, with 107 in common with Lagrangian BFGS. Switching to Lagrangian BFGS gained fourteen and lost BT12. All 84 verified passes with KKT convergence disabled also pass with it enabled in objective BFGS. [BFGS study](CUTEST_BFGS_SECANT_EXPERIMENT.md)
-- **A4SQP, partial Hessian.** The two exact profiles share 148 verified passes. CSFI1 and DIXCHLNG also verify with the objective Hessian alone. Earlier constraint-curvature recovery added 16 verified passes to that profile, including all five ACOP cases. ELATTAR reports strict success with exact objective curvature, but its returned point violates the original MF51 constraint by 198.87. [Exact-objective recovery](cutest/README.md#constrained-exact-objective-recovery)
+- **A4SQP, partial Hessian.** The two exact profiles share 148 verified passes. CSFI1 and DIXCHLNG also verify with the objective Hessian alone. Earlier constraint-curvature recovery added 16 verified passes to that profile, including all five ACOP cases. ELATTAR’s previous strict result violated MF51 by 198.87 in original units. With the complementarity check, the maximum violation falls to 3.62e-7. The signed stationarity residual of 0.57 still exceeds 1e-5. [Exact-objective recovery](cutest/README.md#constrained-exact-objective-recovery)
 - **IPOPT.** The two modes share 124 classified passes. Exact adds fourteen. Only limited-memory passes CERI651BLS, CRESC4, DISCS, DJTL, ELATTAR and EQC. Together the modes cover 144 distinct problems. [Per-problem outcomes](CUTEST_PROFILE_MATRIX_160.md#problem-outcomes)
 
-Every problem with a classified pass in an earlier A4SQP profile also has a classified pass in at least one current profile. The historical columns remain useful for tracing when a particular solver configuration gained or lost a case. [Profile history](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
+ELATTAR is the only problem with a classified pass in an earlier A4SQP profile and none in the three current profiles. The historical columns remain useful for tracing when a particular solver configuration gained or lost a case. [Profile history](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
 
 ## Category Summary
 
@@ -45,7 +47,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 
 | Cat | Meaning | Problems | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Total | All categories | 160 | 134/160 | 152/160 | 149/160 | 130/160 | 138/160 | 96/160 | 99/160 |
+| Total | All categories | 160 | 134/160 | 151/160 | 149/160 | 130/160 | 138/160 | 96/160 | 99/160 |
 | SU | sum-of-squares objective; unconstrained | 51 | 39/51 | 48/51 | 48/51 | 34/51 | 39/51 | 21/51 | 37/51 |
 | OU | other objective; unconstrained | 6 | 6/6 | 6/6 | 6/6 | 6/6 | 5/6 | 2/6 | 5/6 |
 | SX | sum-of-squares objective; fixed variables only | 5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 |
@@ -66,7 +68,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | SO | sum-of-squares objective; other constraints | 1 | 0/1 | 1/1 | 0/1 | 1/1 | 1/1 | 0/1 | 1/1 |
 | OO | other objective; other constraints | 10 | 9/10 | 10/10 | 10/10 | 8/10 | 8/10 | 7/10 | 3/10 |
 | QO | quadratic objective; other constraints | 10 | 7/10 | 8/10 | 8/10 | 7/10 | 8/10 | 7/10 | 0/10 |
-| LO | linear objective; other constraints | 14 | 11/14 | 13/14 | 11/14 | 14/14 | 13/14 | 13/14 | 9/14 |
+| LO | linear objective; other constraints | 14 | 11/14 | 12/14 | 11/14 | 14/14 | 13/14 | 13/14 | 9/14 |
 
 ## Problem Outcomes
 
@@ -209,14 +211,14 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | [CRESC100](https://github.com/ralna/SIF/blob/master/CRESC100.SIF) | OO | OOR2-MY-6-200 | 6 | 200 | 🟢1 | 🟢1 | 🟢1 | 🔴8 | 🟠3 | 🔴16 | 🔴11 |
 | [CRESC4](https://github.com/ralna/SIF/blob/master/CRESC4.SIF) | OO | OOR2-MY-6-8 | 6 | 8 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟠3 | 🟢1 | 🔴7 |
 | [CRESC50](https://github.com/ralna/SIF/blob/master/CRESC50.SIF) | OO | OOR2-MY-6-100 | 6 | 100 | 🟢1 | 🟢1 | 🟢1 | 🔴8 | 🟢1 | 🔴21 | 🔴11 |
-| [DIPIGRI](https://github.com/ralna/SIF/blob/master/DIPIGRI.SIF) | OO | OOR2-AN-7-4 | 7 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
+| [DIPIGRI](https://github.com/ralna/SIF/blob/master/DIPIGRI.SIF) | OO | OOR2-AN-7-4 | 7 | 4 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPP14](https://github.com/ralna/SIF/blob/master/ACOPP14.SIF) [(a4c)](../../models/test/a4sqp/acopp14.a4c) | QO | QOR2-AY-38-68 | 38 | 68 | 🟢2P | 🟢2P | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPP30](https://github.com/ralna/SIF/blob/master/ACOPP30.SIF) [(a4c)](../../models/test/a4sqp/acopp30.a4c) | QO | QOR2-AY-72-142 | 72 | 142 | 🟢2 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPP57](https://github.com/ralna/SIF/blob/master/ACOPP57.SIF) | QO | QOR2-AY-128-274 | 128 | 274 | 🟢2 | 🟢2 | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [ACOPR14](https://github.com/ralna/SIF/blob/master/ACOPR14.SIF) | QO | QOR2-AN-38-82 | 38 | 82 | 🟢2 | 🟢2P | 🟢2P | 🔴15 | 🟢1 | 🟢1 | 🔴8 |
 | [ACOPR30](https://github.com/ralna/SIF/blob/master/ACOPR30.SIF) | QO | QOR2-AN-72-172 | 72 | 172 | 🟢2P | 🟢2P | 🟢2P | 🔴15 | 🔴8 | 🟢1 | 🔴11 |
 | [BURKEHAN](https://github.com/ralna/SIF/blob/master/BURKEHAN.SIF) | QO | QOR2-AN-1-1 | 1 | 1 | 🔴9 | 🔴9 | 🔴9 | 🔴15 | 🔴15 | 🔴21 | 🔴11 |
-| [DEMBO7](https://github.com/ralna/SIF/blob/master/DEMBO7.SIF) [(a4c)](../../models/test/a4sqp/dembo7.a4c) | QO | QOR2-MN-16-20 | 16 | 20 | 🟢1P | 🟢1P | 🟢1P | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
+| [DEMBO7](https://github.com/ralna/SIF/blob/master/DEMBO7.SIF) [(a4c)](../../models/test/a4sqp/dembo7.a4c) | QO | QOR2-MN-16-20 | 16 | 20 | 🟢2P | 🟢2P | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
 | [DNIEPER](https://github.com/ralna/SIF/blob/master/DNIEPER.SIF) | QO | QOR2-MN-61-24 | 61 | 24 | 🔴7P | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
 | [FLETCHER](https://github.com/ralna/SIF/blob/master/FLETCHER.SIF) | QO | QOR2-AN-4-4 | 4 | 4 | 🔴9 | 🔴9 | 🔴9 | 🟢1 | 🟢1 | 🔴18 | 🔴11 |
 | [FLT](https://github.com/ralna/SIF/blob/master/FLT.SIF) | QO | QOR2-AN-2-2 | 2 | 2 | 🟢2P | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴21 | 🔴11 |
@@ -229,7 +231,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | [CHACONN2](https://github.com/ralna/SIF/blob/master/CHACONN2.SIF) | LO | LOR2-AY-3-3 | 3 | 3 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [CSFI1](https://github.com/ralna/SIF/blob/master/CSFI1.SIF) | LO | LOR2-RN-5-4 | 5 | 4 | 🔴7 | 🟢1 | 🔴7 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [CSFI2](https://github.com/ralna/SIF/blob/master/CSFI2.SIF) | LO | LOR2-RN-5-4 | 5 | 4 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🔴8 |
-| [ELATTAR](https://github.com/ralna/SIF/blob/master/ELATTAR.SIF) | LO | LOR2-AN-7-102 | 7 | 102 | 🔴9 | 🟢1 | 🔴9 | 🟢1 | 🔴8 | 🟢1 | 🟢1 |
+| [ELATTAR](https://github.com/ralna/SIF/blob/master/ELATTAR.SIF) | LO | LOR2-AN-7-102 | 7 | 102 | 🔴9 | 🔴7P | 🔴9 | 🟢1 | 🔴8 | 🟢1 | 🟢1 |
 | [ERRINBAR](https://github.com/ralna/SIF/blob/master/ERRINBAR.SIF) [(a4c)](../../models/test/a4sqp/errinbar.a4c) | LO | LOR2-MY-18-9 | 18 | 9 | 🔴7P | 🔴7P | 🔴7P | 🟢1 | 🟢1 | 🔴16 | 🔴8 |
 | [FEEDLOC](https://github.com/ralna/SIF/blob/master/FEEDLOC.SIF) | LO | LOR2-AN-90-259 | 90 | 259 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🔴11 |
 | [GIGOMEZ2](https://github.com/ralna/SIF/blob/master/GIGOMEZ2.SIF) | LO | LOR2-AY-3-3 | 3 | 3 | 🟢1P | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |

@@ -231,18 +231,21 @@ static real64 a4sqp_core_bound_stationarity_residual(
 	real64 value,
 	real64 lower,
 	real64 upper,
-	real64 active_tol
+	real64 active_tol,
+	real64 *complementarity_inf
 ){
 	int at_lower = !a4sqp_core_is_lower_inf(lower) && value <= lower + active_tol;
 	int at_upper = !a4sqp_core_is_upper_inf(upper) && value >= upper - active_tol;
-	if(at_lower && at_upper){
+	/* The one-sided stationarity test absorbs the sign-compatible part
+	 * of the Lagrangian gradient into a bound multiplier. Even a tiny
+	 * gap matters when that multiplier is large. */
+	if(!isfinite(grad))return HUGE_VAL;
+	if((at_lower && grad > 0.0) || (at_upper && grad < 0.0)){
+		if(complementarity_inf){
+			real64 gap = grad > 0.0 ? value - lower : upper - value;
+			*complementarity_inf = fmax(*complementarity_inf,fabs(grad * gap));
+		}
 		return 0.0;
-	}
-	if(at_lower){
-		return grad < 0.0 ? -grad : 0.0;
-	}
-	if(at_upper){
-		return grad > 0.0 ? grad : 0.0;
 	}
 	return fabs(grad);
 }
@@ -251,21 +254,23 @@ static real64 a4sqp_core_kkt_dual_inf_for_sign(
 	const struct A4SqpCoreView *view,
 	const real64 *row_dual,
 	real64 active_tol,
-	real64 row_sign
+	real64 row_sign,
+	real64 *bound_comp
 ){
 	real64 *lag_grad = NULL;
 	real64 dual_inf = 0.0;
 	int32 i;
+	*bound_comp = 0.0;
 	if(view == NULL || view->n_var <= 0){
 		return 0.0;
 	}
 	lag_grad = A4SQP_NEW_ARRAY_CLEAR(real64,view->n_var);
 	if(lag_grad == NULL){
-		return 0.0;
+		return HUGE_VAL;
 	}
 	if(a4sqp_core_lagrangian_gradient_for_view(view,row_dual,row_sign,lag_grad)){
 		A4SQP_FREE(lag_grad);
-		return 0.0;
+		return HUGE_VAL;
 	}
 	for(i = 0; i < view->n_var; ++i){
 		real64 residual = a4sqp_core_bound_stationarity_residual(
@@ -273,7 +278,7 @@ static real64 a4sqp_core_kkt_dual_inf_for_sign(
 			view->scaled_var_value[i],
 			view->scaled_var_lower[i],
 			view->scaled_var_upper[i],
-			active_tol
+			active_tol,bound_comp
 		);
 		if(residual > dual_inf){
 			dual_inf = residual;
@@ -337,10 +342,10 @@ int a4sqp_core_lagrangian_gradient(
 	return a4sqp_core_lagrangian_gradient_for_view(&core,row_dual,row_sign,lag_grad);
 }
 
-real64 a4sqp_core_kkt_complementarity_inf(
+real64 a4sqp_core_row_complementarity_inf(
 	const struct A4SqpCoreView *view,
 	const real64 *row_dual,
-	real64 active_tol
+	real64 gap_tol
 ){
 	real64 comp_inf = 0.0;
 	int32 row;
@@ -366,11 +371,8 @@ real64 a4sqp_core_kkt_complementarity_inf(
 				gap = upper_gap;
 			}
 		}
-		if(gap == HUGE_VAL || !isfinite(lambda)){
+		if(gap == HUGE_VAL || gap <= gap_tol || !isfinite(lambda)){
 			continue;
-		}
-		if(gap <= active_tol){
-			gap = 0.0;
 		}
 		comp = lambda * gap;
 		if(comp > comp_inf){
@@ -387,8 +389,7 @@ real64 a4sqp_core_kkt_error_for_view(
 	struct A4SqpKktResidual *residual
 ){
 	struct A4SqpKktResidual local;
-	real64 dual_pos;
-	real64 dual_neg;
+	real64 bound_comp;
 	if(residual == NULL){
 		residual = &local;
 	}
@@ -398,16 +399,18 @@ real64 a4sqp_core_kkt_error_for_view(
 	}
 	residual->primal_inf = 0.0;
 	a4sqp_core_violation(view,&residual->primal_inf,NULL);
-	dual_pos = a4sqp_core_kkt_dual_inf_for_sign(view,row_dual,active_tol,1.0);
-	dual_neg = a4sqp_core_kkt_dual_inf_for_sign(view,row_dual,active_tol,-1.0);
-	if(row_dual != NULL && dual_neg < dual_pos){
-		residual->dual_inf = dual_neg;
-		residual->lambda_sign = -1;
-	}else{
-		residual->dual_inf = dual_pos;
-		residual->lambda_sign = 1;
+	residual->lambda_sign = 1;
+	residual->dual_inf = a4sqp_core_kkt_dual_inf_for_sign(view,row_dual,active_tol,1.0,&bound_comp);
+	if(row_dual){
+		real64 neg_comp;
+		real64 dual_neg = a4sqp_core_kkt_dual_inf_for_sign(view,row_dual,active_tol,-1.0,&neg_comp);
+		if(dual_neg < residual->dual_inf){
+			residual->dual_inf = dual_neg;
+			residual->lambda_sign = -1;
+			bound_comp = neg_comp;
+		}
 	}
-	residual->complementarity_inf = a4sqp_core_kkt_complementarity_inf(view,row_dual,active_tol);
+	residual->complementarity_inf = fmax(bound_comp,a4sqp_core_row_complementarity_inf(view,row_dual,0.0));
 	residual->kkt_error = residual->primal_inf;
 	if(residual->dual_inf > residual->kkt_error){
 		residual->kkt_error = residual->dual_inf;
@@ -1001,7 +1004,7 @@ int a4sqp_core_multiplier_estimate_recover_stationarity(
 			if(selected_var[i] || !(at_lower || at_upper)){
 				continue;
 			}
-			residual = a4sqp_core_bound_stationarity_residual(lag_grad[i],value,lower,upper,active_tol);
+			residual = a4sqp_core_bound_stationarity_residual(lag_grad[i],value,lower,upper,active_tol,NULL);
 			if(residual > active_tol){
 				selected_var[i] = 1;
 				added = 1;
@@ -1064,7 +1067,7 @@ int a4sqp_core_bound_stats_for_view(
 				++stats->upper_active;
 			}
 		}
-		residual = a4sqp_core_bound_stationarity_residual(lag_grad[i],value,lower,upper,active_tol);
+		residual = a4sqp_core_bound_stationarity_residual(lag_grad[i],value,lower,upper,active_tol,NULL);
 		if(residual > stats->stationarity_inf){
 			stats->stationarity_inf = residual;
 			stats->worst_index = i;
@@ -2754,6 +2757,10 @@ enum A4SqpCoreStepStatus a4sqp_core_solve_step(
 	effective_line_options = *line_search_options;
 	effective_line_options.restoration = restoration_active;
 	effective_line_options.restoration_margin = options->restoration.margin;
+	/* A small step can still close a gap with a large multiplier. Keep
+	 * the actual distances in the QP and evaluate the proposed move. */
+	int refine = options->refine_complementarity && effective_has_objective;
+	if(refine)effective_line_options.step_tol = 0.0;
 
 	memset(&step_hess,0,sizeof(step_hess));
 	if(ops->prepare_hessian(ctx,&step_hess)){
@@ -2769,7 +2776,7 @@ enum A4SqpCoreStepStatus a4sqp_core_solve_step(
 		memset(&qp_options,0,sizeof(qp_options));
 		qp_options.trust_radius = use_trust_region ? *trust_radius : 0.0;
 		qp_options.elastic_penalty = options->elastic_penalty;
-		qp_options.feas_tol = options->feas_tol;
+		qp_options.feas_tol = refine ? 0.0 : options->feas_tol;
 		qp_options.objective_weight = restoration_active ? 0.0 : 1.0;
 		if(a4sqp_qp_build_from_core_view_options(
 			qp,

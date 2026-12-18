@@ -1,0 +1,51 @@
+REQUIRE "thermodynamics_example.a4c";
+IMPORT "qrslv";
+IMPORT "a4sqp";
+
+(* Equimolar ethanol and water at one atmosphere. Start both temperature
+   fits at the same two-phase state. At either target one phase vanishes. *)
+MODEL a4sqp_phase_flash REFINES howto_thermo_ex8;
+	target IS_A temperature_constant;
+	cost: MINIMIZE ((state.T - target) / 10 {K})^2;
+METHODS
+METHOD on_load;
+	RUN values;
+	RUN reset;
+	FREE state.T;
+	state.T := 355 {K};
+	FIX state.phase_fraction['vapor'] := 0.5;
+	state.phase_fraction['liquid1'] := 0.5;
+	SOLVER QRSlv;
+	SOLVE;
+	ASSERT abs(state.T - 354.3901 {K}) < 1e-3 {K};
+	RUN scale_self;
+	FREE state.phase_fraction['vapor'];
+	SOLVER A4SQP;
+	OPTION decomp 'PRE';
+	OPTION hessian 'EXACT_OBJ';
+	OPTION second_order_correction TRUE;
+	OPTION soc_max_iter 8;
+	SOLVE;
+END on_load;
+END a4sqp_phase_flash;
+
+(* The expected slacks come from QRSlv at the fixed target temperatures. *)
+MODEL a4sqp_cool_flash REFINES a4sqp_phase_flash;
+	target :== 350 {K};
+METHODS
+METHOD self_test;
+	ASSERT abs(state.T - target) < 1e-3 {K};
+	ASSERT abs(state.phase_fraction['vapor']) < 1e-6;
+	ASSERT abs(state.slack_PhaseDisappearance['vapor'] - 0.12897149) < 1e-4;
+END self_test;
+END a4sqp_cool_flash;
+
+MODEL a4sqp_heat_flash REFINES a4sqp_phase_flash;
+	target :== 360 {K};
+METHODS
+METHOD self_test;
+	ASSERT abs(state.T - target) < 1e-3 {K};
+	ASSERT abs(state.phase_fraction['liquid1']) < 1e-6;
+	ASSERT abs(state.slack_PhaseDisappearance['liquid1'] - 0.09235965) < 1e-4;
+END self_test;
+END a4sqp_heat_flash;

@@ -326,6 +326,7 @@ export ASCENDLIBRARY="$PWD/models"
 export PYTHONPATH="$PWD/ascxx:$PWD/pygtk"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 python3 solvers/a4sqp/benchmarks/column.py --case mw
+python3 solvers/a4sqp/benchmarks/column.py --case mw --allow-disappearance
 python3 solvers/a4sqp/benchmarks/column.py --case abc --reference
 python3 solvers/a4sqp/benchmarks/column.py --case c567 --decomp QUICK --presolve
 ```
@@ -349,10 +350,13 @@ Each OPT problem has one more variable than equations.
 | C5–C7 (`c567`, `simple`) | 1,509 | 150 | 1,359 | 809 | 810 | 549 |
 | Acetone–benzene–chloroform (`abc`) | 1,573 | 154 | 1,419 | 865 | 866 | 553 |
 
-`QUICK` keeps all the bounded downstream outputs here. On methanol–water,
-both `PRE` and `QUICK` needed 37 iterations. `EXPAND` took four before
-and two after bringing the purity bound back. These settings are local
-to the benchmark. The linear objective uses `EXACT_OBJ`, regularisation
+These counts use the default two-phase simplification. With
+`--allow-disappearance`, add 26 equations to OFF and to each OPT block.
+PRE and POST counts stay the same. `QUICK` keeps all the bounded
+downstream outputs here.
+
+The solver settings are local to the benchmark. The linear objective
+uses `EXACT_OBJ`, regularisation
 of 1e-6, second-order corrections, a 12,000-iteration QP limit and a
 scaled feasibility tolerance of 5e-6. The acetone case uses
 `ROW_2NORM_T5` to avoid short steps after expansion.
@@ -369,12 +373,20 @@ and 1 W energy imbalance. The CSV includes the SQP and replayed duties at
 the returned reflux. `delta_W` compares the SQP duty with the duty at the
 QRSlv purity limit.
 
-| Case | Minimum purity | QRSlv reflux | QRSlv duty (kW) | EXPAND duty (kW) | SQP iterations |
-|---|---:|---:|---:|---:|---:|
-| `mw` | 0.965 methanol | 1.112549 | 124.106320 | 124.107042 | 6 |
-| `c567` | 0.700 n-pentane | 1.204010 | 149.960495 | 149.960773 | 7 |
-| `simple` | 0.700 n-pentane | 1.204010 | 149.960495 | 149.960748 | 7 |
-| `abc` | 0.530 acetone | 1.148743 | 150.912192 | 150.912203 | 5 |
+Both formulations gave the same EXPAND results to the precision shown.
+The iteration counts separate the steps before and after expansion.
+
+| Case | Minimum purity | QRSlv reflux | QRSlv duty (kW) | EXPAND duty (kW) | Difference (W) | SQP iterations |
+|---|---:|---:|---:|---:|---:|---:|
+| `mw` | 0.965 methanol | 1.112549 | 124.106320 | 124.106319 | −0.001 | 4 + 3 |
+| `c567` | 0.700 n-pentane | 1.204010 | 149.960495 | 149.960784 | +0.289 | 3 + 3 |
+| `simple` | 0.700 n-pentane | 1.204010 | 149.960495 | 149.960784 | +0.289 | 3 + 3 |
+| `abc` | 0.530 acetone | 1.148743 | 150.912192 | 150.912203 | +0.011 | 3 + 2 |
+
+With all phase equations on methanol–water, `PRE` took three iterations
+and returned 124.106324 kW. Its 1,101 equations made each step expensive.
+One local run took 224 CPU seconds with `PRE` and 40 with `EXPAND`.
+Fixing the slacks reduced the `EXPAND` time to 9.6 CPU seconds.
 
 ### Cost of a zero objective Hessian
 
@@ -403,7 +415,9 @@ For methanol–water, four steps with 628 variables and two with 629
 account for `4 × (2 × 628 + 1) + 2 × (2 × 629 + 1) = 7,546` extra
 gradient calls, including the calls to restore the original points.
 
-In a local instrumented `EXPAND` run, calls to
+These timings predate the [phase corrections](#phase-disappearance).
+At `84013e28`, the simplified methanol–water model took 37 steps with
+`PRE` or `QUICK` and six with `EXPAND`. In a local instrumented `EXPAND` run, calls to
 [`a4sqp_view_capture_derivatives`](../asc_a4sqp_view.c) fell from
 7,594 to 48 and CPU time from 31.1 to 11.0 seconds.
 All four cases returned identical designs and iteration counts with
@@ -434,16 +448,90 @@ is unchanged. In QRSlv sweeps from 1 to 1.6 in steps of 0.1 the smaller
 phase fraction on every stage exceeded 0.328. Recheck this assumption
 before applying the simplification to a different operating range.
 
-`--allow-disappearance` retains those 26 variables and equations.
-On methanol–water A4SQP reported convergence at 128.590 kW after one
-iteration. The benchmark rejects this result. A tiny positive slack
-can be treated as active while the multiplier fit assigns a very large
-multiplier to its product equation.
+`--allow-disappearance` retains all 26 slacks and their product equations.
+At `84013e28`, A4SQP reported convergence on methanol–water after one
+iteration at 128.590 kW. QRSlv found 124.106 kW at the purity limit.
+The QP left the tray 2 vapour slack at zero. A second-order correction
+then moved it about 1.10e-7 from its bound in scaled coordinates.
+The implied multiplier was about 1.82e7, giving a complementarity error
+of 2.00 against a tolerance of 5e-6. The old test reported zero.
 
-The same stopping problem occurs with decomposition off. Minimise
-`x` subject to `s*(2-x) = 0`, `1 <= x <= 1.8` and `0 <= s <= 1`.
-At `x = 1.5`, `s = 3e-8` the equality residual is 1.5e-8. The fitted
-equality multiplier can cancel the objective gradient with magnitude
-`1/s`, leaving an implied lower-bound multiplier of `0.5/s`. Its
-product with the bound gap is still 0.5. A4SQP accepts this start.
-Starting at exactly `s = 0` gives the correct solution `x = 1`.
+The [small regression](../../../models/test/a4sqp/phase_slack.a4c)
+reproduces the false stop with decomposition off. Minimise `x` subject
+to `s*(2-x) = 0`, `1 <= x <= 1.8` and `0 <= s <= 1`. At `x = 1.5`,
+`s = 3e-8`, the equality residual is 1.5e-8. An equality multiplier of
+`1/s` cancels the objective gradient in `x`. The remaining gradient
+in `s` is `0.5/s`, which the active lower bound can absorb. Multiplying
+by the actual bound gap gives 0.5 for **any** positive starting slack
+at this value of `x`.
+
+A4SQP now includes the absolute multiplier times the gap in the KKT
+test for both variable bounds and explicit inequalities. When this is
+the only test still failing, the QP keeps the small gaps and the line
+search evaluates even a step below the usual step tolerance. The
+second-order correction retains satisfied equalities with a zero
+right-hand side so that fixing another balance respects their
+linearisation. The small example reaches `x = 1`, `s = 0`.
+
+When both factors are close to zero, even the multiplier products
+can be small. A tiny gradient can still hide a descent direction.
+Near convergence A4SQP screens two-variable equalities whose multipliers
+contribute to stationarity. For a product of distances to bounds, each
+partial derivative times its own signed distance equals the residual.
+If both distances are small and both identities hold, A4SQP tries the
+exact bounds. It checks that the row and both derivatives vanish, all
+constraints remain feasible and the objective has no significant increase.
+It then rechecks stationarity. A failed trial restores the original point.
+
+The C5–C7 case exposed a separate problem with the elastic QP. After
+expansion, HiGHS reached the 12,000-iteration limit. With second-order
+corrections enabled and at most as many rows as step variables, A4SQP
+first tries the QP with all model rows and variable bounds, fixing the
+artificial violation variables at zero. This took 22 and 26 HiGHS
+iterations in isolated replays of the initial and expanded QPs. The
+two omitted variables for a row have reduced costs `penalty ± row_dual`.
+If either is negative, the step is infeasible, or the solve fails,
+A4SQP runs the full elastic QP. Restoration always uses the full QP.
+
+### Crossing a phase boundary
+
+Both phases remain present at the column optima. The
+[ethanol–water flash](../../../models/test/a4sqp/phase_flash.a4c)
+uses the original thermodynamics equations and starts with a QRSlv
+solution at one atmosphere, 354.3901 K and 50% vapour. A4SQP minimises
+the squared temperature error with `PRE`, `EXACT_OBJ` and second-order
+corrections (`soc_max_iter = 8`). At 350 K the vapour disappears in 10
+steps. At 360 K the liquid disappears in 8. The corresponding slacks,
+0.12897149 and 0.09235965, agree with separate fixed-temperature QRSlv
+solves. Switching decomposition to `OFF` gave the same results and step
+counts. Each case passed six consecutive solves on the same simulation.
+
+With default A4SQP settings (BFGS), both fits from the same starting
+state reached the 200-step limit near 354.4 K. Changing only the
+Hessian to `EXACT_OBJ` also exhausted the limit. With second-order
+corrections enabled at the default two sweeps, fresh runs took 11 and
+13 steps. On a repeat cooling run the temperature was correct but the
+stationarity residual of 3.05e-6 remained above the 1e-7 tolerance.
+
+Scaling matters when crossing from one single-phase state to the other.
+Starting at 350 K with `OFF` and `EXACT_OBJ`, using the liquid molar
+volume as its nominal value gave 354.56 K after 200 steps. Changing only
+that nominal from 4.16e-5 to 0.0146 m³/mol (the two-phase value) let
+A4SQP reach 360 K in 16 steps. With the liquid nominal and
+`EXACT_LAGRANGIAN`, the same fit
+stalled at the bubble point near 353.50 K. A product has zero gradient
+where both factors vanish. The ordinary SQP linearisation there cannot
+tell which branch to take.
+
+To inspect the two phase transitions and run the regression tests from
+a built tree, use the following commands. The original component data
+also produce the `Tt` messages described above.
+
+```sh
+./a4 run models/test/a4sqp/phase_flash.a4c -m a4sqp_cool_flash \
+    -r self_test --progress -p state.T "state.phase_fraction['vapor']"
+./a4 run models/test/a4sqp/phase_flash.a4c -m a4sqp_heat_flash \
+    -r self_test --progress -p state.T "state.phase_fraction['vapor']"
+./a4 cutest -- --list-failures solver_a4sqp.a4sqp_phase_slack \
+    solver_a4sqp.a4sqp_product_corner solver_a4sqp.a4sqp_phase_flash
+```

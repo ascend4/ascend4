@@ -211,7 +211,7 @@ static int a4sqp_model_runner_set_option(const char *optionname, struct value_t 
 static int a4sqp_model_runner_do_solve(struct Instance *instance, void *user_data){
 	struct A4SqpModelRunner *runner = (struct A4SqpModelRunner *)user_data;
 	int solver_index;
-	int res;
+	slv_status_t status;
 	if(runner == NULL || runner->siminst == NULL){
 		return SLVREQ_NO_SOLVER_SELECTED;
 	}
@@ -237,8 +237,12 @@ static int a4sqp_model_runner_do_solve(struct Instance *instance, void *user_dat
 			return SLVREQ_NO_SOLVER_SELECTED;
 		}
 	}
-	res = slv_solve(runner->sys);
-	return res == 0 ? 0 : SLVREQ_SOLVE_FAIL;
+	/* A method can initialise the model with QRSlv before selecting A4SQP. */
+	if(slv_presolve(runner->sys))return SLVREQ_PRESOLVE_FAIL;
+	slv_get_status(runner->sys,&status);
+	if(status.ready_to_solve && slv_solve(runner->sys))return SLVREQ_SOLVE_FAIL;
+	slv_get_status(runner->sys,&status);
+	return status.converged && status.ok ? 0 : SLVREQ_SOLVE_FAIL;
 }
 
 static int a4sqp_model_runner_delete_system(void *user_data){
@@ -1737,6 +1741,148 @@ static A4SqpBool correction_jacobian(A4SqpIndex n, double *x, A4SqpBool new_x,
 		col[1] = 1;
 	}
 	return A4SQP_TRUE;
+}
+
+enum corner_case { PRODUCT, OTHER_BALANCE, NONZERO_GRADIENT, FAILED_VALUE, FAILED_JACOBIAN };
+struct corner_test_data {
+	enum corner_case kind;
+	int probes;
+};
+
+static A4SqpBool corner_value(int n, double *x, int fresh, int m, double *g, void *data){
+	struct corner_test_data *test = data;
+	(void)n; (void)fresh;
+	if(x[0] == 0 && x[1] == 0){
+		++test->probes;
+		if(test->kind == FAILED_VALUE)return A4SQP_FALSE;
+	}
+	g[0] = test->kind == NONZERO_GRADIENT ? x[0] : x[0]*x[1];
+	if(m > 1)g[1] = 1e5*x[1];
+	return A4SQP_TRUE;
+}
+
+static A4SqpBool corner_jacobian(int n, double *x, int fresh, int m, int nnz,
+		int *row, int *col, double *values, void *data){
+	struct corner_test_data *test = data;
+	(void)n; (void)fresh; (void)nnz;
+	if(values){
+		if(test->kind == FAILED_JACOBIAN && x[0] == 0 && x[1] == 0)return A4SQP_FALSE;
+		values[0] = test->kind == NONZERO_GRADIENT ? 1 : x[1];
+		values[1] = test->kind == NONZERO_GRADIENT ? 0 : x[0];
+		if(m > 1)values[2] = 1e5;
+	}else{
+		row[0] = row[1] = col[0] = 0;
+		col[1] = 1;
+		if(m > 1){row[2] = 1; col[2] = 1;}
+	}
+	return A4SQP_TRUE;
+}
+
+static void test_a4sqp_product_corner(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	a4sqp_create_problem_fn create = (a4sqp_create_problem_fn)Asc_DynamicFunction(lib,"CreateA4SqpProblem");
+	a4sqp_free_problem_fn release = (a4sqp_free_problem_fn)Asc_DynamicFunction(lib,"FreeA4SqpProblem");
+	a4sqp_set_string_fn set_str = (a4sqp_set_string_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
+	CU_ASSERT_FATAL(create && release && set_str && solve);
+	/* Minimise -150*x with x*y = 0. If both variables are tiny the
+	 * products of multipliers and gaps are small even at the wrong end.
+	 * An infeasible or invalid probe must leave the original view intact. */
+	for(int kind = PRODUCT; kind <= FAILED_JACOBIAN; ++kind){
+		struct corner_test_data test = {kind,0};
+		int m = kind == OTHER_BALANCE ? 2 : 1;
+		double start = kind == NONZERO_GRADIENT ? 0 : 1e-10;
+		double x[2] = {start,1e-10}, lo[2] = {0,0}, hi[2] = {1,1};
+		double target[2] = {0,1e-5}, g[2], f;
+		A4SqpProblem p = create(2,lo,hi,m,target,target,m+1,0,0,
+			correction_objective,corner_value,correction_gradient,corner_jacobian,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"scaleopt","NONE"));
+		CU_ASSERT_EQUAL(solve(p,x,g,&f,NULL,NULL,NULL,&test),A4SqpSolveSucceeded);
+		CU_ASSERT_EQUAL(test.probes,1);
+		CU_ASSERT_DOUBLE_EQUAL(x[0],kind == PRODUCT ? 1.0 : start,1e-14);
+		CU_ASSERT_DOUBLE_EQUAL(x[1],kind == PRODUCT ? 0.0 : 1e-10,1e-14);
+		CU_ASSERT_DOUBLE_EQUAL(f,-150*x[0],1e-14);
+		CU_ASSERT_DOUBLE_EQUAL(g[0],x[0]*x[1],1e-23);
+		if(m > 1)CU_ASSERT_DOUBLE_EQUAL(g[1],target[1],1e-14);
+		release(p);
+	}
+	(void)Asc_DynamicUnLoad(lib);
+}
+
+static void test_a4sqp_complementarity(void){
+	const char *lib = A4SQP_CORE_LIBRARY;
+	if(Asc_DynamicLoad(lib,NULL) != 0){CU_SKIP("A4SQP core library unavailable"); return;}
+	typedef real64 (*kkt_fn)(const struct A4SqpView *,int,const real64 *,real64,struct A4SqpKktResidual *);
+	kkt_fn kkt = (kkt_fn)Asc_DynamicFunction(lib,"a4sqp_core_kkt_error");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(kkt);
+	/* Test both sides of a box. A sign-compatible gradient supplies
+	 * the bound multiplier even if there are no row multipliers. */
+	real64 lo = 0, hi = 1, x = 3e-8, grad = 1e7;
+	struct A4SqpView v = {.n_var = 1, .scaled_var_lower = &lo, .scaled_var_upper = &hi,
+		.scaled_var_value = &x, .scaled_obj_gradient = &grad};
+	struct A4SqpKktResidual r;
+	CU_ASSERT_DOUBLE_EQUAL(kkt(&v,1,NULL,1e-7,&r),0.3,1e-12);
+	CU_ASSERT_EQUAL(r.dual_inf,0);
+	CU_ASSERT_DOUBLE_EQUAL(r.complementarity_inf,0.3,1e-12);
+	grad = -grad;
+	CU_ASSERT_DOUBLE_EQUAL(kkt(&v,1,NULL,1e-7,&r),1e7,1e-12);
+	CU_ASSERT_EQUAL(r.complementarity_inf,0);
+	x = hi - 3e-8;
+	CU_ASSERT_DOUBLE_EQUAL(kkt(&v,1,NULL,1e-7,&r),0.3,1e-9);
+	x = hi;
+	CU_ASSERT_EQUAL(kkt(&v,1,NULL,1e-7,&r),0);
+
+	/* The same small gap can appear on an explicit inequality. */
+	enum A4SqpRelKind kind = A4SQP_REL_KIND_INEQUALITY;
+	real64 multiplier = -1e7, value = 3e-8;
+	v.n_rel = 1;
+	v.rel_kind = &kind;
+	v.scaled_rel_residual = &value;
+	v.scaled_rel_lower = &lo;
+	v.scaled_rel_upper = &hi;
+	CU_ASSERT_DOUBLE_EQUAL(kkt(&v,1,&multiplier,1e-7,&r),0.3,1e-12);
+	kind = A4SQP_REL_KIND_EQUALITY;
+	v.scaled_rel_upper = &lo;
+	CU_ASSERT_EQUAL(kkt(&v,1,&multiplier,1e-7,&r),value);
+	CU_ASSERT_EQUAL(r.complementarity_inf,0);
+
+	/* Use the multiplier convention selected by stationarity also
+	 * when computing the product at the variable bound. */
+	int32 starts[] = {0,1}, col = 0;
+	real64 jac = 1;
+	v.jac_row_start = starts;
+	v.jac_col_index = &col;
+	v.scaled_jac_value = &jac;
+	v.jac_nnz = 1;
+	value = grad = 0;
+	x = 3e-8;
+	CU_ASSERT_DOUBLE_EQUAL(kkt(&v,1,&multiplier,1e-7,&r),0.3,1e-12);
+	CU_ASSERT_EQUAL(r.lambda_sign,-1);
+	CU_ASSERT_EQUAL(r.dual_inf,0);
+	(void)Asc_DynamicUnLoad(lib);
+}
+
+static void test_a4sqp_phase_slack(void){
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/phase_slack.a4c",
+		"a4sqp_phase_slack","sim_phase_slack"),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/phase_slack.a4c",
+		"a4sqp_phase_optimum","sim_phase_optimum"),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/phase_slack.a4c",
+		"a4sqp_phase_correction","sim_phase_correction"),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/phase_slack.a4c",
+		"a4sqp_dependent_correction","sim_dependent_correction"),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/phase_slack.a4c",
+		"a4sqp_small_bound_step","sim_small_bound_step"),0);
+}
+
+static void test_a4sqp_phase_flash(void){
+	const char *file = "test/a4sqp/phase_flash.a4c";
+	int result = a4sqp_run_model(file,"a4sqp_cool_flash","cool",1);
+	if(result < 0)CU_SKIP("A4SQP and QRSlv required for the flash");
+	CU_ASSERT_EQUAL(result,0);
+	CU_ASSERT_EQUAL(a4sqp_run_model(file,"a4sqp_heat_flash","heat",1),0);
 }
 
 static void test_a4sqp_second_order_correction(void){
@@ -4423,6 +4569,10 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_feasibility_start) \
 	T(a4sqp_attempt_history) \
 	T(a4sqp_trial_derivatives) \
+	T(a4sqp_complementarity) \
+	T(a4sqp_phase_slack) \
+	T(a4sqp_product_corner) \
+	T(a4sqp_phase_flash) \
 	T(a4sqp_second_order_correction) \
 	T(a4sqp_post) \
 	T(a4sqp_expand) \
