@@ -89,7 +89,7 @@ A4SQP_OPTION(FILTER_MARGIN,NUM,filter_margin,"Filter-lite margin",2,
 		"Required fractional constraint-violation reduction for filter-lite acceptance.",
 		1e-4,0.0,0.999999,A4SQP_TRUE)
 A4SQP_OPTION(SECOND_ORDER_CORRECTION,BOOL,second_order_correction,"Second-order correction",3,
-		"Try an opt-in feasibility correction on regular SQP trial steps before further backtracking.",
+		"Try the linearised constraints without elastic variables first and correct infeasible SQP trials before backtracking.",
 		0,A4SQP_TRUE)
 A4SQP_OPTION(SOC_MAX_ITER,INT,soc_max_iter,"SOC maximum corrections",3,
 		"Maximum feasibility-correction sweeps applied to a regular SQP trial step when second_order_correction is enabled.",

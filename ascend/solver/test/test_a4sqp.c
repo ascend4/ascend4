@@ -1750,8 +1750,10 @@ static void test_a4sqp_second_order_correction(void){
 	a4sqp_add_int_option_fn set_int = (a4sqp_add_int_option_fn)Asc_DynamicFunction(lib,"AddA4SqpIntOption");
 	typedef A4SqpBool (*str_option_fn)(A4SqpProblem,char *,char *);
 	str_option_fn set_str = (str_option_fn)Asc_DynamicFunction(lib,"AddA4SqpStrOption");
+	a4sqp_add_num_option_fn set_num = (a4sqp_add_num_option_fn)Asc_DynamicFunction(lib,"AddA4SqpNumOption");
+	a4sqp_get_stats_fn get_stats = (a4sqp_get_stats_fn)Asc_DynamicFunction(lib,"GetA4SqpSolveStatistics");
 	a4sqp_solve_fn solve = (a4sqp_solve_fn)Asc_DynamicFunction(lib,"A4SqpSolve");
-	CU_ASSERT_FATAL(create && release && set_int && set_str && solve);
+	CU_ASSERT_FATAL(create && release && set_int && set_str && set_num && get_stats && solve);
 
 	/* At (0,0) the linearised balance is y=0. The QP tries (1,0).
 	 * At x=1 the residual is 1+(y+1)^2. The first sweep reaches
@@ -1774,6 +1776,39 @@ static void test_a4sqp_second_order_correction(void){
 		CU_ASSERT_DOUBLE_EQUAL(x[0],fail ? 0.5 : 1.0,1e-7);
 		CU_ASSERT_DOUBLE_EQUAL(x[1],fail ? 0.0 : -1.0,1e-7);
 		CU_ASSERT_DOUBLE_EQUAL(g,fail ? 0.5 : 1.0,1e-7);
+		release(p);
+	}
+
+	/* Minimise (x-1)^2 with x fixed by a balance. Check both signs of
+	 * the row multiplier. A cheap violation, or a target outside the
+	 * trust region, must fall back to the full elastic QP. */
+	const struct {
+		double start, target, penalty, elastic;
+	} cases[] = {
+		{0,0.25,100,0}, {2,1.75,100,0},
+		{0,0.25,0.1,0.75}, {2,1.75,0.1,0.75},
+		{0,2,100,1}
+	};
+	for(size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i){
+		struct balance_test_data data = {LINEAR_BALANCE,0};
+		struct A4SqpSolveStats stats = {0};
+		double x = cases[i].start, target = cases[i].target, lo = -10, hi = 10;
+		A4SqpProblem p = create(1,&lo,&hi,1,&target,&target,1,0,0,
+			a4sqp_c_smoke_eval_f,balance_value,a4sqp_c_smoke_eval_grad_f,balance_jacobian,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"scaleopt","NONE"));
+		CU_ASSERT(set_str(p,"hessian","BFGS"));
+		CU_ASSERT(set_int(p,"max_iter",1));
+		CU_ASSERT(set_int(p,"restoration",0));
+		CU_ASSERT(set_int(p,"second_order_correction",1));
+		CU_ASSERT(set_num(p,"elastic_penalty",cases[i].penalty));
+		int fallback = cases[i].elastic > 0;
+		int status = solve(p,&x,NULL,NULL,NULL,NULL,NULL,&data);
+		CU_ASSERT_EQUAL(status,fallback ? A4SqpMaximumIterationsExceeded : A4SqpSolveSucceeded);
+		CU_ASSERT(get_stats(p,&stats));
+		CU_ASSERT_EQUAL(stats.qp_solves,fallback ? 2 : 1);
+		CU_ASSERT_DOUBLE_EQUAL(stats.final_elastic_max,cases[i].elastic,1e-7);
+		CU_ASSERT_DOUBLE_EQUAL(x,fallback ? 1.0 : target,1e-7);
 		release(p);
 	}
 	(void)Asc_DynamicUnLoad(lib);

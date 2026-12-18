@@ -322,6 +322,7 @@ A4SQP_CORE_EXPORT int a4sqp_core_has_converged(
 	real64 *projected_gradient_inf,
 	int32 *worst_rel
 );
+real64 a4sqp_core_bounded_trial(const struct A4SqpView *view, int32 i, real64 value);
 int a4sqp_core_line_search_vector(
 	struct A4SqpView *view,
 	const struct A4SqpQp *qp,

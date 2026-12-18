@@ -1670,12 +1670,15 @@ static int a4sqp_c_try_stationarity_correction(
 				double scaled_step = alpha * step_scale * rhs[i];
 				double physical_step = scaled_step * solve->view.var_scale[i];
 				x[i] = old_x[i] + physical_step;
+				/* A correction to an active bound must not push a phase slack
+				 * back into the interior. Use the same box as the SQP trial. */
+				if(p->opt.second_order_correction)x[i] = a4sqp_core_bounded_trial(&solve->view,i,x[i]);
 				step_norm2 += physical_step * physical_step;
 				if(fabs(scaled_step) > scaled_step_inf){
 					scaled_step_inf = fabs(scaled_step);
 				}
 			}
-			a4sqp_c_project_x_to_bounds(p,x);
+			if(!p->opt.second_order_correction)a4sqp_c_project_x_to_bounds(p,x);
 			if(a4sqp_c_build_view(solve,x,A4SQP_VIEW_FULL) || solve->callback_error){
 				solve->callback_error = 0;
 				memcpy(x,old_x,(size_t)n * sizeof(*x));

@@ -1688,6 +1688,20 @@ static int a4sqp_core_try_second_order_correction(
 	real64 radius_hint
 );
 
+/* Both the QP and the correction enforce variable bounds in scaled
+ * coordinates, to numerical precision. Keep the physical point inside
+ * the box before evaluating it, including a trial accepted without SOC. */
+real64 a4sqp_core_bounded_trial(const struct A4SqpView *view, int32 i, real64 value){
+	if(!isfinite(value))return value;
+	if(view->var_lower && value < view->var_lower[i] && !a4sqp_core_is_lower_inf(view->var_lower[i])){
+		return view->var_lower[i];
+	}
+	if(view->var_upper && value > view->var_upper[i] && !a4sqp_core_is_upper_inf(view->var_upper[i])){
+		return view->var_upper[i];
+	}
+	return value;
+}
+
 int a4sqp_core_line_search_vector(
 	struct A4SqpView *view,
 	const struct A4SqpQp *qp,
@@ -1732,12 +1746,14 @@ int a4sqp_core_line_search_vector(
 	old_x = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
 	old_scaled_x = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
 	old_scaled_grad = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
-	if(options->second_order_correction && core.jac_nnz > 0 && core.scaled_jac_value != NULL){
+	const int use_soc = options->second_order_correction && !options->restoration && core.n_rel > 0;
+	const int save_jac = use_soc && core.jac_nnz > 0 && core.scaled_jac_value != NULL;
+	if(save_jac){
 		old_scaled_jac = A4SQP_NEW_ARRAY_OR_NULL(real64,core.jac_nnz);
 	}
 	physical_step = A4SQP_NEW_ARRAY_OR_NULL(real64,n);
 	if(old_x == NULL || old_scaled_x == NULL || old_scaled_grad == NULL || physical_step == NULL
-		|| (options->second_order_correction && core.jac_nnz > 0 && core.scaled_jac_value != NULL && old_scaled_jac == NULL)
+		|| (save_jac && old_scaled_jac == NULL)
 	){
 		A4SQP_FREE(old_x);
 		A4SQP_FREE(old_scaled_x);
@@ -1810,6 +1826,7 @@ retry_line_search:
 		++result->trials;
 		for(i = 0; i < n; ++i){
 			x[i] = old_x[i] + alpha * physical_step[i];
+			if(use_soc)x[i] = a4sqp_core_bounded_trial(view,i,x[i]);
 		}
 		if(ops->evaluate(ctx,x,view,A4SQP_VIEW_TRIAL)){
 			alpha *= 0.5;
@@ -1834,8 +1851,7 @@ retry_line_search:
 		int corrected = 0;
 		accepted = a4sqp_core_accept_trial(options,&metrics,view->n_rel > 0,
 			violation_before,max_violation_before,0);
-		if(!accepted && options->second_order_correction && !options->restoration
-			&& view->n_rel > 0 && max_violation_before <= fmax(1e4 * options->feas_tol,1e-3)
+		if(!accepted && use_soc && max_violation_before <= fmax(1e4 * options->feas_tol,1e-3)
 			&& a4sqp_core_try_second_order_correction(view,options,ops,ctx,x,
 				old_scaled_jac,fmax(1.0,alpha * scaled_step_inf)) == 0
 		){
@@ -2136,6 +2152,7 @@ int a4sqp_core_solve_spd_cholesky(real64 *a, real64 *b, int32 n){
 static int a4sqp_core_least_norm_feasibility_correction(
 	const struct A4SqpCoreView *core,
 	real64 radius,
+	int preserve_equalities,
 	real64 *scaled_step
 ){
 	int32 *rows = NULL;
@@ -2171,7 +2188,11 @@ static int a4sqp_core_least_norm_feasibility_correction(
 	for(row = 0; row < core->n_rel; ++row){
 		real64 signed_violation = a4sqp_core_signed_row_violation(core,row);
 		real64 row_norm2;
-		if(fabs(signed_violation) <= 0.0 || !isfinite(signed_violation)){
+		/* A second-order correction must also satisfy J d = 0 on rows
+		 * that the QP trial already satisfies. Otherwise the correction
+		 * can move a phase slack away from zero to fix another balance. */
+		int keep = preserve_equalities && core->rel_kind && core->rel_kind[row] == A4SQP_REL_KIND_EQUALITY;
+		if(!isfinite(signed_violation) || (signed_violation == 0.0 && !keep)){
 			continue;
 		}
 		row_norm2 = a4sqp_core_sparse_row_dot(core,row,row);
@@ -2183,7 +2204,7 @@ static int a4sqp_core_least_norm_feasibility_correction(
 		trace += row_norm2;
 		++row_count;
 	}
-	if(row_count <= 0){
+	if(row_count <= 0 || !a4sqp_dense_square_fits(row_count)){
 		goto fail;
 	}
 	gram0 = A4SQP_NEW_ARRAY_OR_NULL(real64,(size_t)row_count * (size_t)row_count);
@@ -2200,8 +2221,12 @@ static int a4sqp_core_least_norm_feasibility_correction(
 		}
 	}
 	reg_base = fmax(1e-12,1e-10 * fmax(1.0,trace / (real64)row_count));
-	for(attempt = 0; attempt < 6; ++attempt){
-		real64 reg = reg_base * pow(100.0,(real64)attempt);
+	/* A diagonal shift relaxes even the zero right-hand sides. Try
+	 * the unshifted correction first when full row rank is possible.
+	 * Keep the regularised solves for dependent rows and restoration. */
+	const int direct = preserve_equalities && row_count <= core->n_var;
+	for(attempt = direct ? 0 : 1; attempt <= 6; ++attempt){
+		real64 reg = attempt == 0 ? 0.0 : reg_base * pow(100.0,(real64)(attempt - 1));
 		memcpy(gram,gram0,(size_t)row_count * (size_t)row_count * sizeof(*gram));
 		memcpy(rhs,rhs0,(size_t)row_count * sizeof(*rhs));
 		for(i = 0; i < row_count; ++i){
@@ -2211,7 +2236,7 @@ static int a4sqp_core_least_norm_feasibility_correction(
 			break;
 		}
 	}
-	if(attempt >= 6){
+	if(attempt > 6){
 		goto fail;
 	}
 	memset(scaled_step,0,(size_t)core->n_var * sizeof(*scaled_step));
@@ -2321,7 +2346,7 @@ static int a4sqp_core_try_second_order_correction(
 		if(linearization_scaled_jac_value != NULL){
 			core.scaled_jac_value = linearization_scaled_jac_value;
 		}
-		if(a4sqp_core_least_norm_feasibility_correction(&core,radius,scaled_step)){
+		if(a4sqp_core_least_norm_feasibility_correction(&core,radius,1,scaled_step)){
 			break;
 		}
 		for(col = 0; col < core.n_var; ++col){
@@ -2360,7 +2385,7 @@ static int a4sqp_core_try_second_order_correction(
 			real64 max_after;
 			int32 j;
 			for(j = 0; j < core.n_var; ++j){
-				x[j] = base_x[j] + alpha * physical_step[j];
+				x[j] = a4sqp_core_bounded_trial(view,j,base_x[j] + alpha * physical_step[j]);
 			}
 			if(ops->evaluate(ctx,x,view,A4SQP_VIEW_VIOLATION)){
 				continue;
@@ -2492,7 +2517,7 @@ int a4sqp_core_nonlinear_restoration_step(
 			break;
 		}
 		radius = (trust_radius > 0.0 && isfinite(trust_radius)) ? trust_radius : 1.0;
-		if(a4sqp_core_least_norm_feasibility_correction(&core,radius,scaled_step)){
+		if(a4sqp_core_least_norm_feasibility_correction(&core,radius,0,scaled_step)){
 			break;
 		}
 		for(j = 0; j < core.n_var; ++j){
@@ -2614,6 +2639,49 @@ cleanup:
 	return accepted ? 0 : 1;
 }
 
+/* A second-order correction works best with a step that satisfies the
+ * linearisation. Try that QP first, keeping every row and variable bound.
+ * The two elastic columns per row come last and have no Hessian entries.
+ * At zero their reduced costs are penalty - dual and penalty + dual.
+ * If both are nonnegative, the step also solves the elastic QP. */
+static int a4sqp_core_try_nonelastic_qp(
+	struct A4SqpQp *qp, const struct A4SqpCoreStepOps *ops,
+	void *ctx, real64 tol, struct A4SqpCoreStepStats *stats
+){
+	int32 n = qp->num_step_col;
+	struct A4SqpQp trial = *qp;
+	if(qp->num_elastic_pair != qp->num_row || qp->q_start[n] != qp->q_num_nz)return 0;
+	trial.num_col = n;
+	trial.num_elastic_pair = 0;
+	trial.num_nz = qp->a_start[n];
+	/* The trial shares the output arrays. A fallback overwrites them. */
+	if(stats)++stats->qp_solves;
+	if(ops->solve_qp(ctx,&trial) || !isfinite(trial.objective_value))return 0;
+	/* Check feasibility with our matrix, including any small entries
+	 * that the QP solver may have discarded during model assessment. */
+	memset(trial.row_value,0,(size_t)trial.num_row * sizeof(*trial.row_value));
+	for(int32 i = 0; i < n; ++i){
+		real64 x = trial.col_value[i];
+		if(!isfinite(x) || x < qp->col_lower[i] - tol || x > qp->col_upper[i] + tol)return 0;
+		for(int32 k = trial.a_start[i]; k < trial.a_start[i+1]; ++k){
+			trial.row_value[trial.a_index[k]] += trial.a_value[k] * x;
+		}
+	}
+	for(int32 i = 0; i < qp->num_row; ++i){
+		int32 j = n + 2*i;
+		real64 value = trial.row_value[i], dual = trial.row_dual[i];
+		if(!isfinite(value) || value < qp->row_lower[i] - tol || value > qp->row_upper[i] + tol
+			|| !isfinite(dual) || dual > qp->col_cost[j] || -dual > qp->col_cost[j+1])return 0;
+		qp->col_value[j] = qp->col_value[j+1] = 0.0;
+		qp->col_dual[j] = qp->col_cost[j] - dual;
+		qp->col_dual[j+1] = qp->col_cost[j+1] + dual;
+	}
+	qp->objective_value = trial.objective_value;
+	qp->highs_status = trial.highs_status;
+	qp->highs_model_status = trial.highs_model_status;
+	return 1;
+}
+
 enum A4SqpCoreStepStatus a4sqp_core_solve_step(
 	struct A4SqpView *view,
 	struct A4SqpQp *qp,
@@ -2711,10 +2779,12 @@ enum A4SqpCoreStepStatus a4sqp_core_solve_step(
 		)){
 			return A4SQP_CORE_STEP_QP_BUILD_ERROR;
 		}
-		if(stats != NULL){
-			++stats->qp_solves;
-		}
-		if(ops->solve_qp(ctx,qp) == 0){
+		/* Skip the extra solve when the linearisation cannot have full row rank. */
+		int solved = effective_line_options.second_order_correction && effective_has_objective
+			&& qp->num_row > 0 && qp->num_row <= qp->num_step_col
+			&& a4sqp_core_try_nonelastic_qp(qp,ops,ctx,options->feas_tol,stats);
+		if(!solved && stats)++stats->qp_solves;
+		if(solved || ops->solve_qp(ctx,qp) == 0){
 			real64 max_violation = 0.0;
 			if(ops->after_qp_solve != NULL){
 				ops->after_qp_solve(ctx,qp,restoration_active);
