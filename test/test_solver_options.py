@@ -6,10 +6,100 @@ import unittest
 
 @unittest.skipUnless(importlib.util.find_spec("ascpy"), "Run with ./a4 pytest and built ascpy")
 class SolverOptions(unittest.TestCase):
+    def setUp(self):
+        import ascpy
+
+        self.lib = ascpy.Library()
+        self.addCleanup(self.lib.clear)
+
+    def qrslv_model(self, filename):
+        import ascpy
+
+        self.lib.load("test/slvreq/%s.a4c" % filename)
+        if "QRSlv" not in {s.getName() for s in ascpy.getSolvers()}:
+            self.skipTest("Requires QRSlv")
+        return self.lib.findType(filename)
+
+    def test_qrslv_status_before_and_after_last_block(self):
+        import ascpy
+
+        sim = self.qrslv_model("test1").getSimulation("status", False)
+        try:
+            model = sim.getModel()
+            model.x.setFixedValue(2)
+            sim.presolve(ascpy.Solver("QRSlv"))
+            # Before the first block and after the last one, QRSlv's index
+            # lies outside the block array. Both states occur in the GUI.
+            self.assertEqual(sim.getStatus().getCurrentBlockNum(), -1)
+            sim.processVarStatus()
+            self.assertEqual(model.y.getStatus(), ascpy.ASCXX_VAR_UNSOLVED)
+            while sim.getStatus().isReadyToSolve():
+                self.assertEqual(sim.iterate(), 0)
+            status = sim.getStatus()
+            self.assertTrue(status.isConverged())
+            self.assertEqual(status.getCurrentBlockNum(), status.getNumBlocks())
+            sim.postsolve(status)
+            self.assertEqual(model.x.getStatus(), ascpy.ASCXX_VAR_FIXED)
+            self.assertEqual(model.y.getStatus(), ascpy.ASCXX_VAR_SOLVED)
+        finally:
+            sim.invalidateSystem()
+
+    def test_settings_belong_to_each_simulation(self):
+        import ascpy
+
+        m = self.qrslv_model("test1")
+        # Browser simulations of the same type normally use the same name.
+        a = m.getSimulation("test1_sim", False)
+        b = m.getSimulation("test1_sim", False)
+        solver = ascpy.Solver("QRSlv")
+        try:
+            a.setSolver(solver)
+            baseline = a.getParameterValue("feastol")
+            a.setParameter("feastol", 1e-6)
+            a.setParameter("scaleopt", "NONE")
+            b.setSolver(solver)
+            self.assertEqual(b.getParameterValue("feastol"), baseline)
+            b.setParameter("feastol", 1e-4)
+            b.setParameter("scaleopt", "RELNOM")
+            for sim, tolerance in ((a, 1e-6), (b, 1e-4)):
+                sim.invalidateSystem()
+                sim.setSolver(solver)
+                self.assertEqual(sim.getParameterValue("feastol"), tolerance)
+            self.assertEqual(a.getParameterValue("scaleopt"), "NONE")
+            self.assertEqual(b.getParameterValue("scaleopt"), "RELNOM")
+        finally:
+            a.invalidateSystem()
+            b.invalidateSystem()
+
+    def test_solve_only_the_requested_submodel(self):
+        self.qrslv_model("test3")
+        self.lib.loadString("""
+            MODEL solve_child REFINES test3;
+            METHODS
+                METHOD solve_a;
+                    FIX a.x, b.x;
+                    a.x := 2;
+                    b.x := 3;
+                    b.y := -12;
+                    SOLVER QRSlv;
+                    SOLVE a;
+                END solve_a;
+            END solve_child;
+        """, "solve_child")
+        model = self.lib.findType("solve_child")
+        sim = model.getSimulation("child", False)
+        try:
+            sim.run(model.getMethod("solve_a"))
+            self.assertEqual(sim.getSolveTargetName(), "a")
+            self.assertAlmostEqual(float(sim.getModel().a.y), 15)
+            self.assertAlmostEqual(float(sim.getModel().b.y), -12)
+        finally:
+            sim.invalidateSystem()
+
     def test_options_survive_switch_and_rebuild(self):
         import ascpy
 
-        lib = ascpy.Library()
+        lib = self.lib
         lib.load("atoms.a4l")
         lib.loadString("""
             IMPORT "qrslv";
@@ -38,6 +128,9 @@ class SolverOptions(unittest.TestCase):
                 METHOD resolve;
                     SOLVE;
                 END resolve;
+                METHOD set_scale;
+                    OPTION scaleopt 'NONE';
+                END set_scale;
             END solver_switch;
         """, "solver_switch")
         if not {"QRSlv", "A4SQP"}.issubset(s.getName() for s in ascpy.getSolvers()):
@@ -52,7 +145,12 @@ class SolverOptions(unittest.TestCase):
             ):
                 sim.run(model.getMethod(method))
                 sim.invalidateSystem()
+                sim.build()
+                with self.assertRaises(RuntimeError):
+                    sim.getParameters()
+                sim.run(model.getMethod("set_scale"))
                 sim.run(model.getMethod("resolve"))
+                self.assertEqual(sim.getParameterValue("scaleopt"), "NONE")
                 self.assertAlmostEqual(sim.getParameterValue(option), value)
                 self.assertAlmostEqual(float(sim.getModel().y), y, places=5)
         finally:

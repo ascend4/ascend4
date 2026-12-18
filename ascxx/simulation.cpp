@@ -84,7 +84,9 @@ extern "C"{
 
 	@TODO fix mutex on compile command filenames
 */
-Simulation::Simulation(Instance *i, const SymChar &name) : Instanc(i, name), simroot(GetSimulationRoot(i),SymChar("simroot")){
+Simulation::Simulation(Instance *i, const SymChar &name) : Instanc(i, name),
+	simroot(GetSimulationRoot(i),SymChar("simroot")),
+	solver_config(std::make_shared<StoredSolverConfig>()){
 	MSG("Created simulation at %p",this);	
 	sys = NULL;
 	buildroot = NULL;
@@ -107,6 +109,7 @@ Simulation::Simulation(const Simulation &old) : Instanc(old), simroot(old.simroo
 	sing = NULL;
 	activeblock = old.activeblock;
 	solverhooks = old.solverhooks;
+	solver_config = old.solver_config;
 }
 
 Instanc Simulation::getRoot(){
@@ -212,11 +215,6 @@ Simulation::write(const char *fname, const char *type) const{
 
 void
 Simulation::run(const Method &method){
-
-	// we have to assign hooks every time, because the Python layer causes
-	// copying of Simulation objects, resulting in the 'this' address changing.
-	SolverHooksManager::Instance()->getHooks()->assign(this);
-	
 	Instanc &model = getModel();
 	this->run(method,model);
 }
@@ -236,6 +234,9 @@ Simulation::runDefaultMethod(){
 
 void
 Simulation::run(const Method &method, Instanc &model){
+	// Rebind the callbacks to this wrapper, including calls on a submodel.
+	// A Simulation may have been copied by the Python layer.
+	SolverHooksManager::Instance()->getHooks()->assign(this);
 	struct MethodScope{
 		Instance *siminst;
 		explicit MethodScope(Instance *siminst) : siminst(siminst){
@@ -356,7 +357,8 @@ Simulation::run(const Method &method, Instanc &model){
 			case Proc_rhs_error: ss << "Right-hand-side error"; break;
 			case Proc_unknown_error: ss << "Unknown error"; break;
 			default:
-				ss << "Invalid error code";
+				const char *message = ProcSlvReqErrorMessage(pe);
+				ss << (message ? message : "Invalid error code");
 		}
 
 		ss << " (" << int(pe) << ")";
@@ -575,8 +577,8 @@ Simulation::setSolver(Solver &solver){
 	/* CONSOLE_DEBUG("Setting solver on sim %p, root inst %p",this,this->simroot.getInternalType()); */
 
 	try{
-		// build the system (if not built already)
-		build();
+		// SOLVE may already have built a particular submodel.
+		if(!sys)build();
 	}catch(runtime_error &e){
 		stringstream ss;
 		ss << "Couldn't prepare system for solving:";
@@ -586,26 +588,50 @@ Simulation::setSolver(Solver &solver){
 
 	MSG("Selecting solver '%s'",solver.getName().c_str());
 
-	int selected = slv_select_solver(sys, solver.getIndex());
-#if SIMULATION_DEBUB
-	cerr << "Simulation::setSolver: slv_select_solver returned " << selected << endl;
-#endif
-
-	if(selected<0){
-		ERROR_REPORTER_NOLINE(ASC_PROG_ERROR,"Failed to select solver");
-		throw runtime_error("Failed to select solver");
+	const int requested = solver.getIndex();
+	const int previous = slv_get_selected_solver(sys);
+	const int selected = slv_select_solver(sys, requested);
+	try{
+		if(selected < 0)throw runtime_error("Failed to select solver " + solver.getName());
+		// Eligibility can itself depend on the solver's options.
+		if(selected != previous)restoreSolverParameters();
+		if(slv_eligible_solver(sys) <= 0){
+			throw runtime_error(string("Ineligible solver: ") + slv_solver_name(selected));
+		}
+	}catch(const runtime_error &){
+		// slv_select_solver destroys the previous client before we can
+		// check eligibility. Don't leave a rejected engine selected.
+		if(selected != previous){
+			if(previous >= 0 && slv_select_solver(sys, previous) == previous){
+				restoreSolverParameters();
+				asc_simstatus_mark_dirty(getInternalType());
+			}else{
+				invalidateSystem();
+			}
+		}
+		throw;
 	}
-
-	if(selected!=solver.getIndex()){
-		solver = Solver(slv_solver_name(selected));
+	solver_config->solver_name = slv_solver_name(selected);
+	if(selected != requested){
+		solver = Solver(solver_config->solver_name);
 		ERROR_REPORTER_NOLINE(ASC_PROG_NOTE,"Substitute solver '%s' (index %d) selected.\n", solver.getName().c_str(), selected);
 	}
-
-	if( slv_eligible_solver(sys) <= 0){
-		ERROR_REPORTER_NOLINE(ASC_PROG_ERROR,"Inelegible solver '%s'", solver.getName().c_str() );
-		throw runtime_error("Inelegible solver");
-	}
 	asc_simstatus_mark_dirty(getInternalType());
+}
+
+void
+Simulation::restoreSolverParameters(){
+	// A new client starts with its own defaults. Replay only explicit edits.
+	auto found = solver_config->options_by_solver.find(getSolver().getName());
+	if(found == solver_config->options_by_solver.end())return;
+	SolverParameters parameters = getParameters();
+	for(const auto &option : found->second)option.apply(parameters);
+	setParameters(parameters);
+}
+
+bool
+Simulation::hasSolver() const{
+	return slv_get_selected_solver(sys) >= 0;
 }
 
 const Solver
@@ -689,10 +715,9 @@ Simulation::invalidateSystem(){
 */
 SolverParameters
 Simulation::getParameters() const{
-	//if(!is_built)throw runtime_error("Can't getSolverParameters: Simulation system has not been built yet.");
-	if(!sys)throw runtime_error("Can't getSolverParameters: Simulation system has no 'sys' assigned.");
+	if(!hasSolver())throw runtime_error("Can't get solver parameters: no solver selected.");
 
-	slv_parameters_t p;
+	slv_parameters_t p = {};
 	slv_get_parameters(sys,&p);
 	return SolverParameters(p);
 }
@@ -702,10 +727,27 @@ Simulation::getParameters() const{
 */
 void
 Simulation::setParameters(SolverParameters &P){
-	if(!sys)throw runtime_error("Can't set solver parameters: simulation has not been built yet.");
+	if(!hasSolver())throw runtime_error("Can't set solver parameters: no solver selected.");
 	MSG("Calling slv_set_parameters");
 	slv_set_parameters(sys, &(P.getInternalType()));
 	asc_simstatus_mark_dirty(getInternalType());
+}
+
+void
+Simulation::rememberParameter(const string &name){
+	const string solver = getSolver().getName();
+	SolverParameters parameters = getParameters();
+	StoredOption::remember(solver_config->options_by_solver[solver], parameters.getParameter(name));
+}
+
+bool
+Simulation::hasRememberedParameter(const string &name) const{
+	auto found = solver_config->options_by_solver.find(getSolver().getName());
+	if(found == solver_config->options_by_solver.end())return false;
+	for(const auto &option : found->second){
+		if(option.name == name)return true;
+	}
+	return false;
 }
 
 //------------------------------------------------------------------------------
@@ -1087,10 +1129,7 @@ Simulation::getIncidenceMatrix(){
 */
 void
 Simulation::processVarStatus(){
-	int low;
-	int high;
-
-	if(!sys)return;
+	if(!hasSolver())return;
 
 	//CONSOLE_DEBUG("Getting var status");
 
@@ -1103,46 +1142,27 @@ Simulation::processVarStatus(){
 	rel_relation **rlist = slv_get_solvers_rel_list(getSystem());
 	int nrels = slv_get_num_solvers_rels(getSystem());
 
-	slv_status_t status;
-	const struct slv__block_status_structure *block;
+	slv_status_t status = {};
 	if(slv_get_status(sys, &status)){
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"Unable to update var status (get_status returns error)");
 		return;
 	}
 
-	block = slv_status_block(&status);
-	if(block == NULL || block->number_of == 0){
-		cerr << "Variable statuses can't be set: block structure not yet determined." << endl;
-		return;
-	}else{
-		MSG("There are %d blocks", block->number_of);
-	}
-
-	if(!bb->block){
-		/**
-		@todo if we don't have any block structure information then just
-		'manually' set 'low' and 'high' to both be equal to sys->n if the 
-		system is converged, or else set low to 1 and high to sys->n in the 
-		case where it did not converge. 
-		*/
-
-		/** @todo find out the way code is taking */
-		if (status.converged ==  1){
-			low = high = block->current_size;
-		}
-		else{
-			low = 1; // is this 1 or 0??
-			high = block->current_size;
+	// QRSlv starts at -1 and advances past the last block on completion.
+	// Neither sentinel refers to an active range of columns.
+	const bool allsolved = status.converged;
+	const auto *block = slv_status_block(&status);
+	int low = 0, high = -1;
+	if(!allsolved && block && block->current_block >= 0
+			&& block->current_block < block->number_of){
+		if(bb && bb->block && block->current_block < bb->nblocks){
+			const auto &columns = bb->block[block->current_block].col;
+			low = columns.low;
+			high = columns.high;
+		}else if(block->current_size > 0){
+			high = block->current_size - 1;
 		}
 	}
-	else{
-		int activeblock = block->current_block;
-		asc_assert(activeblock <= block->number_of);
-
-		low = bb->block[activeblock].col.low;
-		high = bb->block[activeblock].col.high;
-	}
-	bool allsolved = status.converged;
 	for(int c=0; c < nvars; ++c){
 		var_variable *v = vlist[c];
 		Instanc i((Instance *)var_instance(v));

@@ -17,6 +17,9 @@ class SolverParametersWindow:
 			self.parent = browser
 		self.reporter = browser.reporter
 		self.params = params
+		# SolverParameters is a shallow view of the engine's parameter array.
+		# Keep edited values here until the user accepts the dialog.
+		self.edits = {}
 		self.assets_dir = browser.options.assets_dir
 		self.browser=browser
 		self.browser.builder.add_objects_from_file(self.browser.glade_file, ["paramswin"])
@@ -57,6 +60,21 @@ class SolverParametersWindow:
 
 		self.paramsview.expand_all()	
 
+	def _value(self, param):
+		return self.edits.get(param.getName(), param.getValue())
+
+	def _edit(self, row, param, value):
+		name = param.getName()
+		if value == param.getValue():
+			self.edits.pop(name, None)
+		else:
+			self.edits[name] = value
+		text = str(value)
+		if param.isBool():
+			text = SOLVERPARAM_BOOL_TRUE if value else SOLVERPARAM_BOOL_FALSE
+		self.paramstore.set_value(row, 1, text)
+		self.paramstore.set_value(row, 4, CHANGED_COLOR if name in self.edits else "white")
+
 	def on_paramsview_row_activated(self,treeview,path,view_column,*args,**kwargs):
 		# get back the object we just clicked
 
@@ -66,13 +84,7 @@ class SolverParametersWindow:
 		_iter,_param = self.otank[path.to_string()]
 
 		if _param.isBool():
-			newvalue = not _param.getBoolValue()
-			_param.setBoolValue(newvalue)
-			if newvalue:
-				self.paramstore.set_value(_iter,1,SOLVERPARAM_BOOL_TRUE)
-			else:
-				self.paramstore.set_value(_iter,1,SOLVERPARAM_BOOL_FALSE)
-			self.paramstore.set_value(_iter,4, CHANGED_COLOR)
+			self._edit(_iter, _param, not self._value(_param))
 
 	def on_paramsview_button_press_event(self,widget,event):
 		if event.button == 1:
@@ -91,40 +103,35 @@ class SolverParametersWindow:
 				self.paramname.set_text(str(_param.getName()))
 
 
-				if _param.isStr():
-					_menu = Gtk.Menu();
-					_head = Gtk.ImageMenuItem("Options")
-					_head.show()
-					_head.set_sensitive(False)
-					_img = Gtk.Image()
-					_img.set_from_file(os.path.join(self.assets_dir,'folder-open.png'))
+				if _param.isStr() and _param.getStrOptions():
+					menu = self._options_menu(_param, _iter)
+					menu.attach_to_widget(self.window, None)
+					menu.show_all()
+					menu.popup_at_pointer(event)
 
-					_head.set_image(_img)
-					_menu.append(_head)
-					_sep = Gtk.SeparatorMenuItem(); _sep.show()
-					_menu.append(_sep);
+	def _options_menu(self, param, row):
+		menu = Gtk.Menu()
+		heading = Gtk.ImageMenuItem("Options")
+		heading.set_sensitive(False)
+		heading.set_image(Gtk.Image.new_from_file(os.path.join(self.assets_dir, 'folder-open.png')))
+		menu.append(heading)
+		menu.append(Gtk.SeparatorMenuItem())
+		first = None
+		current = self._value(param)
+		for value in param.getStrOptions():
+			if first is None:
+				first = item = Gtk.RadioMenuItem.new_with_label(None, value)
+			else:
+				item = Gtk.RadioMenuItem.new_with_label_from_widget(first, value)
+			if value == current:
+				item.set_active(True)
+			item.connect('toggled', self.on_menu_activate, param, row, value)
+			menu.append(item)
+		return menu
 
-					_item = None;
-					for i in _param.getStrOptions():
-						_item = Gtk.RadioMenuItem(label=i);
-						if i == _param.getStrValue():
-							_item.set_active(True)
-						else:
-							_item.set_active(False)
-						_item.show()
-						_item.connect('activate', self.on_menu_activate, _param, _iter, i);
-						_menu.append(_item)
-					_menu.attach_to_widget(self.window, None)
-					_menu.show()
-					_menu.popup_at_pointer(event)
-
-	def on_menu_activate(self, menuitem, param, iter, newvalue):
-		if param.getStrValue() != newvalue:
-			param.setStrValue(newvalue)
-			self.paramstore.set_value(iter, 1, newvalue)
-			self.paramstore.set_value(iter, 4, CHANGED_COLOR)
-		else:
-			print("NOT CHANGED")
+	def on_menu_activate(self, menuitem, param, row, newvalue):
+		if menuitem.get_active():
+			self._edit(row, param, newvalue)
 	
 	def on_paramsview_cursor_changed(self, *args, **kwargs):
 		_path, _col = self.paramsview.get_cursor()
@@ -139,52 +146,24 @@ class SolverParametersWindow:
 		#self.paramsview.set_cursor(_path,self.paramsview.get_column(1));		
 
 	def on_paramsview_edited(self, renderer, path, newtext, **kwargs):
-		# get back the Instance object we just edited (having to use this seems like a bug)
-#path = tuple( map(int,path.split(":")) )
-
-		if path not in self.otank:
-			raise RuntimeError("cell_edited_callback: invalid path '%s'" % path)
+		row, param = self.otank[path]
+		try:
+			if param.isInt():
+				value = int(newtext)
+				if param.isBounded() and not param.getIntLowerBound() <= value <= param.getIntUpperBound():
+					raise ValueError
+			elif param.isReal():
+				value = float(newtext)
+				if param.isBounded() and not param.getRealLowerBound() <= value <= param.getRealUpperBound():
+					raise ValueError
+			elif param.isStr():
+				value = newtext
+			else:
+				return
+		except ValueError:
+			self.doErrorDialog()
 			return
-		
-		_iter,_param = self.otank[path]
-		# you can only edit real, int, str:
-
-		_changed = False
-		if _param.isInt():
-			newvalue = int(newtext)
-			if _param.isBounded():
-				if newvalue > _param.getIntUpperBound():
-					self.doErrorDialog()
-					return False
-				if newvalue < _param.getIntLowerBound():
-					self.doErrorDialog()
-					return False
-			if _param.getIntValue() != newvalue:
-				_param.setIntValue(newvalue)
-				_changed = True
-		elif _param.isReal():
-			newvalue = float(newtext)
-			if _param.isBounded():
-				if newvalue > _param.getRealUpperBound():
-					self.doErrorDialog()
-					return False
-				if newvalue < _param.getRealLowerBound():
-					self.doErrorDialog()
-					return False
-			if _param.getRealValue() != newvalue:
-				_param.setRealValue(newvalue)
-				_changed = True
-		elif _param.isStr():
-			newvalue = str(newtext)
-			if _param.getStrValue() != newvalue:
-				_param.setStrValue(newvalue)
-				_changed = True
-
-		if _changed:
-			self.paramstore.set_value(_iter, 1, str(newvalue))
-			self.paramstore.set_value(_iter, 4, CHANGED_COLOR)			
-		else:
-			print("NO CHANGE")
+		self._edit(row, param, value)
 
 	def create_row_data(self,p):
 		_row = [p.getLabel()];
@@ -248,4 +227,8 @@ class SolverParametersWindow:
 	def run(self):
 		_res = self.window.run()
 		self.window.destroy()
+		if _res == Gtk.ResponseType.OK:
+			for param in self.params:
+				if param.getName() in self.edits:
+					param.setValue(self.edits[param.getName()])
 		return _res

@@ -55,6 +55,9 @@ extern void SetProcStackLimit(unsigned long l);
 /** Get the procedure stack limit currently set. */
 extern unsigned long GetProcStackLimit(void);
 
+/** Return the solver request error text, or NULL for other METHOD results. */
+ASC_DLLSPEC const char *ProcSlvReqErrorMessage(enum Proc_enum code);
+
 /** Run a METHOD on a model. */
 ASC_DLLSPEC enum Proc_enum Initialize(struct Instance *context
 	,struct Name *name

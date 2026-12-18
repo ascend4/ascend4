@@ -391,9 +391,9 @@ void ProcWriteFixError(struct procFrame *fm, CONST struct Name *var){
 	WriteInitErr(fm,errmsg);
 }
 
-void ProcWriteSlvReqError(struct procFrame *fm){
+const char *ProcSlvReqErrorMessage(enum Proc_enum code){
 	const char *msg;
-	switch(fm->ErrNo){
+	switch(code){
 		case Proc_slvreq_unhooked: msg = "Statement not available with this user interface"; break;
 		case Proc_slvreq_unknown_solver: msg = "Bad solver name (or solver had not yet been loaded)"; break;
 		case Proc_slvreq_no_solver_selected: msg = "No solver has been selected yet"; break;
@@ -404,9 +404,14 @@ void ProcWriteSlvReqError(struct procFrame *fm){
 		case Proc_slvreq_solve_fail: msg = "Solve failed"; break;
 		case Proc_slvreq_error: msg = "General solver-request error"; break;
 		case Proc_slvreq_not_implemented: msg = "Not implemented"; break;
-		default: msg = "Unknown error";
+		default: return NULL;
 	}
-	WriteInitErr(fm,msg);
+	return msg;
+}
+
+void ProcWriteSlvReqError(struct procFrame *fm){
+	const char *msg = ProcSlvReqErrorMessage(fm->ErrNo);
+	WriteInitErr(fm, msg ? msg : "Unknown error");
 }
 
 

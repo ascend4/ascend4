@@ -467,14 +467,6 @@ class Browser:
 				_solver_candidates.append(_name)
 		for _name in _solver_candidates:
 			if self.set_solver(_name):
-				_mi = self.solver_engine_menu_dict.get(_name)
-				loading.print_status(f"active item: {_mi}")
-				if _mi:
-					self._setting_solver_menu = True
-					try:
-						_mi.set_active(True)
-					finally:
-						self._setting_solver_menu = False
 				break
 		if not hasattr(self, "solver"):
 			self.reporter.reportError("No solver engine could be loaded.")
@@ -553,6 +545,7 @@ class Browser:
 		ascpy.SolverHooksManager.Instance().setHooks(self.solverhooks)
 
 		self.solve_interrupt = False
+		self.solving = False
 
 		loading.print_status("Loading complete") #,"GLADE_FILE = %s" % self.glade_file)
 		
@@ -891,8 +884,18 @@ For details, see http://ascendbugs.cheme.cmu.edu/view.php?id=337"""
 			self.solver_engine_menu.append(_mi)
 			self.solver_engine_menu_dict[_name]=_mi			
 			
-	def set_solver(self,solvername):
-		""" this sets the active solver in the GUI, which is the default applied to newly instantiated models """
+	def _sync_solver_menu(self):
+		"""Reflect the current selection without issuing another solver request."""
+		item = self.solver_engine_menu_dict.get(self.solver.getName())
+		if item is not None and not item.get_active():
+			self._setting_solver_menu = True
+			try:
+				item.set_active(True)
+			finally:
+				self._setting_solver_menu = False
+
+	def set_solver(self, solvername, sim=None):
+		"""Select the browser's default engine and optionally apply it to a live simulation."""
 		if hasattr(ascpy,"isSolverRegistered") and hasattr(ascpy,"loadSolver"):
 			if not ascpy.isSolverRegistered(solvername):
 				if ascpy.loadSolver(solvername):
@@ -901,7 +904,15 @@ For details, see http://ascendbugs.cheme.cmu.edu/view.php?id=337"""
 						% solvername
 					)
 					return False
-		self.solver = ascpy.Solver(solvername)
+		solver = ascpy.Solver(solvername)
+		if sim is not None:
+			try:
+				self.solverhooks.select_solver(sim, solver)
+			except RuntimeError as error:
+				self.reporter.reportError(str(error))
+				return False
+		self.solver = solver
+		self._sync_solver_menu()
 		self.prefs.setStringPref("Solver","engine",solvername)
 		self.reporter.reportNote("Set solver engine to '%s'" % solvername)
 		return True
@@ -922,12 +933,14 @@ For details, see http://ascendbugs.cheme.cmu.edu/view.php?id=337"""
 		self.modelview.on_free_variable_activate(*args)
 
 	def on_select_solver_toggled(self,widget,solvername):
-		if widget.get_active():
-			if getattr(self, "_setting_solver_menu", False):
-				return
-			_previous_solver = self.solver.getName() if hasattr(self, "solver") else None
-			if not self.set_solver(solvername) and _previous_solver in self.solver_engine_menu_dict:
-				self.solver_engine_menu_dict[_previous_solver].set_active(True)
+		if not widget.get_active() or getattr(self, "_setting_solver_menu", False):
+			return
+		if self.solving:
+			self._sync_solver_menu()
+			return
+		if not self.set_solver(solvername, self.sim):
+			self._sync_solver_menu()
+		self.update_simulation_statusbar()
 
 	def on_recent_file_select(self,widget):
 		if widget:
@@ -1005,10 +1018,9 @@ For details, see http://ascendbugs.cheme.cmu.edu/view.php?id=337"""
 			# call the low-level 'load' command...
 			self.library.load(filename)
 			if hasattr(self, "solver_engine"):
-				_current_solver = self.solver.getName() if hasattr(self, "solver") else None
 				self.update_solver_list()
-				if _current_solver in self.solver_engine_menu_dict:
-					self.solver_engine_menu_dict[_current_solver].set_active(True)
+				if hasattr(self, "solver"):
+					self._sync_solver_menu()
 			self.update_recent_files(filename)
 		except RuntimeError as e:
 			self.statusbar.pop(_context)
@@ -1135,65 +1147,107 @@ For details, see http://ascendbugs.cheme.cmu.edu/view.php?id=337"""
 		return 0
 
 	def do_solve_update(self, reporter, status):
-		self.solve_interrupt = reporter.report(status)
+		if not self.solve_interrupt and reporter.report(status):
+			self.solve_interrupt = True
 		return False
 
-	def do_solve_finish(self, reporter, status):
-		reporter.finalise(status)
-		self.modelview.refreshtree()
-		self.update_simulation_statusbar()
-		return False
-
-	def do_solve_refresh_after_error(self):
-		# Presolve may still have produced useful block information, and
-		# postsolve updates instance statuses before reporting non-convergence.
-		self.modelview.refreshtree()
-		self.update_simulation_statusbar()
-		return False
-
-	def do_solve_thread(self, reporter):
+	def do_solve_thread(self, sim, solver, reporter, finish):
+		# The worker never touches a GTK widget. Each queued progress update
+		# owns its status snapshot, including when another iteration starts.
+		status = None
+		error = None
 		try:
 			ascpy.setSolverProgressReporter(reporter)
-			ascpy.setSolverInterrupt(False)
-			self.sim.presolve(self.solver)
-			status = self.sim.getStatus()
+			sim.presolve(solver)
+			status = sim.getStatus()
 			while status.isReadyToSolve() and not self.solve_interrupt:
-				res = self.sim.iterate()
-				status.getSimulationStatus(self.sim)
-				GObject.idle_add(self.do_solve_update, reporter, status)
-				# 'make' some time for gui update
+				res = sim.iterate()
+				status = sim.getStatus()
+				GLib.idle_add(self.do_solve_update, reporter, status)
 				time.sleep(0.001)
 				if res != 0:
+					# Prefer the solver's own diagnosis when it has one.
+					if status.isOK():
+						error = "Solver iteration failed (code %d)" % res
 					break
-			self.sim.postsolve(status)
-			GObject.idle_add(self.do_solve_finish, reporter, status)
-		except RuntimeError as err:
-			self.reporter.reportError(str(err))
-			GObject.idle_add(self.do_solve_refresh_after_error)
+		except Exception as exc:
+			error = str(exc)
 		finally:
 			try:
-				ascpy.setSolverInterrupt(False)
 				ascpy.setSolverProgressReporter(None)
-			except Exception:
-				pass
+			finally:
+				GLib.idle_add(finish, status, error)
 
-	def do_solve(self):
-		if self.no_built_system():
-			return
-
-		if not hasattr(self,'solver'):
-			self.reporter.reportError("No solver assigned!")
-			return
-
-		if self.prefs.getBoolPref("SolverReporter","show_popup",True):
-			reporter = PopupSolverReporter(self,self.sim)
+	def solve_system(self, sim, wait=False):
+		"""Run a built system. A METHOD must see the result before it can continue."""
+		if self.solving:
+			raise RuntimeError("A solve is already in progress")
+		if self.prefs.getBoolPref("SolverReporter", "show_popup", True):
+			reporter = PopupSolverReporter(self, sim)
 		else:
 			reporter = SimpleSolverReporter(self)
 
+		# Keep the progress and Stop controls responsive during a METHOD.
+		# on_load may already have disabled the main window.
+		loop = GLib.MainLoop() if wait else None
+		sensitive = self.window.get_sensitive()
+		success = False
+
+		def finish(status, error):
+			nonlocal success
+			try:
+				# A Stop click during the last iteration takes precedence
+				# over convergence. Only postsolve marks the simulation clean.
+				if self.solve_interrupt:
+					reporter.abort()
+					self.reporter.reportNote("Solve interrupted")
+				elif error is not None or status is None:
+					reporter.abort()
+					self.reporter.reportError(error or "No solver status available")
+				else:
+					if status.isConverged():
+						sim.postsolve(status)
+						success = status.isOK()
+					else:
+						sim.processVarStatus()
+					reporter.finalise(status)
+				self.modelview.refreshtree()
+				self.update_simulation_statusbar()
+			except RuntimeError as exc:
+				reporter.abort()
+				self.reporter.reportError(str(exc))
+				success = False
+			finally:
+				try:
+					ascpy.setSolverInterrupt(False)
+					self.solving = False
+					self.window.set_sensitive(sensitive)
+				finally:
+					if loop is not None:
+						loop.quit()
+			return False
+
 		self.solve_interrupt = False
-		thread = threading.Thread(target=self.do_solve_thread, args=(reporter,))
-		thread.daemon = True
-		thread.start()
+		self.solving = True
+		self.window.set_sensitive(False)
+		thread = threading.Thread(target=self.do_solve_thread,
+			args=(sim, self.solver, reporter, finish), daemon=True)
+		try:
+			thread.start()
+		except RuntimeError as error:
+			return finish(None, str(error))
+		if loop is not None:
+			loop.run()
+			thread.join()
+			return success
+
+	def do_solve(self):
+		if self.solving or self.no_built_system():
+			return
+		if not hasattr(self, 'solver'):
+			self.reporter.reportError("No solver assigned!")
+			return
+		self.solve_system(self.sim)
 
 	def do_integrate(self):
 		if self.no_built_system():
@@ -1523,6 +1577,9 @@ For details, see http://ascendbugs.cheme.cmu.edu/view.php?id=337"""
 		return _res  
 
 	def error_callback(self,sev,filename,line,msg):
+		if threading.current_thread() is not threading.main_thread():
+			GLib.idle_add(self.error_callback, sev, filename, line, msg)
+			return 0
 		#print "SEV =",sev
 		#print "FILENAME =",filename
 		#print "LINE =",line
@@ -1638,22 +1695,22 @@ For details, see http://ascendbugs.cheme.cmu.edu/view.php?id=337"""
 		self.do_check()
 		#self.reporter.reportError("CHECK clicked")
 
-	def preferences_click(self,*args):
+	def preferences_click(self, widget, *args):
 		if not self.sim:
-			self.reporter.reportError("No simulation created yet!");		
-		self.sim.setSolver(self.solver)
-		_params = self.sim.getParameters()
-		_paramswin = SolverParametersWindow(
-			browser=self
-			,params=_params
-			,name=self.solver.getName()
-		)
-		if _paramswin.run() == Gtk.ResponseType.OK:
-			print("PARAMS UPDATED")
-			self.sim.setParameters(_paramswin.params)
-			self.update_simulation_statusbar()
-		else:
-			print("PARAMS NOT UPDATED")
+			self.reporter.reportError("No simulation created yet!")
+			return
+		if self.solving:
+			return
+		try:
+			self.solverhooks.select_solver(self.sim, self.solver)
+			dialog = SolverParametersWindow(self, self.sim.getParameters(), self.solver.getName())
+			if dialog.run() == Gtk.ResponseType.OK and dialog.edits:
+				self.sim.setParameters(dialog.params)
+				for name in dialog.edits:
+					self.sim.rememberParameter(name)
+				self.update_simulation_statusbar()
+		except RuntimeError as error:
+			self.reporter.reportError(str(error))
 
 	def methodrun_click(self,*args):
 		_sel = self.methodsel.get_active_text()

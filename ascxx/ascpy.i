@@ -470,7 +470,7 @@ void clearDisplayUnitsNameOverride(
 	const char *__repr__(){
 		return self->getName().toString();
 	}
-	Instanc __getattr__(const char *name){
+	Instanc _getChildByName(const char *name){
 		return self->getChild(SymChar(name));
 	}
 	Instanc __getitem__(const long &index){
@@ -491,6 +491,13 @@ void clearDisplayUnitsNameOverride(
 	}
 		
 	%pythoncode %{
+		def __getattr__(self, name):
+			# SWIG probes for 'this' while constructing a proxy from an
+			# Instance pointer. Looking up a model child would recurse.
+			if name == "this":
+				raise AttributeError(name)
+			return self._getChildByName(name)
+
 		def getSetValue(self):
 			"""Return the value of a set, as a integer or string Python sequence."""
 			if self.isSetInt():
