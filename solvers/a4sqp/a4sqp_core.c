@@ -1766,7 +1766,13 @@ retry_line_search:
 		++result->trials;
 		for(i = 0; i < n; ++i){
 			x[i] = old_x[i] + alpha * physical_step[i];
-			if(use_soc)x[i] = a4sqp_core_bounded_trial(view,i,x[i]);
+			/* Converting a scaled step back to physical units can land a
+			 * few ulps outside an active bound. Repair that before model
+			 * evaluation and POST. Only SOC projects larger violations. */
+			const real64 bounded = a4sqp_core_bounded_trial(view,i,x[i]);
+			if(use_soc || (bounded != x[i] && fabs(bounded - x[i]) <= 4.0 * DBL_EPSILON * fabs(bounded))){
+				x[i] = bounded;
+			}
 		}
 		if(ops->evaluate(ctx,x,view,A4SQP_VIEW_TRIAL)){
 			alpha *= 0.5;

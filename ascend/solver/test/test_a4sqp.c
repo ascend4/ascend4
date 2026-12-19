@@ -627,6 +627,22 @@ static void test_a4sqp_c_api_objective_only(void){
 		data.largest_trial = x[0];
 		(void)solve(problem,x,NULL,&obj,NULL,NULL,NULL,&data);
 		CU_ASSERT_DOUBLE_EQUAL(data.largest_trial,x_u[0],1e-14);
+
+		/* Adding the QP step to -4 rounds above 0.9. Neither the model
+		 * callback nor a later POST check should see that overshoot. */
+		free_problem(problem);
+		x_u[0] = 0.9;
+		problem = create_problem(1,x_l,x_u,0,NULL,NULL,0,0,0,
+			a4sqp_shifted_quadratic_f,NULL,a4sqp_shifted_quadratic_grad,NULL,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(problem);
+		x[0] = -4.0;
+		data.offset = 0.0;
+		data.largest_trial = x[0];
+		status = solve(problem,x,NULL,&obj,NULL,NULL,NULL,&data);
+		CU_ASSERT_EQUAL(status,A4SqpSolveSucceeded);
+		CU_ASSERT(data.largest_trial <= x_u[0]);
+		CU_ASSERT(x[0] <= x_u[0]);
+		CU_ASSERT_DOUBLE_EQUAL(x[0],x_u[0],1e-14);
 	}
 	/* The first trust step stops just short of the upper bound. At the
 	 * same x only the relaxed projection should count that bound as active. */
@@ -2048,6 +2064,27 @@ static void test_a4sqp_second_order_correction(void){
 		CU_ASSERT_DOUBLE_EQUAL(x[0],fail ? 0.5 : 1.0,1e-7);
 		CU_ASSERT_DOUBLE_EQUAL(x[1],fail ? 0.0 : -1.0,1e-7);
 		CU_ASSERT_DOUBLE_EQUAL(g,fail ? 0.5 : 1.0,1e-7);
+		release(p);
+	}
+
+	/* Minimise (x-1)^2 subject to x >= 0. With just one trial, the
+	 * initial full step from 0.75 to 1.25 cannot decrease the merit.
+	 * Repeating a feasible zero step must eventually reduce the radius. */
+	for(int soc = 0; soc <= 1; ++soc){
+		struct balance_test_data data = {LINEAR_BALANCE,0};
+		struct A4SqpSolveStats stats = {0};
+		double x = 0.75, lo = -10, hi = 10, lower = 0, upper = 1e20;
+		A4SqpProblem p = create(1,&lo,&hi,1,&lower,&upper,1,0,0,
+			a4sqp_c_smoke_eval_f,balance_value,a4sqp_c_smoke_eval_grad_f,balance_jacobian,NULL);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(p);
+		CU_ASSERT(set_str(p,"scaleopt","NONE"));
+		CU_ASSERT(set_int(p,"second_order_correction",soc));
+		CU_ASSERT(set_int(p,"max_backtrack",1));
+		CU_ASSERT(set_int(p,"max_iter",5));
+		CU_ASSERT_EQUAL(solve(p,&x,NULL,NULL,NULL,NULL,NULL,&data),A4SqpSolveSucceeded);
+		CU_ASSERT(get_stats(p,&stats));
+		CU_ASSERT(stats.line_search_failures > 0);
+		CU_ASSERT_DOUBLE_EQUAL(x,1.0,1e-7);
 		release(p);
 	}
 

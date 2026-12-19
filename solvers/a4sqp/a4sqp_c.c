@@ -2682,13 +2682,13 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 		step_options.elastic_penalty = solve->elastic_penalty;
 		step_options.feas_tol = p->opt.feas_tol;
 		step_options.refine_complementarity = a4sqp_c_refine_complementarity(p);
-		/* Snapping a small residual to zero can freeze a nearly singular
-		 * product row. If the corrected SQP iteration made no move at a
-		 * feasible, nonstationary point, keep the actual gaps next time. */
-		if(p->opt.second_order_correction && p->opt.kkt_convergence
+		int stalled_at_feasible_point = p->opt.kkt_convergence && p->m > 0
 			&& solve->accepted_step_count && solve->last_step_norm == 0.0
 			&& p->stats.max_constraint_violation <= p->opt.feas_tol
-			&& p->stats.dual_infeasibility_inf > fmax(p->opt.feas_tol,p->opt.step_tol)){
+			&& p->stats.dual_infeasibility_inf > fmax(p->opt.feas_tol,p->opt.step_tol);
+		/* Snapping a small residual to zero can freeze a nearly singular
+		 * product row. Keep the actual gaps on the next corrected step. */
+		if(p->opt.second_order_correction && stalled_at_feasible_point){
 			step_options.refine_complementarity = 1;
 		}
 		step_options.restoration.enable = p->opt.restoration;
@@ -2884,6 +2884,13 @@ static enum A4SqpApplicationReturnStatus a4sqp_c_solve_impl(
 		}
 		if(a4sqp_c_acceptably_converged(solve)){
 			return A4SqpSolvedToAcceptableLevel;
+		}
+		/* A feasible zero step gives the convergence and complementarity
+		 * checks a chance to finish. If the next search also leaves us at
+		 * the same point, shrink the radius before rebuilding the QP. */
+		if(stalled_at_feasible_point && step_stats.line_search_failures
+			&& solve->last_step_norm == 0.0 && !solve->restoration_state.active){
+			(void)a4sqp_trust_shrink_radius(&solve->trust_radius,&step_options.trust);
 		}
 		if(polish_when_feasible && a4sqp_c_original_max_violation(&solve->view) <= p->opt.acceptable_tol){
 			polish_when_feasible = 0;
