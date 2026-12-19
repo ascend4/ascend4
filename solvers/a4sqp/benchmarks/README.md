@@ -245,6 +245,57 @@ iterations. Both reached about 49.7595% efficiency. The default two
 cases have no violated POST limits, so `EXPAND` follows the same path as
 `CHECK` for them.
 
+### Regenerator cost sensitivity
+
+The separate [cost example](../../../models/test/a4sqp/brayton_cost.a4c)
+keeps heat input at 353 kW and compressor discharge pressure at 50 MPa.
+It varies the regenerator pinch from 5 to 50 K. The original model
+supplies no equipment prices, so the example varies the regenerator's
+share $s$ of annual cost at the 10 K reference design.
+
+Assume equal operating hours, all other annual costs constant and
+annualised exchanger cost proportional to conductance. For net power
+$W$, relative cost per unit of electricity is
+
+$$
+  J = (1-s+s\,UA/UA_0)\,W_0/W .
+$$
+
+QRSlv supplies $W_0$ and $UA_0$ at 10 K. Going from 10 to 5 K gains
+1.26% in net power and requires about 25% more conductance. Those two
+designs break even near a 5% cost share. The optimum can lie between
+them. Compare costs **within** each scenario, where 1 is the reference.
+
+| Assumed share | Optimum pinch (K) | UA (kW/K) | Net power (kW) | Relative unit cost |
+|---:|---:|---:|---:|---:|
+| 0% | 5.00 | 12.243 | 174.35 | 0.98757 |
+| 5% | 7.25 | 10.933 | 173.37 | 0.99904 |
+| 10% | 15.56 | 8.163 | 169.84 | 0.99708 |
+| 20% | 33.50 | 5.396 | 162.71 | 0.96346 |
+| 30% | 50.00 | 4.051 | 156.66 | 0.90602 |
+
+The model integrates $dQ/(T_h-T_c)$ at eight pairs of FPROPS states.
+An independent one-dimensional search used recovered heat per kilogram
+as the decision variable. At fixed turbine and compressor states, the
+boiler duty divided by its specific enthalpy rise gives mass flow and
+hence net power. Integrating the same temperature profiles with 32 points
+gave optimal pinches within 0.002 K of the eight-point model.
+
+Run the following with the Brayton environment above. The native model
+uses 10% and the driver checks all five illustrative shares.
+
+```sh
+./a4 run models/test/a4sqp/brayton_cost.a4c -m a4sqp_brayton_cost -r self_test -p DT_RE ua Wdot eta
+python3 solvers/a4sqp/benchmarks/brayton.py --case cost --decomp PRE
+python3 solvers/a4sqp/benchmarks/brayton.py --case cost --decomp EXPAND
+```
+
+All five partition modes passed the five scenarios locally. At 10%,
+OFF took 12 iterations with 135 variables, PRE and QUICK took 11 with
+104, and CHECK and EXPAND took 15 with 42. The latter two defer 62
+outputs, but the hot and cold temperatures still require the FPROPS
+calculations in OPT. PRE and QUICK were faster at that share.
+
 ### Where the cycle spends its evaluations
 
 These local times are medians of three Python runs per mode with

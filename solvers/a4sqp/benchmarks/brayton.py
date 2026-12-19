@@ -60,17 +60,48 @@ def run(model, case, decomp):
             float(z.DT_RE), float(z.eta), float(z.Edot)]
 
 
+def cost_study(model, decomp, out):
+    """Vary the regenerator share of annual cost at the 10 K reference."""
+    out.writerow(["share", "decomp", "iterations", "seconds", "pinch_K", "ua_kW_K",
+                  "net_kW", "eta", "relative_unit_cost"])
+    # Independent one-dimensional search with 32-point conductance integration.
+    # The ASCEND model uses eight points, most noticeably different near 5 K.
+    for share, pinch, ua, power, cost in (
+            (0.00, 5.0000, 12242.07, 174353.45, 0.987569),
+            (0.05, 7.2442, 10933.37, 173373.52, 0.999039),
+            (0.10, 15.5555, 8163.20, 169843.23, 0.997084),
+            (0.20, 33.4992, 5396.36, 162707.11, 0.963459),
+            (0.30, 50.0000, 4050.91, 156662.24, 0.906018)):
+        sim = model.getSimulation("cost", False)
+        sim.run(model.getMethod("initialise"))
+        z = sim.getModel()
+        z.share.setFixedValue(share)
+        iterations, elapsed = solve_cycle(sim, ascpy.Solver("A4SQP"), decomp=decomp)
+        sim.run(model.getMethod("self_test"))
+        unit_cost = (1 - share + share * float(z.ua) / float(z.ua0)) * float(z.net0) / float(z.Wdot)
+        check_cycle(z.DT_RE, pinch, 0.005)
+        check_cycle(z.ua, ua, 1.5)
+        check_cycle(z.Wdot, power, 1.)
+        check_cycle(unit_cost, cost, 5e-6)
+        out.writerow([share, decomp, iterations, round(elapsed, 4), float(z.DT_RE),
+                      float(z.ua) / 1000, float(z.Wdot) / 1000, float(z.eta), unit_cost])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=["pinch", "pressure", "pressure_limit"],
+    parser.add_argument("--case", choices=["pinch", "pressure", "pressure_limit", "cost"],
                         help="Run one case (default runs pinch and pressure)")
     parser.add_argument("--decomp", choices=["OFF", "PRE", "QUICK", "CHECK", "EXPAND"], default="PRE",
                         help="ASCEND decomposition mode (benchmark default PRE)")
     args = parser.parse_args()
     lib = ascpy.Library()
+    out = csv.writer(sys.stdout)
+    if args.case == "cost":
+        lib.load("test/a4sqp/brayton_cost.a4c")
+        cost_study(lib.findType("a4sqp_brayton_cost"), args.decomp, out)
+        return
     lib.load("test/a4sqp/brayton.a4c")
     model = lib.findType("a4sqp_brayton")
-    out = csv.writer(sys.stdout)
     out.writerow(["case", "decomp", "iterations", "seconds", "p_MPa", "pinch_K", "eta", "error_W"])
     for case in [args.case] if args.case else ["pinch", "pressure"]:
         out.writerow(run(model, case, args.decomp))
