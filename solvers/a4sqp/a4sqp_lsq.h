@@ -123,7 +123,14 @@ struct A4SqpLsqProblem {
 	 * Fill both triangles of the caller's n_var-by-n_var row-major buffer.
 	 * Return zero on success. Excludes penalties, scaling and projection. */
 	int (*eval_objective_hessian)(void *userdata, const real64 *x, real64 *hessian);
+	/* Positive SQP variable scales, x = x_scale * x_scaled. Model callbacks
+	 * always receive physical values. NULL selects unit scales. */
+	const real64 *x_scale;
 };
+
+static inline real64 a4sqp_lsq_nominal(const struct A4SqpLsqProblem *problem, int32 i){
+	return problem->x_scale ? problem->x_scale[i] : 1.0;
+}
 
 /* An adapter supplies residuals and decides how to obtain an affine block.
  * AUTO starts with ordinary LM. Only a stalled large fit can request a block. */

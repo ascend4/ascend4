@@ -4123,6 +4123,13 @@ static void test_a4sqp_lsq_workspace_dimensions(void){
 		.eval_residuals=workspace_residual,.eval_jacobian_row=workspace_row}};
 	struct A4SqpLsqOptions opt = {.linear_solver=A4SQP_LSQ_LINEAR_DENSE_QR};
 	double x = 0;
+	double invalid_scale = 0;
+	ctx.problem.x_scale = &invalid_scale;
+	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_INVALID_PROBLEM);
+	CU_ASSERT_EQUAL(ctx.row_calls,0);
+	ctx.problem.x_scale = NULL;
+	/* The last permitted step is just as eligible as the first. */
+	opt.max_iter = 1;
 	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_SOLVED);
 	CU_ASSERT_DOUBLE_EQUAL(x,1.,1e-12);
 	ctx.problem.n_var = ctx.problem.n_res = 1;
@@ -4196,6 +4203,14 @@ static void test_a4sqp_lsq_workspace_retries(void){
 	opt.max_backtrack = 20;
 	CU_ASSERT_EQUAL(solve(&p,&opt,x,&stats),A4SQP_LSQ_SOLVED);
 	CU_ASSERT_DOUBLE_EQUAL(x[0]+x[1],3.0,1e-7);
+
+	/* The first trial fails. Report the length after backtracking. */
+	opt = (struct A4SqpLsqOptions){.mode=A4SQP_LSQ_MODE_GAUSS,.lambda_init=.1,.max_iter=1};
+	x[0] = x[1] = 0;
+	calls = 0;
+	CU_ASSERT_EQUAL(solve(&p,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+	CU_ASSERT_EQUAL(calls,3);
+	CU_ASSERT_DOUBLE_EQUAL(stats.step_norm,hypot(x[0],x[1]),1e-12);
 	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
 }
 
@@ -4251,6 +4266,94 @@ static void test_a4sqp_lsq_normal_pivots(void){
 	CU_ASSERT_EQUAL(solve(&p,&opt,x,NULL),A4SQP_LSQ_SOLVED);
 	CU_ASSERT_DOUBLE_EQUAL(x[0],1.0,1e-8);
 	CU_ASSERT_DOUBLE_EQUAL(x[1],0.0,1e-8);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+}
+
+/* With x <= 0 the free minimiser is (0,2). Simply clipping the full
+ * unconstrained step (1000,-998) leaves a very poor direction for y. */
+static int bounded_residuals(void *data, const double *x, double *r){
+	r[0] = x[0] - *(const double *)data;
+	r[1] = x[0] + x[1] - 2;
+	return 0;
+}
+
+/* Loss of significance in the model itself can also leave r and J
+ * unchanged. That case should hand off promptly. */
+static int rounded_residuals(void *data, const double *x, double *r){
+	bounded_residuals(data,x,r);
+	r[1] = (x[0] + x[1] + 1e20) - 1e20 - 2;
+	return 0;
+}
+
+static int bounded_row(void *data, int row, int capacity, int *columns, double *values, int *nnz){
+	(void)data;
+	if(capacity < 2 || row < 0 || row > 1)return 1;
+	columns[0] = 0;
+	columns[1] = 1;
+	values[0] = values[1] = 1;
+	*nnz = row + 1;
+	return 0;
+}
+
+static void test_a4sqp_lsq_active_bound(void){
+	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqOptions *,double *,struct A4SqpLsqStats *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	solve_fn solve = (solve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_solve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(solve);
+	double target, upper[] = {0,A4SQP_NO_UPPER_BOUND};
+	struct A4SqpLsqProblem p = {.n_var=2,.n_res=2,.userdata=&target,.x_upper=upper,
+		.eval_residuals=bounded_residuals,.eval_jacobian_row=bounded_row};
+	struct A4SqpLsqStats stats;
+	for(int qr=0; qr<2; ++qr){
+		struct A4SqpLsqOptions opt = {.mode=A4SQP_LSQ_MODE_LM,.max_iter=8,
+			.linear_solver=qr ? A4SQP_LSQ_LINEAR_DENSE_QR : A4SQP_LSQ_LINEAR_NORMAL};
+		double x[] = {0,0};
+		target = 1000;
+		CU_ASSERT_EQUAL(solve(&p,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+		CU_ASSERT_EQUAL(x[0],0);
+		CU_ASSERT_DOUBLE_EQUAL(x[1],2,1e-7);
+		CU_ASSERT_TRUE(stats.grad_inf <= 1e-7);
+
+		/* The fixed contribution now dominates the sum to machine precision.
+		 * A tied objective alone can neither prove convergence nor change
+		 * damping while the projected gradient continues to improve. */
+		target = 1e10;
+		x[0] = x[1] = 0;
+		opt.lambda_init = 1e-3;
+		CU_ASSERT_EQUAL(solve(&p,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+		CU_ASSERT_DOUBLE_EQUAL(x[1],2,1e-7);
+		CU_ASSERT_EQUAL(stats.lambda,opt.lambda_init);
+		x[0] = x[1] = 0;
+		p.eval_residuals = rounded_residuals;
+		CU_ASSERT_EQUAL(solve(&p,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+		CU_ASSERT_EQUAL(stats.iterations,1);
+		p.eval_residuals = bounded_residuals;
+
+		/* The bound is initially active, then must be released. */
+		target = -1;
+		x[0] = x[1] = 0;
+		opt.mode = A4SQP_LSQ_MODE_GAUSS;
+		opt.lambda_init = 0;
+		opt.max_iter = 2;
+		CU_ASSERT_EQUAL(solve(&p,&opt,x,&stats),A4SQP_LSQ_SOLVED);
+		CU_ASSERT_EQUAL(stats.iterations,2);
+		CU_ASSERT_DOUBLE_EQUAL(x[0],-1,1e-10);
+		CU_ASSERT_DOUBLE_EQUAL(x[1],3,1e-10);
+
+		/* From the interior, x clips to 0 and y moves by -1. */
+		target = 3;
+		x[0] = -1;
+		x[1] = 0;
+		opt.max_iter = 1;
+		CU_ASSERT_EQUAL(solve(&p,&opt,x,&stats),A4SQP_LSQ_MAX_ITER);
+		CU_ASSERT_DOUBLE_EQUAL(stats.step_norm,sqrt(2.),1e-12);
+		CU_ASSERT_EQUAL(x[0],0);
+		CU_ASSERT_DOUBLE_EQUAL(x[1],-1,1e-12);
+	}
 	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
 }
 
@@ -4811,6 +4914,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_lsq_workspace_dimensions) \
 	T(a4sqp_lsq_workspace_retries) \
 	T(a4sqp_lsq_normal_pivots) \
+	T(a4sqp_lsq_active_bound) \
 	T(a4sqp_lsq_progress_error) \
 	T(a4sqp_projected_newton_step) \
 	T(a4sqp_projected_newton_native) \

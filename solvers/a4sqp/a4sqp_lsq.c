@@ -94,22 +94,25 @@ static real64 a4sqp_lsq_norm2(int32 n, const real64 *x){
 	return sqrt(s);
 }
 
-static real64 a4sqp_lsq_inf_norm(int32 n, const real64 *x){
-	int32 i;
-	real64 v = 0.0;
-	if(x == NULL){
-		return 0.0;
-	}
-	for(i = 0; i < n; ++i){
-		real64 a = fabs(x[i]);
-		if(a > v){
-			v = a;
-		}
-	}
-	return v;
+/* In physical coordinates the unit floor on the scaled Jacobian column
+ * norm is 1/nominal. This also keeps LM damping invariant to a unit change. */
+static real64 a4sqp_lsq_column_scale(const struct A4SqpLsqProblem *problem,
+	const real64 *normal, int32 i
+){
+	real64 diag = normal[(size_t)i * problem->n_var + i];
+	return fmax(sqrt(fabs(diag)),1.0 / a4sqp_lsq_nominal(problem,i));
 }
 
-/* At an active bound, only an inward descent direction violates KKT. */
+/* Reconsider the active set after each accepted step. A gradient pointing
+ * into the box means steepest descent points out of it. */
+static int a4sqp_lsq_blocked(const struct A4SqpLsqProblem *problem, const real64 *x,
+	int32 i, real64 gradient
+){
+	int lower = problem->x_lower && x[i] == problem->x_lower[i];
+	int upper = problem->x_upper && x[i] == problem->x_upper[i];
+	return (lower && gradient > 0) || (upper && gradient < 0) || (lower && upper);
+}
+
 static real64 a4sqp_lsq_stationarity_inf(
 	const struct A4SqpLsqProblem *problem, const real64 *x, const real64 *normal,
 	const real64 *gradient, int scaled
@@ -119,24 +122,13 @@ static real64 a4sqp_lsq_stationarity_inf(
 	for(int32 i = 0; i < n; ++i){
 		real64 g = gradient[i];
 		if(!isfinite(g) || !isfinite(x[i]))return INFINITY;
-		if((problem->x_lower && x[i] == problem->x_lower[i] && g > 0.0)
-			|| (problem->x_upper && x[i] == problem->x_upper[i] && g < 0.0))continue;
-		real64 diag = scaled ? fabs(normal[(size_t)i * n + i]) : 1.0;
-		v = fmax(v,fabs(g) / sqrt(diag > 1.0 ? diag : 1.0));
+		if(a4sqp_lsq_blocked(problem,x,i,g))continue;
+		real64 value = scaled ? g / a4sqp_lsq_column_scale(problem,normal,i)
+			: g * a4sqp_lsq_nominal(problem,i);
+		if(!isfinite(value))return INFINITY;
+		v = fmax(v,fabs(value));
 	}
 	return v;
-}
-
-static real64 a4sqp_lsq_stall_step_tol(int32 n, const real64 *x, real64 requested_tol){
-	real64 scale = 1.0 + a4sqp_lsq_norm2(n,x);
-	real64 floor_tol = 1e-12 * scale;
-	if(floor_tol < 1e-14){
-		floor_tol = 1e-14;
-	}
-	if(requested_tol > 0.0 && requested_tol < floor_tol){
-		return requested_tol;
-	}
-	return floor_tol;
 }
 
 static real64 a4sqp_lsq_acceptable_grad_tol(const struct A4SqpLsqOptions *opt){
@@ -198,6 +190,7 @@ static real64 a4sqp_lsq_quadratic_reduction(
  * The linear solvers overwrite their factorization buffers on every trial. */
 struct A4SqpLsqWorkspace {
 	int32 m, n;
+	int has_active;
 	real64 *r, *r_trial, *x_trial;
 	int32 *columns;
 	real64 *values;
@@ -448,7 +441,7 @@ static int a4sqp_lsq_apply_qr(
 
 static int a4sqp_lsq_solve_dense_qr(struct A4SqpLsqWorkspace *w, real64 lambda){
 	const int32 m = w->m, n = w->n;
-	const int32 rows = lambda > 0.0 ? m+n : m;
+	const int32 rows = lambda > 0.0 || w->has_active ? m+n : m;
 	if(rows < n)return 1;
 
 	/* QR overwrites both inputs. Rebuild [J; sqrt(lambda) I] and [b; 0]
@@ -456,13 +449,14 @@ static int a4sqp_lsq_solve_dense_qr(struct A4SqpLsqWorkspace *w, real64 lambda){
 	real64 *a = w->qr_factors, *b = w->qr_work_rhs;
 	memcpy(a,w->qr_matrix,sizeof(*a) * (size_t)m*n);
 	memcpy(b,w->qr_rhs,sizeof(*b) * (size_t)m);
-	if(lambda > 0.0){
+	if(rows > m){
 		real64 sqrt_lambda = sqrt(lambda);
 		if(!isfinite(sqrt_lambda))return 1;
 		memset(a + (size_t)m*n,0,sizeof(*a) * (size_t)n*n);
 		memset(b + m,0,sizeof(*b) * (size_t)n);
 		for(int32 i = 0; i < n; ++i){
-			a[(size_t)(m+i)*n+i] = sqrt_lambda;
+			/* Pin blocked columns to zero even for undamped Gauss-Newton. */
+			a[(size_t)(m+i)*n+i] = w->scale[i] == 0 ? 1.0 : sqrt_lambda;
 		}
 	}
 	if(a4sqp_lsq_factor_qr(rows,n,a,w->reflectors,w->diagonal,w->perm))return 1;
@@ -477,7 +471,9 @@ static int a4sqp_lsq_solve_scaled_lm_step(struct A4SqpLsqWorkspace *w,
 	}
 	for(int32 i = 0; i < n; ++i){
 		for(int32 j = 0; j < n; ++j){
-			w->damped[(size_t)i * n + j] = w->normal[(size_t)i * n + j] / (w->scale[i] * w->scale[j]);
+			size_t ij = (size_t)i * n + j;
+			w->damped[ij] = w->scale[i] == 0 || w->scale[j] == 0
+				? (i == j ? 1.0 : 0.0) : w->normal[ij] / (w->scale[i] * w->scale[j]);
 		}
 		if(lambda > 0.0){
 			w->damped[(size_t)i * n + i] += lambda;
@@ -890,13 +886,13 @@ static int a4sqp_lsq_build_qr_system(
 	for(row = 0; row < m; ++row){
 		int32 nnz = 0;
 		int32 i;
+		int has_free_derivative = 0;
 		real64 weight = a4sqp_lsq_weight(problem,row);
 		real64 sqrt_weight;
 		if(weight < 0.0 || !isfinite(weight)){
 			return 1;
 		}
 		sqrt_weight = sqrt(weight);
-		w->qr_rhs[row] = -sqrt_weight * w->r[row];
 		if(problem->eval_jacobian_row(problem->userdata,row,n,w->columns,w->values,&nnz)){
 			return 1;
 		}
@@ -905,13 +901,16 @@ static int a4sqp_lsq_build_qr_system(
 		}
 		for(i = 0; i < nnz; ++i){
 			int32 col = w->columns[i];
-			real64 denom;
 			if(col < 0 || col >= n){
 				return 1;
 			}
-			denom = (w->scale[col] > 0.0) ? w->scale[col] : 1.0;
-			w->qr_matrix[(size_t)row * (size_t)n + (size_t)col] += sqrt_weight * w->values[i] / denom;
+			if(w->scale[col] == 0 || w->values[i] == 0)continue;
+			has_free_derivative = 1;
+			w->qr_matrix[(size_t)row * (size_t)n + (size_t)col] += sqrt_weight * w->values[i] / w->scale[col];
 		}
+		/* A constant term in the linearised fit cannot affect the step.
+		 * Rotating a large such residual into the RHS loses precision. */
+		w->qr_rhs[row] = has_free_derivative ? -sqrt_weight * w->r[row] : 0;
 	}
 	return 0;
 }
@@ -978,6 +977,37 @@ static void a4sqp_lsq_fill_stats(
 	stats->accepted_steps = accepted_steps;
 }
 
+/* Keep physical displacements for model agreement and progress reporting.
+ * Test for stalls in SQP coordinates, and update the trust radius in the
+ * diagonally scaled coordinates used by the linear solver. */
+static int a4sqp_lsq_prepare_trial(const struct A4SqpLsqProblem *problem,
+	struct A4SqpLsqWorkspace *w, const real64 *x, real64 alpha, real64 step_tol,
+	real64 *step_norm, real64 *trust_norm
+){
+	real64 x2 = 0, step2 = 0, trust2 = 0, physical2 = 0;
+	for(int32 i = 0; i < w->n; ++i){
+		real64 lower = problem->x_lower ? problem->x_lower[i] : A4SQP_NO_LOWER_BOUND;
+		real64 upper = problem->x_upper ? problem->x_upper[i] : A4SQP_NO_UPPER_BOUND;
+		real64 d = w->scale[i] == 0 ? 0 : alpha * (w->step[i] / w->scale[i]);
+		real64 proposed = x[i] + d;
+		real64 trial = a4sqp_lsq_project_value(proposed,lower,upper);
+		/* Subtracting nearly equal values introduces noise in the predicted
+		 * reduction. Only reconstruct a clipped or unrepresentable step. */
+		if(trial != proposed || trial == x[i])d = trial - x[i];
+		w->x_trial[i] = trial;
+		w->step[i] = d;
+		real64 nominal = a4sqp_lsq_nominal(problem,i);
+		real64 z = x[i] / nominal, dz = d / nominal, scaled = w->scale[i] * d;
+		x2 += z * z;
+		step2 += dz * dz;
+		trust2 += scaled * scaled;
+		physical2 += d * d;
+	}
+	*trust_norm = sqrt(trust2);
+	*step_norm = sqrt(physical2);
+	return sqrt(step2) <= fmin(step_tol,1e-12 * (1.0 + sqrt(x2)));
+}
+
 static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 	const struct A4SqpLsqProblem *problem, const struct A4SqpLsqOptions *opt,
 	real64 *x, struct A4SqpLsqStats *stats, struct A4SqpLsqWorkspace *w
@@ -988,6 +1018,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 	real64 step_norm = 0.0;
 	real64 lambda = opt->lambda_init;
 	real64 trust_radius = 0.1;
+	real64 roundoff_gradient = INFINITY;
 	int accepted_steps = 0;
 	int iter;
 	int32 i;
@@ -1005,25 +1036,43 @@ static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 	}
 	obj = a4sqp_lsq_objective(problem,w->r);
 
-	for(iter = 0; iter < opt->max_iter; ++iter){
+	for(iter = 0; ; ++iter){
 		int accepted = 0;
 		int trial;
 		real64 alpha = 1.0;
 		real64 local_lambda = lambda;
 		real64 scaled_step_norm = 0.0;
 
-		if(a4sqp_lsq_build_normal_equations(problem,w)){
+		if(!isfinite(obj) || a4sqp_lsq_build_normal_equations(problem,w)){
 			a4sqp_lsq_fill_stats(stats,iter,obj,0.0,step_norm,lambda,accepted_steps);
 			return A4SQP_LSQ_EVAL_ERROR;
 		}
 		grad_inf = a4sqp_lsq_stationarity_inf(problem,x,w->normal,w->gradient,opt->scaled_stationarity);
-		if(grad_inf <= opt->grad_tol){
-			a4sqp_lsq_fill_stats(stats,iter,obj,grad_inf,step_norm,lambda,accepted_steps);
-			return A4SQP_LSQ_SOLVED;
+		if(opt->scaled_stationarity && grad_inf <= a4sqp_lsq_acceptable_grad_tol(opt)){
+			/* A large Jacobian column can hide a significant gradient. The
+			 * full test is cheap here and LM may still have steps to spare. */
+			grad_inf = a4sqp_lsq_stationarity_inf(problem,x,NULL,w->gradient,0);
 		}
+		if(!isfinite(grad_inf)){
+			a4sqp_lsq_fill_stats(stats,iter,obj,grad_inf,step_norm,lambda,accepted_steps);
+			return A4SQP_LSQ_EVAL_ERROR;
+		}
+		/* Check every accepted point, including the last allowed step,
+		 * before deciding whether we can afford another factorization. */
+		if(grad_inf <= opt->grad_tol || iter >= opt->max_iter){
+			a4sqp_lsq_fill_stats(stats,iter,obj,grad_inf,step_norm,lambda,accepted_steps);
+			return grad_inf <= opt->grad_tol ? A4SQP_LSQ_SOLVED : A4SQP_LSQ_MAX_ITER;
+		}
+		/* Zero scale removes an active column from both linear solvers.
+		 * Keep the original gradient and normal matrix for model agreement. */
+		w->has_active = 0;
 		for(i = 0; i < n; ++i){
-			real64 diag = fabs(w->normal[(size_t)i * n + i]);
-			w->scale[i] = sqrt(diag > 1.0 ? diag : 1.0);
+			if(a4sqp_lsq_blocked(problem,x,i,w->gradient[i])){
+				w->has_active = 1;
+				w->scale[i] = w->rhs[i] = 0.0;
+				continue;
+			}
+			w->scale[i] = a4sqp_lsq_column_scale(problem,w->normal,i);
 			w->rhs[i] = -w->gradient[i] / w->scale[i];
 		}
 		if(opt->linear_solver == A4SQP_LSQ_LINEAR_DENSE_QR && a4sqp_lsq_build_qr_system(problem,w)){
@@ -1039,9 +1088,6 @@ static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 				step_failed = a4sqp_lsq_find_trust_lm_step(w,opt,trust_radius,&local_lambda,&scaled_step_norm);
 			}else{
 				step_failed = a4sqp_lsq_solve_scaled_lm_step(w,opt->linear_solver,local_lambda);
-				if(!step_failed){
-					scaled_step_norm = a4sqp_lsq_norm2(n,w->step);
-				}
 			}
 			if(step_failed){
 				if(opt->mode == A4SQP_LSQ_MODE_GAUSS && local_lambda <= 0.0){
@@ -1057,30 +1103,22 @@ static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 				}
 				continue;
 			}
-			for(i = 0; i < n; ++i){
-				w->step[i] /= w->scale[i];
-			}
-			step_norm = a4sqp_lsq_norm2(n,w->step);
-			if(step_norm <= opt->step_tol && grad_inf <= opt->grad_tol){
-				a4sqp_lsq_fill_stats(stats,iter,obj,grad_inf,step_norm,local_lambda,accepted_steps);
-				return A4SQP_LSQ_SOLVED;
-			}
-			if(step_norm <= a4sqp_lsq_stall_step_tol(n,x,opt->step_tol)){
+			int small = a4sqp_lsq_prepare_trial(problem,w,x,alpha,opt->step_tol,&step_norm,&scaled_step_norm);
+			real64 predicted_reduction = a4sqp_lsq_quadratic_reduction(n,w->normal,w->gradient,w->step);
+			real64 noise = (w->m + 2.0) * DBL_EPSILON * obj;
+			/* A small step can still remove most of a small residual.
+			 * After a rounding tie require gradient progress before
+			 * evaluating another trial with no measurable reduction. */
+			if(!(predicted_reduction > noise) && (small || (w->has_active && grad_inf >= roundoff_gradient))){
 				a4sqp_lsq_fill_stats(stats,iter,obj,grad_inf,step_norm,local_lambda,accepted_steps);
 				if(grad_inf <= a4sqp_lsq_acceptable_grad_tol(opt)){
 					return A4SQP_LSQ_SOLVED;
 				}
 				return A4SQP_LSQ_MAX_ITER;
 			}
-			for(i = 0; i < n; ++i){
-				real64 lower = problem->x_lower != NULL ? problem->x_lower[i] : A4SQP_NO_LOWER_BOUND;
-				real64 upper = problem->x_upper != NULL ? problem->x_upper[i] : A4SQP_NO_UPPER_BOUND;
-				w->x_trial[i] = a4sqp_lsq_project_value(x[i] + alpha * w->step[i],lower,upper);
-			}
 			{
 				real64 trial_obj = 0.0;
 				real64 actual_reduction = 0.0;
-				real64 predicted_reduction = a4sqp_lsq_quadratic_reduction(n,w->normal,w->gradient,w->step);
 				real64 rho = 0.0;
 				int trial_eval_failed = problem->eval_residuals(problem->userdata,w->x_trial,w->r_trial);
 				if(!trial_eval_failed){
@@ -1090,13 +1128,20 @@ static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 				if(predicted_reduction > 0.0 && isfinite(predicted_reduction)){
 					rho = actual_reduction / predicted_reduction;
 				}
-				if(!trial_eval_failed && isfinite(trial_obj) && actual_reduction >= 0.0){
+				/* Active bounds can leave a large irreducible sum of squares.
+				 * If both reductions are below the rounding error of that sum,
+				 * keep damping steady and require the projected gradient to
+				 * improve before taking another such step. */
+				int tied = w->has_active && predicted_reduction > 0.0
+					&& predicted_reduction <= noise && fabs(actual_reduction) <= noise;
+				if(!trial_eval_failed && isfinite(trial_obj) && (actual_reduction >= 0.0 || tied)){
+					roundoff_gradient = tied ? grad_inf : INFINITY;
 					memcpy(x,w->x_trial,sizeof(real64) * (size_t)n);
 					memcpy(w->r,w->r_trial,sizeof(real64) * (size_t)w->m);
 					obj = trial_obj;
 					accepted = 1;
 					accepted_steps++;
-					if(opt->mode == A4SQP_LSQ_MODE_LM){
+					if(opt->mode == A4SQP_LSQ_MODE_LM && !tied){
 						if(opt->damping_update == A4SQP_LSQ_DAMPING_TRUST){
 							lambda = local_lambda;
 							if(rho < 0.25){
@@ -1187,14 +1232,6 @@ static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 			return A4SQP_LSQ_LINEAR_ERROR;
 		}
 	}
-
-	if(a4sqp_lsq_build_normal_equations(problem,w)){
-		a4sqp_lsq_fill_stats(stats,opt->max_iter,obj,0.0,step_norm,lambda,accepted_steps);
-		return A4SQP_LSQ_EVAL_ERROR;
-	}
-	grad_inf = a4sqp_lsq_stationarity_inf(problem,x,w->normal,w->gradient,opt->scaled_stationarity);
-	a4sqp_lsq_fill_stats(stats,opt->max_iter,obj,grad_inf,step_norm,lambda,accepted_steps);
-	return A4SQP_LSQ_MAX_ITER;
 }
 
 static enum A4SqpLsqStatus a4sqp_lsq_solve_direct(
@@ -1253,7 +1290,7 @@ static int a4sqp_lsq_projected_gradient(struct A4SqpLsqProjectionCtx *ctx,
 		if(!isfinite(scale[j]))return 1;
 		scale[j] = scale[j] > 0 ? sqrt(scale[j]) : 1;
 	}
-	*norm = a4sqp_lsq_inf_norm(full->n_var,gradient);
+	*norm = a4sqp_lsq_stationarity_inf(full,ctx->full_x,NULL,gradient,0);
 	return 0;
 }
 
@@ -1416,6 +1453,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_projected(
 	real64 *z = NULL;
 	real64 *z_lower = NULL;
 	real64 *z_upper = NULL;
+	real64 *z_scale = NULL;
 	int32 *is_linear = NULL;
 	enum A4SqpLsqStatus status;
 	int32 i;
@@ -1477,6 +1515,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_projected(
 	z = A4SQP_NEW_ARRAY(real64,n_free);
 	z_lower = A4SQP_NEW_ARRAY(real64,n_free);
 	z_upper = A4SQP_NEW_ARRAY(real64,n_free);
+	if(problem->x_scale)z_scale = A4SQP_NEW_ARRAY(real64,n_free);
 	ctx.full_x = A4SQP_NEW_ARRAY(real64,problem->n_var);
 	ctx.z_cache = A4SQP_NEW_ARRAY(real64,n_free);
 	ctx.offset = A4SQP_NEW_ARRAY(real64,problem->n_res);
@@ -1494,6 +1533,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_projected(
 	ctx.jac_columns = A4SQP_NEW_ARRAY(int32,problem->n_var);
 	ctx.jac_values = A4SQP_NEW_ARRAY(real64,problem->n_var);
 	if(ctx.free_cols == NULL || z == NULL || z_lower == NULL || z_upper == NULL
+		|| (problem->x_scale && !z_scale)
 		|| ctx.full_x == NULL || ctx.z_cache == NULL || ctx.offset == NULL
 		|| ctx.linear_matrix == NULL || ctx.reflectors == NULL || ctx.diagonal == NULL || ctx.perm == NULL
 		|| ctx.weighted_matrix == NULL
@@ -1516,6 +1556,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_projected(
 		z[j] = x[i];
 		z_lower[j] = problem->x_lower != NULL ? problem->x_lower[i] : A4SQP_NO_LOWER_BOUND;
 		z_upper[j] = problem->x_upper != NULL ? problem->x_upper[i] : A4SQP_NO_UPPER_BOUND;
+		if(z_scale)z_scale[j] = problem->x_scale[i];
 		j++;
 	}
 
@@ -1529,6 +1570,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_solve_projected(
 	reduced.weights = problem->weights;
 	reduced.x_lower = z_lower;
 	reduced.x_upper = z_upper;
+	reduced.x_scale = z_scale;
 	reduced.userdata = &ctx;
 	reduced.eval_residuals = a4sqp_lsq_projected_eval_residuals;
 	reduced.eval_jacobian_row = a4sqp_lsq_projected_eval_jacobian_row;
@@ -1558,6 +1600,7 @@ cleanup:
 	A4SQP_FREE(z);
 	A4SQP_FREE(z_lower);
 	A4SQP_FREE(z_upper);
+	A4SQP_FREE(z_scale);
 	A4SQP_FREE(ctx.full_x);
 	A4SQP_FREE(ctx.z_cache);
 	A4SQP_FREE(ctx.offset);
@@ -1593,8 +1636,15 @@ enum A4SqpLsqStatus a4sqp_lsq_solve(
 		snapshot.projection = &projection;
 	}
 	const struct A4SqpLsqProblem *problem = &snapshot;
+	if(!a4sqp_dense_square_fits(problem->n_var))return A4SQP_LSQ_INVALID_PROBLEM;
+	if(problem->x_scale){
+		for(int32 i = 0; i < problem->n_var; ++i){
+			if(!isfinite(problem->x_scale[i]) || problem->x_scale[i] <= 0.0)
+				return A4SQP_LSQ_INVALID_PROBLEM;
+		}
+	}
 	if(problem->projection && problem->projection->n_linear > 0){
-		if(problem->n_var <= 0 || problem->n_res <= 0 || !a4sqp_dense_square_fits(problem->n_var)
+		if(problem->n_var <= 0 || problem->n_res <= 0
 			|| (size_t)problem->n_res > SIZE_MAX / sizeof(real64) / (size_t)problem->n_var)
 			return A4SQP_LSQ_INVALID_PROBLEM;
 	}
