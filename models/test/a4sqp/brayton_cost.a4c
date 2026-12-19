@@ -1,0 +1,84 @@
+(* Regenerator cost sensitivity at fixed heat input and pressure.
+   The cost share is a scenario parameter, with no currency or price data.
+   See solvers/a4sqp/benchmarks/README.md for the assumptions. *)
+REQUIRE "johnpye/fprops/brayton_fprops.a4c";
+IMPORT "qrslv";
+IMPORT "a4sqp";
+
+MODEL a4sqp_brayton_cost REFINES brayton_regen;
+    ua, ua0 IS_A power_per_temperature;
+    net0 IS_A energy_rate;
+    share "Regenerator share of annual cost at the 10 K reference" IS_A fraction;
+
+    (* Integrate dQ/(Th - Tc) along the countercurrent exchanger. x is
+       fractional duty measured from the cold inlet. Eight Gauss-Legendre
+       nodes t on [0,1] with x=t^2 and weights multiplied by 2t resolve
+       the small temperature difference at that end. *)
+    points IS_A set OF integer_constant;
+    points :== [1..8];
+    x[points], w[points] IS_A factor_constant;
+    x[1] :== 0.000394223874246567; w[1] :== 0.00200989985131761;
+    x[2] :== 0.0103361303518458;   w[2] :== 0.0226087595459031;
+    x[3] :== 0.0562798735099516;   w[3] :== 0.0744218181314563;
+    x[4] :== 0.166694745769052;    w[4] :== 0.148077506617691;
+    x[5] :== 0.350129388264702;    w[5] :== 0.214606276760671;
+    x[6] :== 0.581812283426281;    w[6] :== 0.239284827746431;
+    x[7] :== 0.807002607765473;    w[7] :== 0.199772274907471;
+    x[8] :== 0.960684080371783;    w[8] :== 0.0992186364390591;
+    hot[points], cold[points] IS_A stream_state;
+    FOR i IN points CREATE
+        hot[i].cd, cold[i].cd, cd ARE_THE_SAME;
+        hot[i].p, RE.inlet_hot.p ARE_THE_SAME;
+        cold[i].p, RE.inlet.p ARE_THE_SAME;
+        hot_side[i]: hot[i].h = (1-x[i])*RE.outlet_hot.h + x[i]*RE.inlet_hot.h;
+        cold_side[i]: cold[i].h = (1-x[i])*RE.inlet.h + x[i]*RE.outlet.h;
+    END FOR;
+    conductance_eq: ua = Qdot_RE * SUM[w[i]/(hot[i].T-cold[i].T) | i IN points];
+    (* Constant operating hours and non-regenerator costs. Annualised
+       regenerator cost is proportional to the required conductance. *)
+    unit_cost: MINIMIZE (1-share + share*ua/ua0)*net0/Wdot;
+METHODS
+METHOD initialise;
+    FOR i IN points DO
+        RUN hot[i].default_self;
+        RUN cold[i].default_self;
+    END FOR;
+    RUN brayton_regen::on_load;
+    FIX share := 0.10;
+    FIX ua0 := 10{kW/K};
+    FIX net0 := 170{kW};
+    ua.nominal := 10{kW/K};
+    ua.lower_bound := 0{kW/K};
+    Wdot.lower_bound := 1{kW};
+    SOLVER QRSlv;
+    SOLVE;
+    ua0 := ua;
+    net0 := Wdot;
+    FREE DT_RE;
+    DT_RE.lower_bound := 5{K};
+    DT_RE.upper_bound := 50{K};
+    SOLVER A4SQP;
+    OPTION decomp 'PRE';
+    OPTION hessian 'BFGS_LAGRANGIAN';
+    OPTION variable_scale_priority 'START';
+    OPTION second_order_correction TRUE;
+    OPTION soc_max_iter 8;
+    OPTION elastic_penalty 10.0;
+    OPTION elastic_penalty_max 100.0;
+    OPTION acceptable_tol 1e-6;
+    OPTION acceptable_iter 2;
+    OPTION safeeval TRUE;
+END initialise;
+METHOD on_load;
+    RUN initialise;
+    SOLVE;
+END on_load;
+METHOD self_test;
+    ASSERT abs(Edot/1{W}) < 0.1;
+    ASSERT ua > 0{kW/K} AND Wdot > 0{kW};
+    ASSERT (1-share + share*ua/ua0)*net0/Wdot <= 1.000001;
+    FOR i IN points DO
+        ASSERT hot[i].T > cold[i].T;
+    END FOR;
+END self_test;
+END a4sqp_brayton_cost;

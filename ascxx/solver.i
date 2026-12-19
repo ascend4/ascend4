@@ -52,10 +52,11 @@
 	}
 	%pythoncode{
 		def setParameter(self,name,value):
-			""" set the value of a parameter for this integrator """
+			"""Set an option for this simulation's active solver, including future solves."""
 			P = self.getParameters()
 			P.set(name,value)
 			self.setParameters(P)
+			self.rememberParameter(name)
 		def getParameterValue(self,name):
 			""" retrieve the *value* of the specified parameter """
 			P = self.getParameters()
@@ -200,7 +201,7 @@ public:
 				self.setIntValue(value)
 				return
 			if self.isStr():
-				self.setStrValue(bytes(value))
+				self.setStrValue(value)
 				return
 			raise TypeError
 	}
@@ -354,6 +355,9 @@ public:
 %include "integratorreporter.h"
 
 %feature("director") SolverHooks;
+%constant int SLVREQ_SOLVE_FAIL = SLVREQ_SOLVE_FAIL;
+%constant int SLVREQ_NOT_IMPLEMENTED = SLVREQ_NOT_IMPLEMENTED;
+%constant int SLVREQ_STUDY_NONE = SLVREQ_STUDY_NONE;
 %ignore ascxx_slvreq_set_solver;
 %ignore ascxx_slvreq_set_integrator;
 %ignore ascxx_slvreq_set_option;

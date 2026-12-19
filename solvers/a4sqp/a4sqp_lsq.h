@@ -10,13 +10,16 @@
 
 #include "a4sqp_types.h"
 
-/* Projection also recognises the conventional external bounds of +/-1e19. */
-static inline int a4sqp_lsq_is_no_lower(real64 value){
-	return a4sqp_core_is_lower_inf(value) || value <= -1e19;
+/* Adapters have already mapped absent sides to A4SQP_NO_*_BOUND. */
+static inline int a4sqp_lsq_bounded(const real64 *lower, const real64 *upper, int col){
+	return (lower && !a4sqp_core_is_lower_inf(lower[col])) || (upper && !a4sqp_core_is_upper_inf(upper[col]));
 }
 
-static inline int a4sqp_lsq_is_no_upper(real64 value){
-	return a4sqp_core_is_upper_inf(value) || value >= 1e19;
+static inline int a4sqp_lsq_first_bound(int n, const real64 *lower, const real64 *upper){
+	for(int i=0; i<n; ++i){
+		if(a4sqp_lsq_bounded(lower,upper,i))return i;
+	}
+	return -1;
 }
 
 enum A4SqpLsqMode {
@@ -26,6 +29,10 @@ enum A4SqpLsqMode {
 	A4SQP_LSQ_MODE_PROJECTED_NEWTON,
 	A4SQP_LSQ_MODE_CONTINUATION
 };
+
+static inline int a4sqp_lsq_requires_projection(enum A4SqpLsqMode mode){
+	return mode == A4SQP_LSQ_MODE_PROJECTED_NEWTON || mode == A4SQP_LSQ_MODE_CONTINUATION;
+}
 
 enum A4SqpLsqLinearSolver {
 	A4SQP_LSQ_LINEAR_DEFAULT = 0,
@@ -45,7 +52,9 @@ enum A4SqpLsqStatus {
 	A4SQP_LSQ_MAX_ITER = 1,
 	A4SQP_LSQ_EVAL_ERROR = 2,
 	A4SQP_LSQ_LINEAR_ERROR = 3,
-	A4SQP_LSQ_INVALID_PROBLEM = 4
+	A4SQP_LSQ_INVALID_PROBLEM = 4,
+	A4SQP_LSQ_GRADIENT_REJECTED = 5,
+	A4SQP_LSQ_BOUND_VIOLATION = 6
 };
 
 struct A4SqpLsqOptions {
@@ -123,15 +132,77 @@ struct A4SqpLsqProblem {
 	 * Fill both triangles of the caller's n_var-by-n_var row-major buffer.
 	 * Return zero on success. Excludes penalties, scaling and projection. */
 	int (*eval_objective_hessian)(void *userdata, const real64 *x, real64 *hessian);
+	/* Positive SQP variable scales, x = x_scale * x_scaled. Model callbacks
+	 * always receive physical values. NULL selects unit scales. */
+	const real64 *x_scale;
 };
 
-/* An adapter supplies residuals and decides how to obtain an affine block.
- * AUTO starts with ordinary LM. Only a stalled large fit can request a block. */
+static inline real64 a4sqp_lsq_nominal(const struct A4SqpLsqProblem *problem, int32 i){
+	return problem->x_scale ? problem->x_scale[i] : 1.0;
+}
+
+/* Settings for the whole pre-solve. options.max_iter is the requested
+ * LSQ limit (zero inherits sqp_limit) until a plan has been selected. */
+struct A4SqpLsqSettings {
+	struct A4SqpLsqOptions options;
+	const char *mode_name;
+	const char *hessian;
+	int automatic;
+	int sqp_limit;
+	int keep_improved;
+	int scaling_enabled;
+	int scale_from_start;
+	real64 lower_inf, upper_inf;
+};
+
+enum A4SqpLsqOutcome {
+	A4SQP_LSQ_HANDOFF,
+	A4SQP_LSQ_STRICT,
+	A4SQP_LSQ_ACCEPTABLE,
+	A4SQP_LSQ_LIMIT,
+	A4SQP_LSQ_DISCOVERY_ERROR
+};
+
+/* AUTO starts with ordinary LM. Only a stalled large fit can request a block. */
 struct A4SqpLsqPlan {
 	int first_limit;
 	int budget;
 	int discover;
 };
+
+struct A4SqpLsqResult {
+	struct A4SqpLsqStats stats;
+	struct A4SqpLsqPlan plan;
+	enum A4SqpLsqStatus status;
+	int remaining;
+	int affine_fallback;
+	int handoff_improved;
+	int lm_iterations;
+	int continuation_attempted;
+	enum A4SqpLsqStatus continuation_status;
+	int gradient_checked;
+};
+
+/* Discovery is optional. A positive result supplies a projection owned by
+ * the adapter until the pre-solve returns. Zero keeps the LM result. A
+ * negative result forbids further evaluation (e.g. a lost model workspace). */
+typedef int (*A4SqpLsqDiscover)(void *data, const real64 *start, int used, int remaining,
+	struct A4SqpLsqProjection *projection);
+/* Verify a candidate against the original objective in SQP coordinates.
+ * Both adapters retain the resulting evaluation for endpoint reporting. */
+typedef real64 (*A4SqpLsqCheckGradient)(void *data, const real64 *x);
+
+/* Full objective check using the same active bounds as direct LM. */
+A4SQP_CORE_EXPORT real64 a4sqp_lsq_gradient_inf(int32 n, const real64 *x,
+	const real64 *lower, const real64 *upper, const real64 *gradient, const real64 *x_scale);
+
+/* Returns x at the solution or at the selected SQP starting point.
+ * stats describe the LSQ attempt even when x is restored on handoff. */
+A4SQP_CORE_EXPORT enum A4SqpLsqOutcome a4sqp_lsq_presolve(
+	const struct A4SqpLsqProblem *problem, const struct A4SqpLsqSettings *settings,
+	real64 *x, A4SqpLsqDiscover discover, A4SqpLsqCheckGradient check_gradient,
+	struct A4SqpLsqResult *result
+);
 
 A4SQP_CORE_EXPORT struct A4SqpLsqPlan a4sqp_lsq_plan(
 	const struct A4SqpLsqProblem *problem, const char *hessian,
@@ -139,7 +210,8 @@ A4SQP_CORE_EXPORT struct A4SqpLsqPlan a4sqp_lsq_plan(
 );
 
 static inline int a4sqp_lsq_stalled(enum A4SqpLsqStatus status){
-	return status == A4SQP_LSQ_MAX_ITER || status == A4SQP_LSQ_LINEAR_ERROR;
+	return status == A4SQP_LSQ_MAX_ITER || status == A4SQP_LSQ_LINEAR_ERROR
+		|| status == A4SQP_LSQ_GRADIENT_REJECTED;
 }
 
 /* Run on a private copy of the original start after discovery. Require a

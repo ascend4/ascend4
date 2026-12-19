@@ -1,0 +1,56 @@
+REQUIRE "atoms.a4l";
+IMPORT "qrslv";
+IMPORT "a4sqp";
+
+MODEL gui_solver_switch;
+	x, y IS_A solver_var;
+	balance: y = x + 1;
+	cost: MINIMIZE (x - 3)^2;
+METHODS
+METHOD on_load;
+	FIX x := 1;
+	SOLVER QRSlv;
+	OPTION scaleopt 'NONE';
+	OPTION feastol 1e-6;
+END on_load;
+
+METHOD both;
+	SOLVE;
+	ASSERT y == 2;
+	FREE x;
+	SOLVER A4SQP;
+	OPTION max_iter 30;
+	SOLVE;
+	ASSERT abs(y - 4) < 1e-5;
+END both;
+
+METHOD simulate;
+	SOLVER A4SQP;
+	OPTION scaleopt 'RELNOM';
+	FIX x := 2;
+	SOLVER QRSlv;
+	SOLVE;
+	ASSERT y == 3;
+END simulate;
+
+METHOD rebuild;
+	DELETE SYSTEM;
+	SOLVE;
+END rebuild;
+
+METHOD resolve;
+	SOLVE;
+END resolve;
+
+METHOD set_limit;
+	OPTION max_iter 24;
+END set_limit;
+
+METHOD fail;
+	FREE x;
+	SOLVER A4SQP;
+	OPTION max_iter 1;
+	SOLVE;
+	y := -99;
+END fail;
+END gui_solver_switch;

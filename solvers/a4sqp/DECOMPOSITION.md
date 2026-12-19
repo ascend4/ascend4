@@ -5,7 +5,7 @@ many equations are solved before, during and after optimisation.
 
 ```ascend
 SOLVER A4SQP;
-OPTION decomp 'CHECK';
+OPTION decomp 'EXPAND';
 OPTION progress_log TRUE;
 SOLVE;
 ```
@@ -16,10 +16,11 @@ SOLVE;
 | `PRE` | Solve equations determined by fixed inputs | No further solve |
 | `QUICK` | Apply PRE and set aside unbounded downstream blocks | Solve and verify those blocks |
 | `CHECK` | Apply PRE and set aside downstream blocks, including bounded outputs | Solve and verify those blocks, their bounds and associated inequalities |
+| `EXPAND` | Use the same initial partition as CHECK | Bring violated limits and their dependencies into OPT and repeat until POST passes |
 
-## Choosing between QUICK and CHECK
+## Choosing a downstream policy
 
-Use `QUICK` when a downstream limit could change the design. SQP keeps
+Use `QUICK` when you expect a downstream limit to change the design. SQP keeps
 the finite bounds, active included inequalities and the equations needed
 to calculate their values. Both bounds on a deferred variable must be
 infinite under the native decomposition test. Common ASCEND limits such
@@ -35,9 +36,13 @@ optimisation, including when it also uses an optimisation variable.
 Bounds and inequalities on retained variables alone stay in SQP.
 If a deferred limit is violated, A4SQP reports the variable and its
 allowed range or the inequality and its violation. It fails the solve.
-Run again with `QUICK` to let those limits change the design.
 
-Both modes can fail if QRSlv cannot solve a downstream equation. For
+Use `EXPAND` for automatic retries when you expect most downstream
+limits to be slack. Like `CHECK`, it tests them only at the returned
+optimum of each reduced problem. A violation at the starting point or
+during the SQP line search cannot trigger an expansion.
+
+All three modes can fail if QRSlv cannot solve a downstream equation. For
 example, an unbounded variable in `z = sqrt(y - 10)` has no real solution
 at `y = 4`. Use `PRE` or `OFF` to keep the downstream equations in SQP.
 Failure at one design does not prove that the full problem is infeasible.
@@ -72,10 +77,43 @@ starting values can affect the result.
 A4SQP checks for finite values within the original variable bounds and
 absolute equality residuals at most `feas_tol`. It also checks each
 deferred inequality against `feas_tol` in the original relation units.
-The variable bound check has no such tolerance. A failed POST solve or
-check restores the deferred values and residuals and leaves the OPT
-point available for diagnosis. There is no automatic repartitioning or
-retry. A user interrupt stops the solve.
+The variable bound check has no such tolerance. If the POST solve or
+evaluation fails, A4SQP restores the deferred values and residuals and
+leaves the OPT point available for diagnosis. A user interrupt stops the
+solve.
+
+## How EXPAND retries
+
+1. Collect all violated limits at the same point. A variable bound
+   protects that variable. An inequality protects every POST variable
+   it uses, including when it also refers to an OPT input.
+2. Repeat the structural analysis on the current POST equations only.
+   Bring the protected variables, their defining equations and all
+   required upstream blocks into OPT. An inequality joins OPT as soon
+   as all its inputs are available there or in PRE.
+3. Restart SQP from the calculated values, projecting out-of-bounds
+   starts onto their limits. Rebuild the scales and derivative data.
+   `AUTO` can switch to BFGS if a blackbox now enters OPT. PRE stays
+   solved. An unsuccessful SQP solve or an evaluation error stops the
+   process.
+4. Check promoted bounds and inequalities in model units using the
+   returned OPT values. Solve and check the remaining POST blocks.
+
+Each retry moves at least one variable into OPT. Even if its limit
+later becomes slack, that variable stays in OPT until the next presolve.
+The number of retries is therefore bounded by the initial POST variable
+count. `max_iter` applies per SQP attempt. ASCEND's iteration count sums
+the returned attempts across the optimisation passes. The progress log
+identifies the limits and gives the new partition sizes.
+
+The [a4sqp_expand example](../../models/test/a4sqp/decomp.a4c) minimises
+`x² + y²` with `a = x`, `b = y` and `c = 5*a - b` after PRE.
+
+| Pass | Returned (x, y) | Result |
+| --- | --- | --- |
+| 1 | (0, 0) | `a >= 1` and `a + b >= 4` fail. Add `a` and `b`. |
+| 2 | (2, 2) | `a >= 1` is slack. `c <= 1` fails. Add `c`. |
+| 3 | (1, 4) | `a >= 1` binds again. The final reporting equation stays in POST. |
 
 ## Example
 
@@ -99,8 +137,9 @@ three blocks in OPT, even when that bound is loose.
 The `check_limits` variant adds a direct constraint `x <= 2.5`. After
 releasing `x` from the square assignment, `CHECK` reaches `x = 2.5`,
 then reports violations of the bounds on `b` and `u` and the inequalities
-`q_limit` and `mixed_limit`. Running with `QUICK` enforces those limits
-and returns `x = 2`.
+`q_limit` and `mixed_limit`. `EXPAND` adds six variables in one retry,
+including the coupled pair and the blackbox. It returns `x = 2`, as
+does `QUICK`.
 
 ## The formulation affects the numerical problem
 
@@ -130,8 +169,8 @@ and feasibility at a common point when checking a translation.
 
 ## Transferring a bound to OPT
 
-Bound substitution (policy 4) is a separate idea. Neither POST mode
-does it automatically. When a bounded output depends on a single design
+Bound substitution (policy 4) is a separate idea. All modes leave this
+transformation to the modeller. When a bounded output depends on a single design
 variable through an affine equation, a model can impose the equivalent
 bound directly and leave the output in POST.
 
@@ -149,11 +188,12 @@ PU.outlet.p.upper_bound := PU.inlet.p + PU.dp.upper_bound;
 The new pressure limit of 27.4 MPa tightens the model's 60 MPa upper
 bound. In general, intersect the implied bounds with the existing ones.
 With the [pressure benchmark settings](benchmarks/README.md#native-regenerative-co₂-cycle)
-the following three runs used the same QRSlv starting point.
+the following runs used the same QRSlv starting point.
 
 | Mode | Upper limits imposed | OPT equations | Result |
 | --- | --- | ---: | --- |
 | `CHECK` | Pressure rise only | 16 | Failed the check at a pressure rise of 22.494 MPa |
+| `EXPAND` | Pressure rise only | 16 then 17 | 27.4 MPa discharge, 20 MPa rise, 18 + 3 iterations |
 | `QUICK` | Pressure rise only | 48 | 27.4 MPa discharge, 20 MPa rise, 4 iterations |
 | `CHECK` | Pressure rise and implied discharge limit | 16 | 27.4 MPa discharge, 20 MPa rise, 4 iterations |
 

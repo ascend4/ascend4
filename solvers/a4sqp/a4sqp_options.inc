@@ -8,19 +8,19 @@ A4SQP_OPTION(SCALEOPT,STR,scaleopt,"Scaling option",1,
 		"Scaling option for the A4SQP problem view.",
 		"ROW_2NORM",((const char *const[]){"AUTO","NONE","ROW_2NORM","ROW_2NORM_T2","ROW_2NORM_T5","ROW_2NORM_T10","ROW_2NORM_T100","ROW_2NORM_F1E-2","ROW_2NORM_F1E-4","RELNOM",NULL}),A4SQP_TRUE)
 A4SQP_OPTION(HESS_MODE,STR,hessian,"Hessian model",1,
-		"AUTO uses the exact Lagrangian Hessian when available and BFGS otherwise. BFGS uses objective gradients. BFGS_LAGRANGIAN also uses constraint gradients and signed QP multipliers.",
+		"AUTO uses the exact Lagrangian Hessian when available and BFGS otherwise. BFGS uses objective gradients. BFGS_LAGRANGIAN also uses constraint gradients and signed QP multipliers. ASCEND starts with EXACT_OBJ for a one-variable least-squares target with affine residuals and complementary variables.",
 		"BFGS",((const char *const[]){"AUTO","BFGS","EXACT_OBJ","EXACT_LAGRANGIAN","BFGS_LAGRANGIAN",NULL}),A4SQP_TRUE)
 A4SQP_OPTION(EXACT_LAGRANGIAN_MULTIPLIERS,STR,exact_lagrangian_multipliers,"Exact Hessian multipliers",3,
 		"Multiplier source for exact Lagrangian Hessian callbacks: ROW_DUAL_SIGNED, ROW_DUAL, or RECOVERED.",
 		"ROW_DUAL_SIGNED",((const char *const[]){"ROW_DUAL_SIGNED","ROW_DUAL","RECOVERED",NULL}),A4SQP_TRUE)
 A4SQP_METADATA(TRY_LSQ,STR,try_lsq,"Try least squares",1,
-		"AUTO enables bounded LM and recovery on eligible fits. LM and GAUSS require unbounded variables. Projected Newton and continuation require a jointly affine block. Continuation requires LAPACK.",
+		"LM tries unbounded fits. AUTO also tries LM with variable bounds and enables recovery on eligible fits. GAUSS permits bounds. Projected Newton and continuation require an unbounded fit and a jointly affine block. Continuation requires LAPACK.",
 		"LM",lsq_modes,A4SQP_FALSE)
 A4SQP_METADATA(LSQ_MAX_ITER,INT,lsq_max_iter,"LSQ maximum iterations",1,
 		"Maximum iterations for the least-squares pre-solve; zero reuses max_iter.",
 		0,0,1000000,A4SQP_FALSE)
 A4SQP_METADATA(LSQ_SCALED_STATIONARITY,BOOL,lsq_scaled_stationarity,"LSQ scaled stationarity",1,
-		"Use diagonal J'J scaling when testing least-squares stationarity.",
+		"Use diagonal J'J scaling to detect candidate fits. The final check uses the original objective gradient in SQP coordinates.",
 		0,A4SQP_FALSE)
 A4SQP_METADATA(LSQ_LINEAR_SOLVER,STR,lsq_linear_solver,"LSQ linear solver",1,
 		"Linear solver for least-squares trial steps: DENSE_QR or NORMAL.",
@@ -89,10 +89,10 @@ A4SQP_OPTION(FILTER_MARGIN,NUM,filter_margin,"Filter-lite margin",2,
 		"Required fractional constraint-violation reduction for filter-lite acceptance.",
 		1e-4,0.0,0.999999,A4SQP_TRUE)
 A4SQP_OPTION(SECOND_ORDER_CORRECTION,BOOL,second_order_correction,"Second-order correction",3,
-		"Try an opt-in feasibility correction on regular SQP trial steps before further backtracking.",
+		"Try the linearised constraints without elastic variables first and correct infeasible SQP trials before backtracking. ASCEND enables this for direct products of two nonnegative variables constrained to zero.",
 		0,A4SQP_TRUE)
 A4SQP_OPTION(SOC_MAX_ITER,INT,soc_max_iter,"SOC maximum corrections",3,
-		"Maximum feasibility-correction sweeps applied to a regular SQP trial step when second_order_correction is enabled.",
+		"Maximum feasibility-correction sweeps applied to a regular SQP trial step when second_order_correction is enabled. ASCEND starts with eight sweeps for direct complementarity products.",
 		2,0,20,A4SQP_TRUE)
 A4SQP_OPTION(TRUST_RADIUS_INIT,NUM,trust_radius_init,"Initial trust radius",2,
 		"Initial scaled infinity-norm trust-region radius for the primal SQP step.",
@@ -174,7 +174,7 @@ A4SQP_OPTION(NLP_UPPER_BOUND_INF,NUM,nlp_upper_bound_inf,"NLP upper infinity",3,
 		"Values greater than or equal to this are treated as absent upper bounds.",
 		A4SQP_C_DEFAULT_UPPER_INF,0.0,1e300,A4SQP_TRUE)
 A4SQP_OPTION(VARIABLE_SCALE_PRIORITY,STR,variable_scale_priority,"Variable scale priority",1,
-		"AUTO prefers supplied nominals and permits inference on a mixed-scale AUTO retry without supplied scales. MODEL disables inference. START prefers starting magnitudes from the first attempt.",
+		"AUTO prefers supplied nominals. It can rescale weak output columns in ASCEND complementarity problems and infer missing scales on mixed-scale AUTO retries. MODEL disables inference. START prefers starting magnitudes from the first attempt.",
 		"AUTO",((const char *const[]){"AUTO","MODEL","START",NULL}),A4SQP_TRUE)
 A4SQP_OPTION(CONSTRAINT_PROBE_LIMIT,INT,constraint_probe_limit,"Constraint curvature probe calls",3,
 		"Maximum extra Jacobian callbacks per solve on a small constrained exact-objective AUTO retry. Zero disables curvature probes.",
@@ -183,5 +183,8 @@ A4SQP_OPTION(FEASIBILITY_START,STR,feasibility_start,"Feasibility start",3,
 		"Try a bounded feasibility repair in variables with zero initial objective derivative, followed by a short Lagrangian BFGS solve. FALLBACK waits for a failed first line search. FIRST tries before ordinary SQP. OFF skips the repair.",
 		"FALLBACK",((const char *const[]){"OFF","FIRST","FALLBACK",NULL}),A4SQP_TRUE)
 A4SQP_METADATA(DECOMP,STR,decomp,"ASCEND decomposition",1,
-		"OFF keeps the full problem. PRE solves independent equations once with QRSlv. QUICK adds downstream solves while retaining bounds and inequalities in SQP. CHECK also defers downstream bounds and inequalities. A failed downstream solve or check fails the solve.",
-		"OFF",((const char *const[]){"OFF","PRE","QUICK","CHECK",NULL}),A4SQP_FALSE)
+		"OFF keeps the full problem. PRE solves independent equations once with QRSlv. QUICK adds downstream solves while retaining bounds and inequalities in SQP. CHECK also defers downstream limits and fails if violated. EXPAND starts like CHECK and retries SQP with violated limits and their dependencies.",
+		"OFF",((const char *const[]){"OFF","PRE","QUICK","CHECK","EXPAND",NULL}),A4SQP_FALSE)
+A4SQP_METADATA(LSQ_FALLBACK_START,STR,lsq_fallback_start,"SQP start after least squares",1,
+		"IMPROVED keeps the last accepted fit after a stall or iteration limit. ORIGINAL restarts SQP at the original point. Evaluation errors always restore the original point.",
+		"IMPROVED",((const char *const[]){"IMPROVED","ORIGINAL",NULL}),A4SQP_FALSE)

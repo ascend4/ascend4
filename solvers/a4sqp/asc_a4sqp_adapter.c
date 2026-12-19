@@ -22,19 +22,20 @@ int asc_a4sqp_complete_view(struct A4SqpSystem *sys){
 		return 1;
 	}
 	const char *scaleopt = SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_SCALEOPT);
+	if(sys->start_nominals){
+		if(view->n_var != sys->start_nominals_n)return 1;
+		return a4sqp_view_apply_scaling_with_nominals(view,scaleopt,sys->start_nominals);
+	}
 	if(view->n_var > 0 && strcmp(scaleopt,"NONE") != 0
 		&& strcmp(SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_VARIABLE_SCALE_PRIORITY),"START") == 0
 	){
 		/* Capture once at presolve. Callback views are rebuilt at trial points. */
-		if(sys->start_nominals == NULL){
-			sys->start_nominals = ASC_NEW_ARRAY_OR_NULL(real64,view->n_var);
-			if(sys->start_nominals == NULL) return 1;
-			sys->start_nominals_n = view->n_var;
-			for(int32 i = 0; i < view->n_var; ++i){
-				sys->start_nominals[i] = a4sqp_start_nominal(view->var_value[i],view->var_nominal[i]);
-			}
+		sys->start_nominals = ASC_NEW_ARRAY(real64,view->n_var);
+		if(!sys->start_nominals)return 1;
+		sys->start_nominals_n = view->n_var;
+		for(int32 i = 0; i < view->n_var; ++i){
+			sys->start_nominals[i] = a4sqp_start_nominal(view->var_value[i],view->var_nominal[i]);
 		}
-		if(view->n_var != sys->start_nominals_n) return 1;
 		return a4sqp_view_apply_scaling_with_nominals(view,scaleopt,sys->start_nominals);
 	}
 	return a4sqp_view_apply_scaling(view,scaleopt);

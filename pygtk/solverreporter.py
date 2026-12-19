@@ -22,6 +22,10 @@ class PythonSolverReporter(ascpy.SolverReporter):
 			self.browser.statusbar.push(self.statusbarcontext,"Solving..." )
 		ascpy.SolverReporter.__init__(self)
 
+	def abort(self):
+		"""Remove the progress message if presolve produced no status."""
+		self.browser.statusbar.pop(self.statusbarcontext)
+
 	def report_to_browser(self,status):
 		self.browser.statusbar.pop(self.statusbarcontext)
 
@@ -34,6 +38,12 @@ class PythonSolverReporter(ascpy.SolverReporter):
 			_msg = "Solver exceeded iteration limit"
 		elif status.isDiverged():
 			_msg = "Solver diverged"
+		elif status.isInconsistent():
+			_msg = "System is inconsistent"
+		elif status.isOverDefined():
+			_msg = "Solver system is over-defined"
+		elif status.isUnderDefined():
+			_msg = "Solver system is under-defined"
 		elif status.isInterrupted():
 			_msg = "Solver interrupted"
 		elif status.hasResidualCalculationErrors():
@@ -110,6 +120,7 @@ class PopupSolverReporter(PythonSolverReporter):
 		self.elapsed = 0
 		self.blocknum = 0
 		self.guiinterrupt = False
+		self.finished = False
 		self.guitime = 0
 
 		self.sim = sim
@@ -133,19 +144,26 @@ class PopupSolverReporter(PythonSolverReporter):
 			return
 
 	def on_stopbutton_activate(self,*args):
+		if self.finished:
+			return
 		self.guiinterrupt = True
+		self.browser.solve_interrupt = True
 		try:
 			ascpy.setSolverInterrupt(True)
 		except Exception:
 			pass
 
 	def on_solverstatusdialog_response(self,widget,response):
-		self.guiinterrupt = True
-		try:
-			ascpy.setSolverInterrupt(True)
-		except Exception:
-			pass
+		if self.finished:
+			self.window.destroy()
+		else:
+			self.on_stopbutton_activate()
+			self.window.hide()
+
+	def abort(self):
+		self.finished = True
 		self.window.destroy()
+		super().abort()
 		
 	def fill_values(self,status):
 		self.numblocks.set_text("%d of %d" % (status.getCurrentBlockNum(),status.getNumBlocks()))
@@ -157,7 +175,7 @@ class PopupSolverReporter(PythonSolverReporter):
 		self.blockresidual.set_text("%8.5e" % status.getBlockResidualRMS())
 		self.blockelapsedtime.set_text("%0.1f s" % self.blocktime)
 
-		_frac = float(status.getNumConverged()) / self.nv
+		_frac = float(status.getNumConverged()) / self.nv if self.nv else 0.0
 		self.progressbar.set_text("%d vars converged..." % status.getNumConverged())
 		self.progressbar.set_fraction(_frac)
 
@@ -182,6 +200,8 @@ class PopupSolverReporter(PythonSolverReporter):
 		return False
 
 	def _report_progress_popup(self, solver_name, message):
+		if self.finished or self.guiinterrupt:
+			return False
 		parts = {}
 		text = message.strip()
 		if not text:
@@ -222,6 +242,7 @@ class PopupSolverReporter(PythonSolverReporter):
 			pass
 
 	def finalise(self,status):
+		self.finished = True
 		try:
 			_time = time.perf_counter()
 			try:

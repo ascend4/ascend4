@@ -1,0 +1,74 @@
+(* Two one-degree-of-freedom designs using the adiabatic, zero-equalisation
+   cycle with the nonlinear purge closure. See psa/psa_part1_physical.md.
+   Bed geometry, feed and low pressure stay at the Part I design point. *)
+REQUIRE "psa/psa_part1_physical.a4c";
+IMPORT "qrslv";
+IMPORT "a4sqp";
+
+MODEL a4sqp_psa REFINES psa_part1_physical;
+METHODS
+METHOD initialise;
+    (* Reinitialising the pressure design must release its recovery target
+       before QRSlv returns to the original 225 psia operating point. *)
+    recovery.lower_bound := 0;
+    RUN psa_part1_physical_base::on_load;
+    (* Scale both designs for the cycle pressures, amounts per bed and
+       gas heat capacity. Keep these scales fixed across repeated solves. *)
+    PH.nominal := 2{MPa};
+    state['mixed'].P.nominal := PH.nominal;
+    feed.nominal := 1500{mol};
+    product.nominal := feed.nominal;
+    ads.feed.nominal := feed.nominal;
+    ads.product.nominal := feed.nominal;
+    bd.cv.nominal := 20{J/mol/K};
+    SOLVE;
+    RUN psa_part1_physical_base::self_test;
+END initialise;
+METHOD design;
+    (* Illustrative range in absolute psi. Keep the sweep positive throughout. *)
+    PH.lower_bound := 150*carbon.p_ref;
+    PH.upper_bound := 625*carbon.p_ref;
+    FREE PH;
+    SOLVER A4SQP;
+    OPTION decomp 'EXPAND';
+    OPTION second_order_correction TRUE;
+END design;
+METHOD on_load;
+    RUN initialise;
+    RUN design;
+    SOLVE;
+END on_load;
+END a4sqp_psa;
+
+MODEL a4sqp_psa_recovery REFINES a4sqp_psa;
+    objective: MAXIMIZE recovery;
+METHODS
+METHOD design;
+    RUN a4sqp_psa::design;
+    OPTION soc_max_iter 8;
+END design;
+METHOD self_test;
+    RUN psa_part1_physical_base::self_test;
+    ASSERT abs(PH/carbon.p_ref - 591.562) < 0.2;
+    ASSERT abs(recovery - 0.911356734) < 1e-7;
+END self_test;
+END a4sqp_psa_recovery;
+
+MODEL a4sqp_psa_pressure REFINES a4sqp_psa;
+    objective: MINIMIZE PH/1{MPa};
+METHODS
+METHOD design;
+    RUN a4sqp_psa::design;
+    (* Use the reported recovery as a design requirement. It is a bound
+       on a calculated output, so EXPAND has to pull in its dependencies. *)
+    recovery.lower_bound := data.recovery['pe0'];
+    OPTION feas_tol 1e-9;
+    OPTION step_tol 1e-9;
+END design;
+METHOD self_test;
+    RUN psa_part1_physical_base::self_test;
+    ASSERT abs(PH/carbon.p_ref - 309.07682) < 0.001;
+    ASSERT recovery >= data.recovery['pe0'];
+    ASSERT recovery - data.recovery['pe0'] < 1e-8;
+END self_test;
+END a4sqp_psa_pressure;

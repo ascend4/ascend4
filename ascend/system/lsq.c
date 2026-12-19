@@ -199,6 +199,9 @@ int system_lsq_eval_jacobian_row(
 			ASC_FREE(gradient);
 			return 1;
 		}
+		/* The expression includes fixed measurements. Exclude them before
+		 * counting entries, including for a capacity-zero query. */
+		if(var_flagbit(var,VAR_FIXED))continue;
 		sindex = var_sindex(var);
 		if(sindex < 0){
 			ASC_FREE(gradient);
@@ -228,6 +231,7 @@ static int system_lsq_build_projection(slv_system_t sys, struct system_lsq_view 
 	unsigned long i;
 	unsigned long row;
 	unsigned long count = 0;
+	unsigned long nfree = 0;
 	unsigned char *candidate = NULL;
 	unsigned char *single = NULL;
 
@@ -253,9 +257,10 @@ static int system_lsq_build_projection(slv_system_t sys, struct system_lsq_view 
 		struct Instance *inst = RelationVariable(rel,i);
 		struct var_variable *var = system_lsq_find_solver_var(sys,inst);
 		int affine = 1;
-		if(var == NULL || var_sindex(var) < 0){
+		if(var == NULL || var_flagbit(var,VAR_FIXED) || var_sindex(var) < 0){
 			continue;
 		}
+		++nfree;
 		memset(single,0,nvar + 1);
 		single[i] = 1;
 		for(row = 0; row < view->nresiduals; ++row){
@@ -269,7 +274,7 @@ static int system_lsq_build_projection(slv_system_t sys, struct system_lsq_view 
 			count++;
 		}
 	}
-	if(count == 0 || count >= nvar){
+	if(count == 0 || count >= nfree){
 		ASC_FREE(candidate);
 		ASC_FREE(single);
 		return 0;

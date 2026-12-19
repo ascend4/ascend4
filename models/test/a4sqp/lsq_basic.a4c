@@ -46,9 +46,11 @@ END lsq_basic_dense_qr;
 
 MODEL lsq_small_residual;
 	x IS_A solver_var;
-	obj: MINIMIZE (1000*x - 1e-8)^2;
+	obj: MINIMIZE (7.5*x - 1e-8)^2;
 METHODS
 METHOD on_load;
+	(* Keep the gradient in physical units for the weight test. *)
+	x.nominal := 1;
 	x := 0;
 	SOLVER A4SQP;
 	OPTION try_lsq 'GAUSS';
@@ -57,10 +59,157 @@ METHOD on_load;
 END on_load;
 
 METHOD self_test;
-	(* The initial objective is only 1e-16, but its gradient is -2e-5. *)
-	ASSERT abs(2000*(1000*x - 1e-8)) <= 1e-7;
+	(* At x=0 the full gradient is -1.5e-7. Testing half the sum
+	   of squares would incorrectly accept the starting point. *)
+	ASSERT abs(15*(7.5*x - 1e-8)) <= 1e-7;
 END self_test;
 END lsq_small_residual;
+
+(* Both unit choices give an initial gradient of -2 in SQP coordinates. *)
+MODEL lsq_nominal;
+	unit_scale IS_A real_constant;
+	x IS_A solver_var;
+	obj: MINIMIZE (x/unit_scale - 1)^2;
+METHODS
+METHOD on_load;
+	x.nominal := unit_scale;
+	x := 0;
+	SOLVER A4SQP;
+	OPTION max_iter 1;
+	OPTION lsq_max_iter 10;
+END on_load;
+METHOD self_test;
+	ASSERT abs(x/unit_scale - 1) < 1e-7;
+END self_test;
+END lsq_nominal;
+
+(* The raw gradient at the start is only -2e-8. *)
+MODEL lsq_large_nominal REFINES lsq_nominal;
+	unit_scale :== 1e8;
+END lsq_large_nominal;
+
+(* The physical step is smaller than the step tolerance from the start. *)
+MODEL lsq_small_nominal REFINES lsq_nominal;
+	unit_scale :== 1e-14;
+END lsq_small_nominal;
+
+MODEL lsq_large_nominal_bound REFINES lsq_large_nominal;
+METHODS
+METHOD on_load;
+	RUN lsq_large_nominal::on_load;
+	x.lower_bound := 0;
+	x.upper_bound := 2e8;
+	OPTION try_lsq 'AUTO';
+	OPTION lsq_scaled_stationarity TRUE;
+END on_load;
+END lsq_large_nominal_bound;
+
+(* A measured input contributes to the residual but is not a fit variable. *)
+MODEL lsq_fixed_input;
+	x, p IS_A solver_var;
+	obj: MINIMIZE (x^2 - p)^2;
+METHODS
+METHOD on_load;
+	FIX p;
+	p := 4;
+	x := 0.7;
+	SOLVER A4SQP;
+	OPTION max_iter 1;
+	OPTION lsq_max_iter 30;
+END on_load;
+METHOD self_test;
+	ASSERT p = 4;
+	ASSERT abs(x-2) < 1e-7;
+END self_test;
+END lsq_fixed_input;
+
+(* Bounded EXP2B. One ordinary SQP iteration cannot complete the fit. *)
+MODEL lsq_exp2b;
+	x1, x2 IS_A solver_var;
+	t[0..9], y[0..9] IS_A real_constant;
+	FOR i IN [0..9] CREATE
+		t[i] :== i/10.0;
+		y[i] :== exp(-t[i])-5*exp(-10*t[i]);
+	END FOR;
+	obj: MINIMIZE SUM[(exp(-t[i]*x1)-5*exp(-t[i]*x2)-y[i])^2 | i IN [0..9]];
+METHODS
+METHOD on_load_test;
+	x1.nominal := 1;
+	x2.nominal := 1;
+	x1.lower_bound := 0;
+	x2.lower_bound := 0;
+	x1.upper_bound := 20;
+	x2.upper_bound := 20;
+	x1 := 1;
+	x2 := 5;
+END on_load_test;
+METHOD on_load;
+	RUN on_load_test;
+	SOLVER A4SQP;
+	OPTION try_lsq 'AUTO';
+	OPTION max_iter 1;
+	(* The fifth accepted step reaches tolerance. A restart loses it. *)
+	OPTION lsq_max_iter 5;
+	OPTION lsq_fallback_start 'ORIGINAL';
+END on_load;
+METHOD self_test;
+	ASSERT abs(x1-1) < 1e-7;
+	ASSERT abs(x2-10) < 1e-7;
+END self_test;
+END lsq_exp2b;
+
+(* Only a is eliminated. At the optimum the derivative in z is -12,
+   but moving further in that direction would violate its upper bound. *)
+MODEL lsq_projected_bound;
+	a, z, p IS_A solver_var;
+	obj: MINIMIZE (a*z-p)^2 + (z^2-4)^2;
+METHODS
+METHOD on_load;
+	FIX p;
+	p := 2;
+	z.upper_bound := 1;
+	z := 1;
+	a := -1;
+	SOLVER A4SQP;
+	OPTION try_lsq 'AUTO';
+	OPTION lsq_variable_projection 'ON';
+	OPTION max_iter 1;
+END on_load;
+METHOD self_test;
+	ASSERT p = 2;
+	ASSERT abs(a-2) < 1e-7;
+	ASSERT z = 1;
+END self_test;
+END lsq_projected_bound;
+
+(* Both affine variables have finite bounds under the selected infinity
+   thresholds. Eliminating them would give a stationary but infeasible fit. *)
+MODEL lsq_projection_limits;
+	a, b, z IS_A solver_var;
+	obj: MINIMIZE (a/1e19-2)^2 + (b/1e19+2)^2 + (z^2-1)^2;
+METHODS
+METHOD on_load;
+	a := 0;
+	b := 0;
+	z := 1;
+	a.nominal := 1e19;
+	b.nominal := 1e19;
+	z.nominal := 1;
+	a.upper_bound := 1e19;
+	b.lower_bound := -1e19;
+	SOLVER A4SQP;
+	OPTION nlp_upper_bound_inf 1e25;
+	OPTION nlp_lower_bound_inf -1e25;
+	OPTION try_lsq 'AUTO';
+	OPTION lsq_variable_projection 'ON';
+END on_load;
+METHOD self_test;
+	ASSERT a <= a.upper_bound;
+	ASSERT b >= b.lower_bound;
+	ASSERT abs(a/1e19-1) < 1e-7;
+	ASSERT abs(b/1e19+1) < 1e-7;
+END self_test;
+END lsq_projection_limits;
 
 MODEL lsq_projected_rational;
 	a, b, c, d IS_A solver_var;
