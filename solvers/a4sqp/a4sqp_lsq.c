@@ -275,7 +275,9 @@ static int a4sqp_lsq_workspace_init(struct A4SqpLsqWorkspace *w,
 	return 0;
 }
 
-static int a4sqp_lsq_build_normal_equations(
+/* Read each row once at this point. Dense QR needs the same derivatives
+ * after all column norms and active bounds are known. */
+static int a4sqp_lsq_linearize(
 	const struct A4SqpLsqProblem *problem, struct A4SqpLsqWorkspace *w
 ){
 	const int32 m = w->m, n = w->n;
@@ -288,18 +290,22 @@ static int a4sqp_lsq_build_normal_equations(
 		int32 nnz = 0;
 		int32 i;
 		real64 weight = a4sqp_lsq_weight(problem,row);
+		real64 *qr_row = w->qr_matrix ? w->qr_matrix + (size_t)row*n : NULL;
+		if(weight < 0.0 || !isfinite(weight))return 1;
 		if(problem->eval_jacobian_row(problem->userdata,row,n,w->columns,w->values,&nnz)){
 			return 1;
 		}
 		if(nnz < 0 || nnz > n){
 			return 1;
 		}
+		if(qr_row)memset(qr_row,0,sizeof(*qr_row)*(size_t)n);
 		for(i = 0; i < nnz; ++i){
 			int32 col_i = w->columns[i];
 			int32 j;
 			if(col_i < 0 || col_i >= n){
 				return 1;
 			}
+			if(qr_row)qr_row[col_i] += w->values[i];
 			w->gradient[col_i] += weight * w->values[i] * w->r[row];
 			for(j = 0; j < nnz; ++j){
 				int32 col_j = w->columns[j];
@@ -887,42 +893,27 @@ static int a4sqp_lsq_projected_progress(void *userdata, const struct A4SqpLsqIte
 	return ctx->full->progress(ctx->full->userdata,iteration);
 }
 
-static int a4sqp_lsq_build_qr_system(
+static void a4sqp_lsq_scale_qr_system(
 	const struct A4SqpLsqProblem *problem, struct A4SqpLsqWorkspace *w
 ){
 	const int32 m = w->m, n = w->n;
-	int32 row;
-	memset(w->qr_matrix,0,sizeof(real64) * (size_t)m * (size_t)n);
-	for(row = 0; row < m; ++row){
-		int32 nnz = 0;
-		int32 i;
+	for(int32 row = 0; row < m; ++row){
+		real64 *qr_row = w->qr_matrix + (size_t)row*n;
+		real64 sqrt_weight = sqrt(a4sqp_lsq_weight(problem,row));
 		int has_free_derivative = 0;
-		real64 weight = a4sqp_lsq_weight(problem,row);
-		real64 sqrt_weight;
-		if(weight < 0.0 || !isfinite(weight)){
-			return 1;
-		}
-		sqrt_weight = sqrt(weight);
-		if(problem->eval_jacobian_row(problem->userdata,row,n,w->columns,w->values,&nnz)){
-			return 1;
-		}
-		if(nnz < 0 || nnz > n){
-			return 1;
-		}
-		for(i = 0; i < nnz; ++i){
-			int32 col = w->columns[i];
-			if(col < 0 || col >= n){
-				return 1;
+		for(int32 col = 0; col < n; ++col){
+			if(qr_row[col] == 0.0)continue;
+			if(w->scale[col] == 0.0){
+				qr_row[col] = 0.0;
+				continue;
 			}
-			if(w->scale[col] == 0 || w->values[i] == 0)continue;
 			has_free_derivative = 1;
-			w->qr_matrix[(size_t)row * (size_t)n + (size_t)col] += sqrt_weight * w->values[i] / w->scale[col];
+			qr_row[col] = sqrt_weight * qr_row[col] / w->scale[col];
 		}
 		/* A constant term in the linearised fit cannot affect the step.
 		 * Rotating a large such residual into the RHS loses precision. */
 		w->qr_rhs[row] = has_free_derivative ? -sqrt_weight * w->r[row] : 0;
 	}
-	return 0;
 }
 
 static void a4sqp_lsq_defaults(struct A4SqpLsqOptions *dst, const struct A4SqpLsqOptions *src){
@@ -1053,7 +1044,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 		real64 local_lambda = lambda;
 		real64 scaled_step_norm = 0.0;
 
-		if(!isfinite(obj) || a4sqp_lsq_build_normal_equations(problem,w)){
+		if(!isfinite(obj) || a4sqp_lsq_linearize(problem,w)){
 			a4sqp_lsq_fill_stats(stats,iter,obj,0.0,step_norm,lambda,accepted_steps);
 			return A4SQP_LSQ_EVAL_ERROR;
 		}
@@ -1085,10 +1076,7 @@ static enum A4SqpLsqStatus a4sqp_lsq_iterate_direct(
 			w->scale[i] = a4sqp_lsq_column_scale(problem,w->normal,i);
 			w->rhs[i] = -w->gradient[i] / w->scale[i];
 		}
-		if(opt->linear_solver == A4SQP_LSQ_LINEAR_DENSE_QR && a4sqp_lsq_build_qr_system(problem,w)){
-			a4sqp_lsq_fill_stats(stats,iter,obj,0.0,step_norm,lambda,accepted_steps);
-			return A4SQP_LSQ_EVAL_ERROR;
-		}
+		if(w->qr_matrix)a4sqp_lsq_scale_qr_system(problem,w);
 
 		for(trial = 0; trial < opt->max_backtrack; ++trial){
 			int step_failed;

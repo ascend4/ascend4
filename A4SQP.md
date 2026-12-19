@@ -717,7 +717,10 @@ Projected Newton and continuation require the entire fit to be unbounded.
 
 On the [bounded EXP2B example](models/test/a4sqp/lsq_basic.a4c), both
 adapters reached (1, 10) in five steps with `AUTO` or `GAUSS` and
-13 SQP steps with the default `LM` or `OFF`. The [paired regression](solvers/a4sqp/cutest/tests/test_lsq_adapters.py)
+13 SQP steps with the default `LM` or `OFF`. Dense QR reuses the Jacobian
+rows collected for the gradient and column norms. This reduced the native
+`AUTO` fit from 110 row evaluations to 60, including the final stationarity
+test. The [paired regression](solvers/a4sqp/cutest/tests/test_lsq_adapters.py)
 also checks infinity thresholds, scaling and the SQP handoff after one LSQ step.
 
 In the CUTEst JSON, `used_lsq` identifies the solver that returned the

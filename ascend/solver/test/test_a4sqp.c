@@ -4088,7 +4088,7 @@ static void newton_two_variable_gradient(double u, double z, double *g){
 struct workspace_case {
 	struct A4SqpLsqProblem problem;
 	int row_calls;
-	int oversized_qr_row;
+	int oversized_row;
 	double upper;
 };
 
@@ -4108,8 +4108,7 @@ static int workspace_row(void *userdata, int row, int capacity, int *columns,
 	columns[0] = 0;
 	values[0] = 1.0;
 	++ctx->row_calls;
-	/* A valid normal-equation row followed by an oversized count for QR. */
-	*nnz = ctx->oversized_qr_row && ctx->row_calls == 2 ? capacity+1 : 1;
+	*nnz = ctx->oversized_row ? capacity+1 : 1;
 	return 0;
 }
 
@@ -4135,12 +4134,14 @@ static void test_a4sqp_lsq_workspace_dimensions(void){
 	opt.max_iter = 1;
 	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_SOLVED);
 	CU_ASSERT_DOUBLE_EQUAL(x,1.,1e-12);
+	/* One derivative at each endpoint, including the final check. */
+	CU_ASSERT_EQUAL(ctx.row_calls,2);
 	ctx.problem.n_var = ctx.problem.n_res = 1;
 	ctx.row_calls = 0;
-	ctx.oversized_qr_row = 1;
+	ctx.oversized_row = 1;
 	x = 0;
 	CU_ASSERT_EQUAL(solve(&ctx.problem,&opt,&x,NULL),A4SQP_LSQ_EVAL_ERROR);
-	CU_ASSERT_EQUAL(ctx.row_calls,2);
+	CU_ASSERT_EQUAL(ctx.row_calls,1);
 	CU_ASSERT_EQUAL(x,0.0);
 
 	ctx.problem.n_var = 1;
