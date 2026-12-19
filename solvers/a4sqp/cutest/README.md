@@ -86,7 +86,9 @@ solvers/a4sqp/cutest/run_a4sqp_cutest.py \
 Useful environment/option overrides:
 
 - `--max-iter N` or `A4SQP_MAX_ITER=N`
-- `--tol VALUE` or `A4SQP_TOL=VALUE`
+- `--tol VALUE` or `A4SQP_TOL=VALUE` sets the stationarity and step tolerances.
+  The driver gives `A4SQP_FEAS_TOL` and `A4SQP_STEP_TOL` priority for their
+  respective settings in both the least-squares pre-solve and SQP.
 - `--acceptable-iter N` or `A4SQP_ACCEPTABLE_ITER=N`
 - `--acceptable-tol VALUE` or `A4SQP_ACCEPTABLE_TOL=VALUE`
 - `--kkt-convergence`, `--no-kkt-convergence`, or
@@ -119,14 +121,25 @@ Useful environment/option overrides:
   constrained retry when neither variable nor row scales were supplied.
   `MODEL` uses supplied variable nominals (unit scales if absent) on every
   attempt. `START` prefers starting magnitudes from the first SQP attempt.
-  The separate `scaleopt` option controls row scaling.
+  `--a4sqp-scaleopt NONE` disables row scaling and uses unit variable
+  scales in both LSQ and SQP. This also overrides `START` and
+  `--a4sqp-x-scale` (`A4SQP_X_SCALE`).
 - [Matching native ASCEND settings](#matching-native-ascend-settings) describes
   how to request the same recovery strategies in a model.
 - `--try-lsq OFF|GAUSS|LM|AUTO|PROJECTED_NEWTON|CONTINUATION` or `A4SQP_TRY_LSQ=...` controls the experimental
-  CUTEst objective-group least-squares path. The runner default is `LM`, but
-  the LM pre-solve applies only to compatible unconstrained sum-of-squares
-  problems. Constrained problems start with ordinary SQP.
-  Both projected Newton modes require an explicit affine block
+  CUTEst objective-group least-squares path. Both the standalone driver
+  and the runner default to `LM` for unbounded fits. Use `OFF` to bypass
+  the pre-solve. Mode names are case-insensitive and `0` means `OFF`.
+  The runner and the compiled driver reject unknown names.
+  For finite bounds, select `AUTO` for bounded LM or
+  `GAUSS` for Gauss–Newton. Both modes hold variables at active bounds
+  when descent points out of the box and release them when the gradient
+  reverses. Both stages treat lower bounds at or below
+  `A4SQP_NLP_LOWER_BOUND_INF` and upper bounds at or above
+  `A4SQP_NLP_UPPER_BOUND_INF` as absent.
+  Problems with constraint rows start with ordinary SQP.
+  Both projected Newton modes require
+  an unbounded fit and an explicit affine block
   (`--lsq-affine-vars`) and request the exact objective Hessian through
   `CUTEST_udh`. `CONTINUATION` adds a decreasing all-variable penalty,
   a sinh coordinate map and a trust region. It requires an A4SQP build
@@ -168,19 +181,27 @@ Useful environment/option overrides:
   default `0` inherits the SQP iteration limit for direct modes. AUTO gives
   large fits up to 20 LM iterations by default. When discovery is enabled on
   an eligible fit, LM and continuation share the smaller of the SQP limit and
-  any explicit LSQ limit. Only after a continuation attempt does the driver
-  deduct the combined iterations from the remaining SQP limit.
+  any explicit LSQ limit. Only an actual AUTO continuation attempt reduces
+  the per-attempt SQP limit by the combined LM and continuation iterations.
 - `--lsq-fallback-start original|improved` or `A4SQP_LSQ_FALLBACK_START=...`
-  controls the SQP handoff after a non-converged LSQ pre-solve. The default is
-  `improved`.
+  controls the SQP start after a stall or iteration limit. The default
+  `improved` keeps the last accepted point. `original` restores the start.
+  An evaluation failure in the initial fit also restores the start.
 - `--lsq-affine-vars B1,B3,B6` or `A4SQP_LSQ_AFFINE_VARS=B1,B3,B6`
   declares unbounded variables that enter every residual jointly affinely at
   fixed values of the remaining variables. This example applies to GAUSS1LS
   through GAUSS3LS. The driver fits these coefficients at each nonlinear trial.
   With the default LM policy an empty declaration uses the ordinary LSQ solve. [Variable-projection study](../CUTEST_DIAMON.md#running-variable-projection-in-the-a4sqp-cutest-driver)
 - `--lsq-linear-solver DENSE_QR|NORMAL` or `A4SQP_LSQ_LINEAR_SOLVER=...`
-  controls the LSQ trial-step linear solve. The default is `DENSE_QR`; use
-  `NORMAL` to force normal equations.
+  controls the LSQ trial-step linear solve. The default is `DENSE_QR`.
+- `--lsq-damping-update NIELSEN|MINPACK|BOLD|TRUST` or
+  `A4SQP_LSQ_DAMPING_UPDATE=...` sets the LM update rule. The default is `NIELSEN`.
+- `--lsq-lambda-init VALUE` or `A4SQP_LSQ_LAMBDA_INIT=VALUE` sets the initial
+  damping. Zero selects the built-in value.
+- `--lsq-scaled-stationarity`, `--no-lsq-scaled-stationarity` or
+  `A4SQP_LSQ_SCALED_STATIONARITY=0|1` controls diagonal scaling by the
+  weighted normal matrix in the preliminary stationarity test. The default
+  is off. The final gradient check always uses SQP variable scales.
 
 Focused notes for the dense QR LSQ CUTEst work are in
 `solvers/a4sqp/CUTEST_LSQ_DENSE_QR_EXPERIMENT.md`.
@@ -209,20 +230,31 @@ still keeping each solver process single-threaded.
 The CUTEst driver can use the standalone C API's BFGS path or CUTEst exact
 Hessians. Exact Hessians are regularized to PSD before the QP model is built.
 
-The experimental CUTEst least-squares path is isolated in
-`a4sqp_cutest_lsq.F90`. It is not part of `liba4sqp.so` or
-`liba4sqp_ascend.so`; it is compiled only as a CUTEst package-side object. The
-shim reaches into CUTEst's internal `CUTEST_data_global` and
+The CUTEst package compiles `a4sqp_cutest_lsq.F90` to extract residuals.
+The shim reads CUTEst's internal `CUTEST_data_global` and
 `CUTEST_work_global(1)` structures after setup, verifies that objective groups
 are square/L2 groups with positive scale, and exposes the pre-square group
-arguments as residuals to A4SQP's existing LSQ core. If the probe fails, the
-driver falls back to the ordinary NLP C API path. The unconstrained pre-solve checks
-`try_lsq`, objective availability and the CUTEst classification letter before
-calling the internal group shim.
+arguments as residuals. The driver checks `try_lsq`, variable bounds,
+objective availability and the CUTEst classification letter before calling the shim. Recognised
+fits use the [shared pre-solve](../a4sqp_lsq.c) in `liba4sqp.so`. If the probe
+fails, the driver goes directly to SQP.
 
-Acceptable convergence is disabled by default. Use `--acceptable-iter 5` for an
-IPOPT-like relaxed profile that reports `A4SqpSolvedToAcceptableLevel` on
-near-solved cases without changing ASCEND's default behaviour.
+When `used_lsq=1`, `iterations` includes the LSQ work. After a handoff,
+`used_lsq=0` and `lsq_iterations` records the separate pre-solve cost.
+`lsq_handoff_improved=1` means SQP started at the changed fit point.
+Use `sqp_attempts` to count iterations across multiple SQP attempts.
+
+Acceptable convergence is disabled by default. A positive `--acceptable-iter`
+enables relaxed LSQ termination. The count of consecutive acceptable
+iterations applies to SQP. LSQ checks its own stopping conditions and reports
+`A4SqpSolvedToAcceptableLevel` when the final gradient exceeds the strict
+tolerance but meets the relaxed one. Every candidate solution, including
+the final permitted step, must pass an independent check of the original
+objective gradient. This uses the same variable scales as SQP and ignores
+outward descent at active bounds. The driver reuses the checked gradient
+for reporting. A finite norm above tolerance gives `lsq_status=5` and
+allows SQP to continue. An infeasible fit gives `lsq_status=6` and
+restores the original point for SQP, even with `IMPROVED` selected.
 
 KKT-residual convergence is enabled by default in this runner, although the
 standalone C API default remains off for compatibility. Use
@@ -262,9 +294,9 @@ stalls does ASCEND look for jointly affine variables in the expression.
 CUTEst uses numerical probes under a memory limit. Both check the gradient
 of the full objective before accepting convergence from continuation.
 In ASCEND, `lsq_variable_projection='OFF'` skips the search and `'ON'`
-requests projection up front. Native `try_lsq='AUTO'` also permits LM on
-bounded fits. Plain `LM` skips bounded fits in ASCEND and permits them in
-CUTEst. Neither adapter projects out a bounded variable.
+requests projection up front. Both adapters can eliminate only unbounded
+columns. In ASCEND, `OPTION lsq_fallback_start 'ORIGINAL';` has
+the same effect as `--lsq-fallback-start original`.
 
 For constrained recovery add `OPTION scaleopt 'AUTO';` and leave
 `variable_scale_priority` at `AUTO`. ASCEND checks both sides of each
@@ -370,7 +402,27 @@ norms as diagnostics, but does not treat them as a common KKT residual until the
 CONOPT row/column marginal sign convention is validated against CUTEst.
 
 
-## Testing discovery failure handling
+## Testing the least-squares adapters
+
+The paired regression uses a driver linked for EXP2B and the native model
+in `models/test/a4sqp/lsq_basic.a4c`. It checks default eligibility, infinity
+thresholds, enabled and disabled scaling, convergence at the iteration
+limit and SQP handoff. It also checks how the driver handles invalid modes.
+Run from the checkout after building
+`ascpy` and both A4SQP libraries. Each executable below needs its own
+matching decoded data directory containing `OUTSDIF.d`.
+
+```sh
+driver=solvers/a4sqp/cutest
+export LD_LIBRARY_PATH="$PWD:$PWD/solvers/a4sqp:${LD_LIBRARY_PATH:-}"
+export ASCENDLIBRARY="$PWD/models"
+export ASCENDSOLVERS="$PWD/solvers/a4sqp:$PWD/solvers/qrslv"
+PYTHONPATH="$PWD/ascxx:$PWD/pygtk" python3 "$driver/tests/test_lsq_adapters.py" /path/to/bin/EXP2B /path/to/EXP2B
+python3 "$driver/tests/test_lsq_tolerances.py" /path/to/bin/GAUSS1LS /path/to/GAUSS1LS
+python3 "$driver/tests/test_constrained_recovery.py" /path/to/bin/ANTWERP /path/to/ANTWERP
+```
+
+### Discovery failure handling
 
 The standalone regression injects allocation failures into the probe and checks
 budget rejection, signed-residual validation and recovery on the next call.
@@ -385,9 +437,9 @@ cc -O2 -I. -I"$CUTEST/include" "$driver/tests/test_discover.c" \
 /tmp/a4sqp-test-discover
 ```
 
-A second regression exercises both the low-budget LM handoff and repeated dense
-Hessian evaluations following discovery on the real DIAMON2DLS problem. Supply
-the executable linked for that problem and its decoded data directory.
+The DIAMON2DLS regression checks a low-memory handoff, iteration limits on
+both sides of the handoff and repeated dense Hessian evaluations following
+discovery. It requires LAPACK.
 
 ```sh
 python3 "$driver/tests/test_discovery_workspace.py" /path/to/a4sqp /path/to/DIAMON2DLS

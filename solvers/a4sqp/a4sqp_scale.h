@@ -15,6 +15,12 @@ static inline real64 a4sqp_positive_scale(real64 value){
 	return value;
 }
 
+/* Supplied C API scales allow either sign and exclude tiny magnitudes. */
+static inline real64 a4sqp_c_safe_scale(real64 value){
+	real64 magnitude = fabs(value);
+	return magnitude < 1e-300 ? 1.0 : a4sqp_positive_scale(magnitude);
+}
+
 static inline real64 a4sqp_start_nominal(real64 start, real64 fallback){
 	return isfinite(start) && start != 0.0 ? fmax(1.0,fabs(start)) : fallback;
 }

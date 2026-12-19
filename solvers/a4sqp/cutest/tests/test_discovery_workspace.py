@@ -35,6 +35,14 @@ def main():
     for key in ("lsq_handoff_improved", "lsq_iterations", "lsq_objective", "lsq_grad_inf"):
         assert skipped[key] == control[key], key
 
+    # After an actual retry, only the remaining budget is available per SQP attempt.
+    exhausted = solve("AUTO", 512, 21, A4SQP_LSQ_MAX_ITER="21")
+    assert exhausted["auto_lm_iterations"] == 20 and exhausted["auto_cont_iterations"] == 1
+    assert exhausted["termination_reason"] == "lsq_iteration_limit" and not exhausted["sqp_attempts"]
+    handoff = solve("AUTO", 512, 22, A4SQP_LSQ_MAX_ITER="21")
+    assert handoff["lsq_iterations"] == 21 and handoff["sqp_attempts"]
+    assert all(attempt["iterations"] == 1 for attempt in handoff["sqp_attempts"])
+
     # Continuation repeatedly requests dense Hessians from the fresh workspace.
     solved = solve("AUTO", 512, 200, A4SQP_HESSIAN="AUTO")
     assert solved["discovery_element_hessians"] == solved["discovery_workspace_reset"] == 1

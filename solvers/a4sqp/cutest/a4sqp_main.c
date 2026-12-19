@@ -22,10 +22,10 @@ extern "C" {
 
 #include "cutest.h"
 #include "cutest_routines.h"
-#include "solvers/a4sqp/a4sqp_c.h"
+#include "solvers/a4sqp/a4sqp_adapter.h"
 #include "solvers/a4sqp/a4sqp_fit.h"
 #include "solvers/a4sqp/a4sqp_hessian.h"
-#include "solvers/a4sqp/a4sqp_lsq.h"
+#include "solvers/a4sqp/a4sqp_scale.h"
 
 void a4sqp_cutest_lsq_dim(int n, int *nres, int *max_row_nnz, int *status);
 void a4sqp_cutest_lsq_weights(int nres, double *weights, int *status);
@@ -67,29 +67,23 @@ struct A4SqpCutestContext {
 	int recovery_jacobian_calls;
 	int32 *lsq_affine_cols;
 	int32 lsq_n_affine;
-	int lsq_affine_fallback;
+	rp_ *lower, *upper;
+	struct A4SqpLsqSettings settings;
+	double uniform_x_scale;
+	double *lsq_x_scale;
+	rp_ checked_objective;
+	int discovery_mib;
 	struct A4SqpDiscovery discovery;
 	rp_ pre_reset_calls[4], pre_reset_times[4];
-	int auto_lm_iterations, auto_cont_iterations, auto_cont_attempted;
 	int lsq_max_row_nnz;
 	int lsq_probe_status;
 	int lsq_status;
-	int lsq_handoff_improved;
-	struct A4SqpLsqStats lsq_stats;
-	double *lsq_weights;
+	struct A4SqpLsqResult lsq;
 	double *lsq_jac_dense;
 	double *lsq_jac_x;
 	int lsq_jac_valid;
 	int lsq_use_dense_jac_cache;
 };
-
-static A4SqpBool a4sqp_cutest_eval_f(
-	A4SqpIndex n,
-	A4SqpNumber *x,
-	A4SqpBool new_x,
-	A4SqpNumber *obj_value,
-	A4SqpUserDataPtr user_data
-);
 
 static void a4sqp_cutest_json_string(const char *s){
 	const unsigned char *p = (const unsigned char *)(s != NULL ? s : "");
@@ -252,20 +246,6 @@ static void a4sqp_cutest_print_x_if_requested(const char *env_name, integer n, c
 	printf("]");
 }
 
-static int a4sqp_cutest_env_int(const char *name, int fallback){
-	const char *value = getenv(name);
-	char *end = NULL;
-	long parsed;
-	if(value == NULL || *value == '\0'){
-		return fallback;
-	}
-	parsed = strtol(value,&end,10);
-	if(end == value){
-		return fallback;
-	}
-	return (int)parsed;
-}
-
 static double a4sqp_cutest_env_double(const char *name, double fallback){
 	const char *value = getenv(name);
 	char *end = NULL;
@@ -278,14 +258,6 @@ static double a4sqp_cutest_env_double(const char *name, double fallback){
 		return fallback;
 	}
 	return parsed;
-}
-
-static const char *a4sqp_cutest_env_string(const char *name, const char *fallback){
-	const char *value = getenv(name);
-	if(value == NULL || *value == '\0'){
-		return fallback;
-	}
-	return value;
 }
 
 static int a4sqp_cutest_option_env_name(const char *keyword, char *buffer, size_t capacity){
@@ -366,63 +338,31 @@ static double a4sqp_cutest_parse_env_double(const char *value, double fallback){
 	return parsed;
 }
 
-static double a4sqp_cutest_option_number(char *keyword){
-	struct A4SqpOptionInfo info;
+static struct A4SqpOptionValue a4sqp_cutest_read_option(
+	void *data, int index, const struct A4SqpOptionInfo *info
+){
+	(void)data;
+	(void)index;
 	char name[128];
-	if(!GetA4SqpOptionInfoByName(keyword,&info))return NAN;
-	const char *value = a4sqp_cutest_env_for_option(&info,name,sizeof(name));
-	return a4sqp_cutest_parse_env_double(value,info.default_number);
-}
-
-static A4SqpBool a4sqp_cutest_apply_core_options(A4SqpProblem problem){
-	A4SqpIndex i;
-	A4SqpIndex count;
-	if(problem == NULL){
-		return A4SQP_FALSE;
+	const char *env = a4sqp_cutest_env_for_option(info,name,sizeof(name));
+	struct A4SqpOptionValue value = {0};
+	switch(info->type){
+	case A4SqpOptionInteger:
+	case A4SqpOptionBool:
+		value.number = a4sqp_cutest_parse_env_int(env,(int)info->default_number);
+		break;
+	case A4SqpOptionNumber:
+		value.number = a4sqp_cutest_parse_env_double(env,info->default_number);
+		break;
+	case A4SqpOptionString:
+		value.text = env ? env : info->default_string;
+		/* Compatibility with older direct driver invocations. */
+		if(!strcmp(info->keyword,"try_lsq") && !strcmp(value.text,"0"))value.text = "OFF";
+		if(!strcmp(info->keyword,"lsq_fallback_start")
+			&& (!strcmp(value.text,"1") || !strcmp(value.text,"improved")))value.text = "IMPROVED";
+		break;
 	}
-	count = GetA4SqpOptionCount();
-	for(i = 0; i < count; ++i){
-		struct A4SqpOptionInfo info;
-		char env_name[128];
-		const char *env_value;
-		A4SqpBool ok = A4SQP_FALSE;
-		if(!GetA4SqpOptionInfo(i,&info)){
-			return A4SQP_FALSE;
-		}
-		if(!info.problem_option){
-			continue;
-		}
-		env_value = a4sqp_cutest_env_for_option(&info,env_name,sizeof(env_name));
-		switch(info.type){
-		case A4SqpOptionInteger:
-			ok = AddA4SqpIntOption(problem,(char *)info.keyword,
-				a4sqp_cutest_parse_env_int(env_value,(int)info.default_number)
-			);
-			break;
-		case A4SqpOptionBool:
-			ok = AddA4SqpIntOption(problem,(char *)info.keyword,
-				a4sqp_cutest_parse_env_int(env_value,info.default_number != 0.0)
-			);
-			break;
-		case A4SqpOptionNumber:
-			ok = AddA4SqpNumOption(problem,(char *)info.keyword,
-				a4sqp_cutest_parse_env_double(env_value,info.default_number)
-			);
-			break;
-		case A4SqpOptionString:
-			ok = AddA4SqpStrOption(problem,(char *)info.keyword,
-				(char *)(env_value != NULL ? env_value : info.default_string)
-			);
-			break;
-		default:
-			return A4SQP_FALSE;
-		}
-		if(!ok){
-			fprintf(stderr,"A4SQP-CUTEst: invalid A4SQP option '%s'\n",info.keyword);
-			return A4SQP_FALSE;
-		}
-	}
-	return A4SQP_TRUE;
+	return value;
 }
 
 static int a4sqp_cutest_lsq_eval_objective_hessian(void *userdata, const real64 *x, real64 *hessian){
@@ -582,7 +522,7 @@ static int a4sqp_cutest_affine_columns(
 		while(col < ctx->n && (names[col][len] != '\0' || memcmp(list,names[col],len) != 0)){
 			++col;
 		}
-		if(col == ctx->n || lower[col] > -1e19 || upper[col] < 1e19){
+		if(col == ctx->n || a4sqp_lsq_bounded(lower,upper,col)){
 			fprintf(stderr,"A4SQP-CUTEst: expected an unbounded variable, got '%.*s'\n",(int)len,list);
 			goto fail;
 		}
@@ -653,16 +593,11 @@ static void a4sqp_cutest_direct_hint(struct A4SqpCutestContext *ctx, int budget)
 	free(names);
 }
 
-static double a4sqp_cutest_checked_gradient(struct A4SqpCutestContext *ctx,
-	const rp_ *x, const rp_ *lower, const rp_ *upper){
-	rp_ obj;
-	if(a4sqp_cutest_final_objective_gradient(ctx,x,&obj,ctx->hess_x_work))return INFINITY;
-	return a4sqp_cutest_bound_projected_grad_inf(ctx->n,x,lower,upper,ctx->hess_x_work);
-}
-
-/* Automatic continuation is restricted to unbounded fits. */
-static double a4sqp_cutest_continuation_gradient(void *data, const double *x){
-	return a4sqp_cutest_checked_gradient(data,x,NULL,NULL);
+static double a4sqp_cutest_lsq_gradient(void *data, const double *x){
+	struct A4SqpCutestContext *ctx = data;
+	if(a4sqp_cutest_final_objective_gradient(ctx,x,&ctx->checked_objective,ctx->hess_x_work))
+		return INFINITY;
+	return a4sqp_lsq_gradient_inf(ctx->n,x,ctx->lower,ctx->upper,ctx->hess_x_work,ctx->lsq_x_scale);
 }
 
 static int a4sqp_cutest_discovery_mib(void){
@@ -692,76 +627,56 @@ static int a4sqp_cutest_reset_workspace(struct A4SqpCutestContext *ctx,
 			"element-Hessian discovery (status %d, n %d, Hessian entries %d).\n",status,n,nnz);
 		return 1;
 	}
+	/* USETUP also rewrites the bounds from OUTSDIF.d. */
+	a4sqp_lsq_bounds(&ctx->settings,n,lower,upper,lower,upper);
 	ctx->lsq_jac_valid = 0;
 	return 0;
 }
 
-/* Keep the LM iterate and statistics intact across every probe failure.
- * The projected solver gets a separate copy of the published start. */
-static int a4sqp_cutest_auto_continuation(struct A4SqpCutestContext *ctx,
-	struct A4SqpLsqProblem *problem, struct A4SqpLsqOptions options,
-	struct A4SqpLsqProjection *projection, const rp_ *start, rp_ *x,
-	rp_ *lower, rp_ *upper, int budget, int mib,
-	enum A4SqpLsqStatus *status, struct A4SqpLsqStats *stats){
-	ctx->auto_lm_iterations = stats->iterations;
-	options.max_iter = budget-stats->iterations;
-	if(options.max_iter<=0)return 0;
-	int *columns = NULL;
-	rp_ *trial = NULL;
-	ctx->discovery.reason = "discovery disabled";
-	if(mib>0){
-		fprintf(stderr,"A4SQP-CUTEst info: LM stopped after %d iterations. Checking for "
-			"jointly affine residual variables (workspace budget %d MiB). Use --try-lsq LM to skip discovery.\n",
-			stats->iterations,mib);
-		columns = calloc(ctx->n,sizeof(*columns));
-		trial = calloc(ctx->n,sizeof(*trial));
-		ctx->discovery.reason = "could not allocate continuation start";
-		if(columns && trial)ctx->lsq_n_affine = a4sqp_cutest_discover(ctx->n,ctx->lsq_nres,
-			start,mib,columns,&ctx->discovery);
-	}
+static int a4sqp_cutest_lsq_discover(void *data, const real64 *start, int used, int remaining,
+	struct A4SqpLsqProjection *projection
+){
+	struct A4SqpCutestContext *ctx = data;
+	int mib = ctx->discovery_mib;
+	fprintf(stderr,"A4SQP-CUTEst info: LM stopped after %d iterations. Checking for "
+		"jointly affine residual variables (workspace budget %d MiB). Use --try-lsq LM to skip discovery.\n",
+		used,mib);
+	ctx->lsq_affine_cols = calloc(ctx->n,sizeof(*ctx->lsq_affine_cols));
+	ctx->discovery.reason = "could not allocate affine columns";
+	if(ctx->lsq_affine_cols)ctx->lsq_n_affine = a4sqp_cutest_discover(ctx->n,ctx->lsq_nres,
+		start,mib,ctx->lsq_affine_cols,&ctx->discovery);
 	/* UEH can leave element storage that UDH/USH cannot reuse. Restore
 	 * the workspace even on a rejected block or a reported CUTEst error. */
-	if(ctx->discovery.hessian_calls && a4sqp_cutest_reset_workspace(ctx,trial,lower,upper)){
-		free(columns);
-		free(trial);
-		return 1;
-	}
+	if(ctx->discovery.hessian_calls
+		&& a4sqp_cutest_reset_workspace(ctx,ctx->hess_x_work,ctx->lower,ctx->upper))return -1;
 	if(!ctx->lsq_n_affine){
-		fprintf(stderr,"A4SQP-CUTEst info: Skipping continuation (%s",
-			ctx->discovery.reason);
+		fprintf(stderr,"A4SQP-CUTEst info: Skipping continuation (%s",ctx->discovery.reason);
 		if(ctx->discovery.estimated_bytes)
 			fprintf(stderr,", estimated workspace %.1f MiB",ctx->discovery.estimated_bytes/1048576.0);
 		fprintf(stderr,"). Keeping the ordinary LM handoff.\n");
-		free(columns);
-		free(trial);
 		return 0;
 	}
-	ctx->lsq_affine_cols = columns;
 	projection->n_linear = ctx->lsq_n_affine;
-	projection->linear_cols = columns;
+	projection->linear_cols = ctx->lsq_affine_cols;
 	projection->eval_affine_model = a4sqp_cutest_lsq_affine_model;
-	problem->projection = projection;
-	options.mode = A4SQP_LSQ_MODE_CONTINUATION;
-	memcpy(trial,start,(size_t)ctx->n*sizeof(*trial));
 	fprintf(stderr,"A4SQP-CUTEst info: Validated %d jointly affine variables "
 		"(estimated discovery workspace %.1f MiB). Trying continuation from the original "
 		"start with %d iterations available.\n",ctx->lsq_n_affine,
-		ctx->discovery.estimated_bytes/1048576.0,options.max_iter);
-	ctx->auto_cont_attempted = 1;
-	enum A4SqpLsqStatus trial_status = a4sqp_lsq_retry_continuation(problem,options,
-		budget,trial,x,status,stats,&a4sqp_cutest_continuation_gradient);
-	ctx->auto_cont_iterations = stats->iterations - ctx->auto_lm_iterations;
-	if(trial_status==A4SQP_LSQ_SOLVED){
-		a4sqp_cutest_direct_hint(ctx,budget);
-	}else{
-		fprintf(stderr,"A4SQP-CUTEst info: Continuation stopped with status %d after %d iterations.\n",
-			(int)trial_status,ctx->auto_cont_iterations);
-	}
-	free(trial);
-	return 0;
+		ctx->discovery.estimated_bytes/1048576.0,remaining);
+	return 1;
 }
 
 enum { A4SQP_CUTEST_RESET_FAILED = 2 };
+
+static double *a4sqp_cutest_fit_weights(int count){
+	double *weights = calloc(count,sizeof(*weights));
+	if(!weights)return NULL;
+	int status = 0;
+	a4sqp_cutest_lsq_weights(count,weights,&status);
+	if(!status)return weights;
+	free(weights);
+	return NULL;
+}
 
 static int a4sqp_cutest_try_lsq(
 	struct A4SqpCutestContext *ctx,
@@ -769,40 +684,25 @@ static int a4sqp_cutest_try_lsq(
 	rp_ *x_l,
 	rp_ *x_u,
 	const char *classification,
-	rp_ *obj,
 	struct A4SqpSolveStats *stats,
 	enum A4SqpApplicationReturnStatus *solve_status
 ){
-	const char *mode_name = a4sqp_cutest_env_string("A4SQP_TRY_LSQ","OFF");
-	const char *fallback_start = a4sqp_cutest_env_string("A4SQP_LSQ_FALLBACK_START","IMPROVED");
-	const char *linear_solver_name = a4sqp_cutest_env_string("A4SQP_LSQ_LINEAR_SOLVER","DENSE_QR");
-	int probe_status = 0;
+	const struct A4SqpLsqSettings *settings = &ctx->settings;
 	const char *affine_names = getenv("A4SQP_LSQ_AFFINE_VARS");
 	struct A4SqpLsqProjection projection = {0};
-	int keep_improved = 0;
-	int sqp_max_iter = 0;
-	struct A4SqpLsqProblem problem;
-	struct A4SqpLsqOptions options;
-	struct A4SqpLsqStats lsq_stats;
-	enum A4SqpLsqStatus lsq_status;
-	rp_ *x_backup = NULL;
-
-	if(ctx == NULL || x == NULL || x_l == NULL || x_u == NULL || stats == NULL || solve_status == NULL){
-		return -1;
-	}
-	if(mode_name == NULL || strcmp(mode_name,"OFF") == 0 || strcmp(mode_name,"0") == 0){
-		return -1;
-	}
-	int continuation = strcmp(mode_name,"CONTINUATION") == 0;
-	if((continuation || strcmp(mode_name,"PROJECTED_NEWTON") == 0) && (!affine_names || !*affine_names)){
+	int probe_status = 0;
+	if(ctx->constrained || ctx->noobj || !strcmp(settings->mode_name,"OFF"))return -1;
+	if(a4sqp_lsq_requires_projection(settings->options.mode) && (!affine_names || !*affine_names)){
 		fprintf(stderr,"A4SQP-CUTEst: Projected Newton modes require --lsq-affine-vars. Falling back to SQP.\n");
-		return -1;
-	}
-	if(ctx->constrained || ctx->noobj){
 		return -1;
 	}
 	if(classification == NULL || classification[0] != 'S'){
 		ctx->lsq_probe_status = -2;
+		return -1;
+	}
+	if(a4sqp_lsq_requires_unbounded(settings) && a4sqp_lsq_first_bound(ctx->n,x_l,x_u) >= 0){
+		fprintf(stderr,"A4SQP-CUTEst: %s requires an unbounded fit. Using SQP. "
+			"Set --try-lsq AUTO for bounded LM.\n",settings->mode_name);
 		return -1;
 	}
 	fprintf(stderr,"A4SQP-CUTEst: Checking objective groups for a least-squares formulation. "
@@ -820,118 +720,70 @@ static int a4sqp_cutest_try_lsq(
 		projection.linear_cols = ctx->lsq_affine_cols;
 		projection.eval_affine_model = a4sqp_cutest_lsq_affine_model;
 	}
-	x_backup = calloc(ctx->n,sizeof(*x_backup));
-	ctx->lsq_weights = calloc(ctx->lsq_nres,sizeof(*ctx->lsq_weights));
-	ctx->lsq_use_dense_jac_cache = projection.n_linear > 0 || strcmp(linear_solver_name,"NORMAL") != 0;
+	ctx->lower = x_l;
+	ctx->upper = x_u;
+	ctx->discovery_mib = settings->automatic ? a4sqp_cutest_discovery_mib() : 0;
+	ctx->lsq_use_dense_jac_cache = projection.n_linear > 0
+		|| settings->options.linear_solver == A4SQP_LSQ_LINEAR_DENSE_QR;
 	if(ctx->lsq_use_dense_jac_cache){
 		if((size_t)ctx->n <= SIZE_MAX/sizeof(*ctx->lsq_jac_dense)){
 			ctx->lsq_jac_dense = calloc(ctx->lsq_nres,(size_t)ctx->n*sizeof(*ctx->lsq_jac_dense));
 		}
 		ctx->lsq_jac_x = calloc(ctx->n,sizeof(*ctx->lsq_jac_x));
-	}else{
-		ctx->lsq_jac_dense = NULL;
-		ctx->lsq_jac_x = NULL;
 	}
-	ctx->lsq_jac_valid = 0;
-	if(x_backup == NULL || ctx->lsq_weights == NULL
-		|| (ctx->lsq_use_dense_jac_cache && (ctx->lsq_jac_dense == NULL || ctx->lsq_jac_x == NULL))
-	){
-		FREE(x_backup);
-		FREE(ctx->lsq_weights);
-		FREE(ctx->lsq_jac_dense);
-		FREE(ctx->lsq_jac_x);
-		ctx->lsq_weights = NULL;
-		ctx->lsq_jac_dense = NULL;
-		ctx->lsq_jac_x = NULL;
-		ctx->lsq_jac_valid = 0;
-		ctx->lsq_use_dense_jac_cache = 0;
+	if(ctx->lsq_use_dense_jac_cache && (!ctx->lsq_jac_dense || !ctx->lsq_jac_x)){
 		fprintf(stderr,"A4SQP-CUTEst info: LSQ workspace allocation failed. Continuing with SQP from the original start.\n");
 		return -1;
 	}
-	memcpy(x_backup,x,(size_t)ctx->n * sizeof(*x_backup));
-	a4sqp_cutest_lsq_weights(ctx->lsq_nres,ctx->lsq_weights,&probe_status);
-	if(probe_status != 0){
-		memcpy(x,x_backup,(size_t)ctx->n * sizeof(*x));
-		FREE(x_backup);
-		FREE(ctx->lsq_weights);
-		FREE(ctx->lsq_jac_dense);
-		FREE(ctx->lsq_jac_x);
-		ctx->lsq_weights = NULL;
-		ctx->lsq_jac_dense = NULL;
-		ctx->lsq_jac_x = NULL;
-		ctx->lsq_jac_valid = 0;
-		ctx->lsq_use_dense_jac_cache = 0;
+	/* The C problem is only created on handoff. Use the same supplied or
+	 * start-derived nominal values while trying the fit. */
+	double supplied = ctx->uniform_x_scale;
+	if(supplied > 0 || settings->scale_from_start){
+		double nominal = supplied > 0 ? a4sqp_c_safe_scale(supplied) : 1.0;
+		ctx->lsq_x_scale = A4SQP_NEW_ARRAY(double,ctx->n);
+		if(!ctx->lsq_x_scale)return -1;
+		for(int i = 0; i < ctx->n; ++i)
+			ctx->lsq_x_scale[i] = settings->scale_from_start ? a4sqp_start_nominal(x[i],nominal) : nominal;
+	}
+	double *weights = a4sqp_cutest_fit_weights(ctx->lsq_nres);
+	if(!weights)return -1;
+
+	struct A4SqpLsqProblem problem = {
+		.n_var = ctx->n, .n_res = ctx->lsq_nres, .weights = weights,
+		.x_scale = ctx->lsq_x_scale,
+		.x_lower = x_l, .x_upper = x_u, .userdata = ctx,
+		.eval_residuals = a4sqp_cutest_lsq_eval_residuals,
+		.eval_jacobian_row = a4sqp_cutest_lsq_eval_jacobian_row,
+		.eval_objective_hessian = a4sqp_cutest_lsq_eval_objective_hessian,
+		.projection = projection.n_linear ? &projection : NULL
+	};
+	struct A4SqpLsqResult *result = &ctx->lsq;
+	enum A4SqpLsqOutcome outcome = a4sqp_lsq_presolve(&problem,settings,x,
+		ctx->discovery_mib ? a4sqp_cutest_lsq_discover : NULL,a4sqp_cutest_lsq_gradient,result);
+	free(weights);
+	if(outcome == A4SQP_LSQ_DISCOVERY_ERROR)return A4SQP_CUTEST_RESET_FAILED;
+
+	ctx->lsq_status = (int)result->status;
+	const struct A4SqpLsqStats lsq_stats = result->stats;
+	if(result->continuation_attempted){
+		if(result->continuation_status == A4SQP_LSQ_SOLVED){
+			a4sqp_cutest_direct_hint(ctx,result->plan.budget);
+		}else{
+			fprintf(stderr,"A4SQP-CUTEst info: Continuation stopped with status %d after %d iterations.\n",
+				(int)result->continuation_status,lsq_stats.iterations-result->lm_iterations);
+		}
+	}
+	if(outcome == A4SQP_LSQ_HANDOFF){
+		memcpy(ctx->hess_x_work,x,(size_t)ctx->n * sizeof(*x));
+		fprintf(stderr,
+			"A4SQP-CUTEst: least-squares attempt using %s/%s did not converge "
+			"(status=%d, iter=%d, obj=%.17g, grad=%.17g, step=%.17g, lambda=%.17g). "
+			"Falling back to SQP from the %s point.\n",
+			settings->mode_name,settings->options.linear_solver == A4SQP_LSQ_LINEAR_NORMAL ? "NORMAL" : "DENSE_QR",
+			ctx->lsq_status,lsq_stats.iterations,lsq_stats.objective,lsq_stats.grad_inf,
+			lsq_stats.step_norm,lsq_stats.lambda,result->handoff_improved ? "improved" : "original");
 		return -1;
 	}
-
-	memset(&problem,0,sizeof(problem));
-	problem.n_var = (int32)ctx->n;
-	problem.n_res = (int32)ctx->lsq_nres;
-	problem.weights = ctx->lsq_weights;
-	problem.x_lower = (const real64 *)x_l;
-	problem.x_upper = (const real64 *)x_u;
-	problem.userdata = ctx;
-	problem.eval_residuals = a4sqp_cutest_lsq_eval_residuals;
-	problem.eval_jacobian_row = a4sqp_cutest_lsq_eval_jacobian_row;
-	problem.eval_objective_hessian = a4sqp_cutest_lsq_eval_objective_hessian;
-	problem.projection = projection.n_linear ? &projection : NULL;
-
-	memset(&options,0,sizeof(options));
-	options.mode = continuation ? A4SQP_LSQ_MODE_CONTINUATION
-		: strcmp(mode_name,"PROJECTED_NEWTON") == 0 ? A4SQP_LSQ_MODE_PROJECTED_NEWTON
-		: strcmp(mode_name,"GAUSS") == 0 ? A4SQP_LSQ_MODE_GAUSS : A4SQP_LSQ_MODE_LM;
-	sqp_max_iter = a4sqp_cutest_env_int("A4SQP_MAX_ITER",200);
-	options.max_backtrack = a4sqp_cutest_env_int("A4SQP_MAX_BACKTRACK",20);
-	options.grad_tol = a4sqp_cutest_option_number("feas_tol");
-	options.acceptable_tol = a4sqp_cutest_env_int("A4SQP_ACCEPTABLE_ITER",0) > 0
-		? a4sqp_cutest_option_number("acceptable_tol")
-		: 0.0;
-	options.step_tol = a4sqp_cutest_option_number("step_tol");
-	options.linear_solver =
-		linear_solver_name != NULL && strcmp(linear_solver_name,"NORMAL") == 0
-		? A4SQP_LSQ_LINEAR_NORMAL
-		: A4SQP_LSQ_LINEAR_DENSE_QR;
-
-	int automatic = strcmp(mode_name,"AUTO")==0;
-	int mib = automatic ? a4sqp_cutest_discovery_mib() : 0;
-	struct A4SqpLsqPlan plan = a4sqp_lsq_plan(&problem,
-		a4sqp_cutest_env_string("A4SQP_HESSIAN","BFGS"),automatic,
-		ctx->lsq_use_dense_jac_cache && mib > 0,sqp_max_iter,
-		a4sqp_cutest_env_int("A4SQP_LSQ_MAX_ITER",0));
-	options.max_iter = plan.first_limit;
-	memset(&lsq_stats,0,sizeof(lsq_stats));
-	memcpy(ctx->hess_x_work,x,(size_t)ctx->n * sizeof(*x));
-	lsq_status = a4sqp_lsq_solve(&problem,&options,(real64 *)x,&lsq_stats);
-	if(!continuation && problem.projection && lsq_status == A4SQP_LSQ_EVAL_ERROR && lsq_stats.iterations == 0){
-		/* A singular conditional fit can fail at the published start. Use the
-		 * ordinary LSQ pre-solve before giving up the residual structure. */
-		ctx->lsq_affine_fallback = 1;
-		problem.projection = NULL;
-		if(options.mode == A4SQP_LSQ_MODE_PROJECTED_NEWTON)options.mode = A4SQP_LSQ_MODE_LM;
-		memcpy(x,x_backup,(size_t)ctx->n * sizeof(*x));
-		memset(&lsq_stats,0,sizeof(lsq_stats));
-		lsq_status = a4sqp_lsq_solve(&problem,&options,(real64 *)x,&lsq_stats);
-	}
-	if(plan.discover && a4sqp_lsq_stalled(lsq_status)){
-		if(a4sqp_cutest_auto_continuation(ctx,&problem,options,&projection,x_backup,x,x_l,x_u,
-			plan.budget,mib,&lsq_status,&lsq_stats)){
-			ctx->lsq_stats = lsq_stats;
-			FREE(x_backup);
-			return A4SQP_CUTEST_RESET_FAILED;
-		}
-	}
-	if(projection.n_linear && lsq_status == A4SQP_LSQ_SOLVED){
-		/* Check every original variable before reporting reduced-space success. */
-		double norm = ctx->auto_cont_attempted ? lsq_stats.grad_inf
-			: a4sqp_cutest_checked_gradient(ctx,x,x_l,x_u);
-		lsq_stats.grad_inf = norm;
-		if(!isfinite(norm) || norm > fmax(options.grad_tol,options.acceptable_tol)){
-			lsq_status = A4SQP_LSQ_LINEAR_ERROR;
-		}
-	}
-	ctx->lsq_status = (int)lsq_status;
-	ctx->lsq_stats = lsq_stats;
-	memcpy(ctx->hess_x_work,x,(size_t)ctx->n * sizeof(*x));
 	memset(stats,0,sizeof(*stats));
 	stats->iterations = lsq_stats.iterations;
 	stats->projected_gradient_inf = lsq_stats.grad_inf;
@@ -939,54 +791,9 @@ static int a4sqp_cutest_try_lsq(
 	stats->dual_infeasibility_inf = lsq_stats.grad_inf;
 	stats->final_step_norm = lsq_stats.step_norm;
 	stats->regularization_size = lsq_stats.lambda;
-	if(obj != NULL){
-		A4SqpNumber obj_value = 0.0;
-		if(a4sqp_cutest_eval_f((A4SqpIndex)ctx->n,(A4SqpNumber *)x,A4SQP_TRUE,&obj_value,ctx)){
-			*obj = (rp_)obj_value;
-		}else{
-			*obj = (rp_)lsq_stats.objective;
-		}
-	}
-	if(lsq_status == A4SQP_LSQ_SOLVED){
-		*solve_status = lsq_stats.grad_inf > options.grad_tol
-			? A4SqpSolvedToAcceptableLevel : A4SqpSolveSucceeded;
-		FREE(x_backup);
-		return 0;
-	}
-	if(ctx->auto_cont_attempted && lsq_stats.iterations>=sqp_max_iter){
-		*solve_status = A4SqpMaximumIterationsExceeded;
-		FREE(x_backup);
-		return 0;
-	}
-	keep_improved = a4sqp_lsq_stalled(lsq_status)
-		&& fallback_start != NULL
-		&& (
-			strcmp(fallback_start,"IMPROVED") == 0
-			|| strcmp(fallback_start,"improved") == 0
-			|| strcmp(fallback_start,"1") == 0
-		);
-	if(!keep_improved){
-		memcpy(x,x_backup,(size_t)ctx->n * sizeof(*x));
-		memcpy(ctx->hess_x_work,x,(size_t)ctx->n * sizeof(*x));
-	}else{
-		ctx->lsq_handoff_improved = 1;
-	}
-	FREE(x_backup);
-	fprintf(stderr,
-		"A4SQP-CUTEst: least-squares attempt using %s/%s did not converge "
-		"(status=%d, iter=%d, obj=%.17g, grad=%.17g, step=%.17g, lambda=%.17g); "
-		"falling back to SQP from %s point.\n",
-		mode_name,
-		linear_solver_name != NULL ? linear_solver_name : "DENSE_QR",
-		(int)lsq_status,
-		lsq_stats.iterations,
-		(double)lsq_stats.objective,
-		(double)lsq_stats.grad_inf,
-		(double)lsq_stats.step_norm,
-		(double)lsq_stats.lambda,
-		keep_improved ? "improved" : "original"
-	);
-	return -1;
+	*solve_status = outcome == A4SQP_LSQ_LIMIT ? A4SqpMaximumIterationsExceeded
+		: outcome == A4SQP_LSQ_ACCEPTABLE ? A4SqpSolvedToAcceptableLevel : A4SqpSolveSucceeded;
+	return 0;
 }
 
 static A4SqpBool a4sqp_cutest_eval_f(
@@ -1285,7 +1092,7 @@ static int a4sqp_cutest_balance_nominals(struct A4SqpCutestContext *ctx,
 			int i = pair[k], j = pair[1-k];
 			if(fabs(start[i]) > 1e-12) continue;
 			double estimate = fabs(grad[j] / grad[i] * start[j]);
-			if(lower[i] > -1e19 && upper[i] < 1e19){
+			if(!a4sqp_core_is_lower_inf(lower[i]) && !a4sqp_core_is_upper_inf(upper[i])){
 				estimate = fmin(estimate,upper[i] - lower[i]);
 			}
 			if(isfinite(estimate) && estimate >= 100.0 && estimate > scale[i]){
@@ -1314,14 +1121,13 @@ static A4SqpProblem a4sqp_cutest_recover_fit(struct A4SqpCutestContext *ctx, A4S
 	if(err || count <= 0 || count > A4SQP_RECOVERY_MAX_RESIDUALS)return NULL;
 	if(!a4sqp_cutest_balance_nominals(ctx,start,xl,xu,equality,scale))return NULL;
 	ctx->lsq_nres = count;
-	ctx->lsq_weights = malloc(sizeof(double)*count);
-	if(!ctx->lsq_weights)return NULL;
-	a4sqp_cutest_lsq_weights(count,ctx->lsq_weights,&err);
-	if(err)return NULL;
+	double *weights = a4sqp_cutest_fit_weights(count);
+	if(!weights)return NULL;
 	fprintf(stderr,"A4SQP-CUTEst: Trying constrained Gauss-Newton after SQP failure. "
 		"Use --try-lsq OFF to skip the check and retry.\n");
-	struct A4SqpFit fit = {count,ctx->lsq_weights,&a4sqp_cutest_fit_jacobian,0};
+	struct A4SqpFit fit = {count,weights,&a4sqp_cutest_fit_jacobian,0};
 	A4SqpProblem retry = a4sqp_fit_retry(problem,&fit,ctx,start,scale,x,objective,status);
+	free(weights);
 	ctx->recovery_jacobian_calls = fit.calls;
 	return retry;
 }
@@ -1357,7 +1163,6 @@ int MAINENTRY(void){
 	struct A4SqpSolveStats stats;
 	enum A4SqpApplicationReturnStatus solve_status;
 	rp_ final_obj_check = 0.0;
-	rp_ *final_grad = NULL;
 	double final_objective_gradient_inf = NAN;
 	double final_objective_projected_gradient_inf = NAN;
 	int finite_lower = 0;
@@ -1370,6 +1175,17 @@ int MAINENTRY(void){
 	int i;
 
 	memset(&ctx,0,sizeof(ctx));
+	const char *rejected = a4sqp_lsq_settings(a4sqp_cutest_read_option,NULL,&ctx.settings);
+	if(rejected){
+		char name[128];
+		const char *value = a4sqp_cutest_option_env_name(rejected,name,sizeof(name)) ? NULL : getenv(name);
+		fprintf(stderr,"A4SQP-CUTEst: invalid value '%s' for %s in this build.\n",value ? value : "",rejected);
+		return 3;
+	}
+	/* A4SQP_X_SCALE stands in for ASCEND model nominals. NONE disables
+	 * both supplied and start-derived nominals throughout the solve. */
+	if(ctx.settings.scaling_enabled)
+		ctx.uniform_x_scale = a4sqp_cutest_env_double("A4SQP_X_SCALE",0);
 	ctx.lsq_probe_status = -1;
 	ctx.lsq_status = -1;
 	FORTRAN_open(&funit,fname,&ierr);
@@ -1480,16 +1296,22 @@ int MAINENTRY(void){
 		strcpy(pname,"unknown");
 	}
 	pname[FSTRING_LEN] = '\0';
+	a4sqp_lsq_bounds(&ctx.settings,ctx.n,x_l,x_u,x_l,x_u);
 	for(i = 0; i < ctx.n; ++i){
-		if(x_l[i] > -1e19){
+		if(!a4sqp_core_is_lower_inf(x_l[i])){
 			++finite_lower;
 		}
-		if(x_u[i] < 1e19){
+		if(!a4sqp_core_is_upper_inf(x_u[i])){
 			++finite_upper;
 		}
 	}
 	{
-		int lsq_attempt = a4sqp_cutest_try_lsq(&ctx,x,x_l,x_u,classification,&obj,&stats,&solve_status);
+		int lsq_attempt = a4sqp_cutest_try_lsq(&ctx,x,x_l,x_u,classification,&stats,&solve_status);
+		/* Release the dense LSQ workspace before allocating any SQP storage. */
+		FREE(ctx.lsq_affine_cols);
+		FREE(ctx.lsq_jac_dense);
+		FREE(ctx.lsq_jac_x);
+		FREE(ctx.lsq_x_scale);
 		if(lsq_attempt == 0){
 			used_lsq = 1;
 			goto report;
@@ -1501,8 +1323,8 @@ int MAINENTRY(void){
 			a4sqp_cutest_json_string(pname);
 			printf(",\"driver_error\":\"cutest_workspace_reset_failed\",\"status\":null,"
 				"\"discovery_workspace_reset\":0,\"lsq_iterations\":%d,\"lsq_objective\":",
-				ctx.lsq_stats.iterations);
-			a4sqp_cutest_json_number(ctx.lsq_stats.objective);
+				ctx.lsq.stats.iterations);
+			a4sqp_cutest_json_number(ctx.lsq.stats.objective);
 			a4sqp_cutest_print_x_if_requested("A4SQP_DUMP_X",ctx.n,x);
 			puts("}");
 			return 3;
@@ -1532,35 +1354,30 @@ int MAINENTRY(void){
 		fprintf(stderr,"A4SQP-CUTEst: CreateA4SqpProblem failed\n");
 		return 3;
 	}
-	{
-		double uniform_x_scale = a4sqp_cutest_env_double("A4SQP_X_SCALE",0.0);
-		if(uniform_x_scale > 0.0 && isfinite(uniform_x_scale)){
-			double *x_scale = (double *)malloc(sizeof(double) * (size_t)ctx.n);
-			int i;
-			if(x_scale == NULL){
-				fprintf(stderr,"A4SQP-CUTEst: x scaling allocation failure\n");
-				FreeA4SqpProblem(problem);
-				return 3;
-			}
-			for(i = 0; i < ctx.n; ++i){
-				x_scale[i] = uniform_x_scale;
-			}
-			if(!SetA4SqpProblemScaling(problem,1.0,x_scale,NULL)){
-				fprintf(stderr,"A4SQP-CUTEst: SetA4SqpProblemScaling failed\n");
-				free(x_scale);
-				FreeA4SqpProblem(problem);
-				return 3;
-			}
-			free(x_scale);
+	if(ctx.uniform_x_scale > 0.0){
+		double *x_scale = A4SQP_NEW_ARRAY(double,ctx.n);
+		if(!x_scale){
+			fprintf(stderr,"A4SQP-CUTEst: x scaling allocation failure\n");
+			FreeA4SqpProblem(problem);
+			return 3;
+		}
+		for(i = 0; i < ctx.n; ++i)x_scale[i] = ctx.uniform_x_scale;
+		A4SqpBool ok = SetA4SqpProblemScaling(problem,1.0,x_scale,NULL);
+		A4SQP_FREE(x_scale);
+		if(!ok){
+			fprintf(stderr,"A4SQP-CUTEst: SetA4SqpProblemScaling failed\n");
+			FreeA4SqpProblem(problem);
+			return 3;
 		}
 	}
-	if(!a4sqp_cutest_apply_core_options(problem) || (ctx.auto_cont_attempted &&
-		!AddA4SqpIntOption(problem,"max_iter",a4sqp_cutest_env_int("A4SQP_MAX_ITER",200)-ctx.lsq_stats.iterations))){
+	rejected = a4sqp_apply_options(problem,a4sqp_cutest_read_option,NULL,ctx.lsq.remaining);
+	if(rejected){
+		fprintf(stderr,"A4SQP-CUTEst: invalid A4SQP option '%s'\n",rejected);
 		FreeA4SqpProblem(problem);
 		return 3;
 	}
-	screen_fit = nlinear == ctx.m && a4sqp_cutest_env_double("A4SQP_X_SCALE",0) == 0
-		&& a4sqp_fit_eligible(problem,a4sqp_cutest_env_string("A4SQP_TRY_LSQ","OFF"));
+	screen_fit = nlinear == ctx.m && ctx.uniform_x_scale <= 0
+		&& a4sqp_fit_eligible(problem,ctx.settings.mode_name);
 	if(screen_fit) memcpy(start,x,(size_t)ctx.n*sizeof(*x));
 	solve_status = A4SqpSolve(
 		problem,
@@ -1584,11 +1401,18 @@ int MAINENTRY(void){
 		}
 	}
 report:
-	final_grad = (rp_ *)malloc(sizeof(*final_grad) * (size_t)ctx.n);
-	if(final_grad != NULL && !a4sqp_cutest_final_objective_gradient(&ctx,x,&final_obj_check,final_grad)){
-		final_objective_gradient_inf = a4sqp_cutest_inf_norm(ctx.n,final_grad);
-		final_objective_projected_gradient_inf =
-			a4sqp_cutest_bound_projected_grad_inf(ctx.n,x,x_l,x_u,final_grad);
+	{
+		/* A verified LSQ solution already has the full gradient in scratch.
+		 * For every other endpoint request the original value and gradient once. */
+		int checked = used_lsq && ctx.lsq.gradient_checked;
+		if(checked)final_obj_check = ctx.checked_objective;
+		if(used_lsq)obj = ctx.lsq.stats.objective;
+		if(checked || !a4sqp_cutest_final_objective_gradient(&ctx,x,&final_obj_check,ctx.hess_x_work)){
+			if(used_lsq)obj = final_obj_check;
+			final_objective_gradient_inf = a4sqp_cutest_inf_norm(ctx.n,ctx.hess_x_work);
+			final_objective_projected_gradient_inf =
+				a4sqp_cutest_bound_projected_grad_inf(ctx.n,x,x_l,x_u,ctx.hess_x_work);
+		}
 	}
 	if(ctx.constrained){
 		CUTEST_creport(&status,calls,cpu);
@@ -1629,7 +1453,7 @@ report:
 		ctx.lsq_nres,
 		ctx.lsq_probe_status
 	);
-	printf("\"lsq_affine_variables\":%d,\"lsq_affine_fallback\":%d,",ctx.lsq_n_affine,ctx.lsq_affine_fallback);
+	printf("\"lsq_affine_variables\":%d,\"lsq_affine_fallback\":%d,",ctx.lsq_n_affine,ctx.lsq.affine_fallback);
 	if(ctx.discovery.reason){
 		printf("\"lsq_discovery\":");
 		a4sqp_cutest_json_string(ctx.discovery.reason);
@@ -1637,17 +1461,18 @@ report:
 			"\"discovery_element_hessians\":%d,\"discovery_residuals\":%d,\"discovery_jacobians\":%d,"
 			"\"auto_lm_iterations\":%d,\"auto_cont_iterations\":%d,",
 			ctx.discovery.estimated_bytes,ctx.discovery.hessian_calls>0,ctx.discovery.hessian_calls,
-			ctx.discovery.residual_calls,ctx.discovery.jacobian_calls,ctx.auto_lm_iterations,ctx.auto_cont_iterations);
+			ctx.discovery.residual_calls,ctx.discovery.jacobian_calls,
+			ctx.lsq.lm_iterations,ctx.lsq.stats.iterations-ctx.lsq.lm_iterations);
 	}
-	printf("\"lsq_status\":%d,\"lsq_handoff_improved\":%d,",ctx.lsq_status,ctx.lsq_handoff_improved);
-	printf("\"lsq_iterations\":%d,\"lsq_objective\":",ctx.lsq_stats.iterations);
-	a4sqp_cutest_json_number((double)ctx.lsq_stats.objective);
+	printf("\"lsq_status\":%d,\"lsq_handoff_improved\":%d,",ctx.lsq_status,ctx.lsq.handoff_improved);
+	printf("\"lsq_iterations\":%d,\"lsq_objective\":",ctx.lsq.stats.iterations);
+	a4sqp_cutest_json_number((double)ctx.lsq.stats.objective);
 	printf(",\"lsq_grad_inf\":");
-	a4sqp_cutest_json_number((double)ctx.lsq_stats.grad_inf);
+	a4sqp_cutest_json_number((double)ctx.lsq.stats.grad_inf);
 	printf(",\"lsq_step_norm\":");
-	a4sqp_cutest_json_number((double)ctx.lsq_stats.step_norm);
+	a4sqp_cutest_json_number((double)ctx.lsq.stats.step_norm);
 	printf(",\"lsq_lambda\":");
-	a4sqp_cutest_json_number((double)ctx.lsq_stats.lambda);
+	a4sqp_cutest_json_number((double)ctx.lsq.stats.lambda);
 	printf(",");
 	printf("\"status\":%d,\"objective\":",(int)solve_status);
 	a4sqp_cutest_json_number((double)obj);
@@ -1739,7 +1564,6 @@ report:
 	FREE(g);
 	FREE(equatn);
 	FREE(linear);
-	FREE(final_grad);
 	FREE(ctx.c_work);
 	FREE(ctx.g_work);
 	FREE(ctx.hess_work);
@@ -1747,10 +1571,6 @@ report:
 	FREE(ctx.lambda_work);
 	FREE(ctx.hess_row);
 	FREE(ctx.hess_col);
-	FREE(ctx.lsq_affine_cols);
-	FREE(ctx.lsq_weights);
-	FREE(ctx.lsq_jac_dense);
-	FREE(ctx.lsq_jac_x);
 	FREE(pname);
 	FREE(classification);
 	return (int)solve_status;

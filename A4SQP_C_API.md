@@ -191,35 +191,51 @@ region", "reset BFGS", or "accept step". Those are core solver decisions.
 
 ## Least-Squares Path
 
-A4SQP now has an experimental core least-squares loop in `liba4sqp.so`
-(`solvers/a4sqp/a4sqp_lsq.c`). It is not yet part of the IPOPT-like public C API.
-The ASCEND integration is opt-in through the solver parameter:
+The internal [least-squares interface](solvers/a4sqp/a4sqp_lsq.h) lets
+the ASCEND and CUTEst adapters try a recognised sum of squares before
+creating an SQP problem. An application using only `a4sqp_c.h` continues
+to call `A4SqpSolve` directly. A scalar objective callback alone does
+not expose the individual residuals.
 
-```text
-OPTION try_lsq 'OFF';    disable the LSQ path
-OPTION try_lsq 'GAUSS';  Gauss-Newton
-OPTION try_lsq 'LM';     Levenberg-Marquardt damping, default
-OPTION lsq_max_iter 0;    reuse max_iter for the LSQ pre-solve budget
-```
+The adapters provide the residuals, Jacobian rows, bounds, variable scales and weights
+for ½ Σ wᵢ rᵢ². They can also supply an affine block, a discovery
+callback and an exact objective Hessian. The shared `a4sqp_lsq_presolve`
+selects a budget, runs the fit and checks the original objective gradient
+at every candidate solution, including direct and projected fits. Its result distinguishes strict convergence,
+acceptable convergence, budget exhaustion, a handoff to SQP and a fatal
+discovery error. On handoff, `x` is ready for SQP and the statistics
+still describe the least-squares attempt.
 
-When enabled, `liba4sqp_ascend.so` asks the ASCEND system layer to classify and
-build a least-squares residual view from the objective expression. The dedicated
-path is used only for recognised unconstrained sum-of-squares objectives; other
-models fall back to the ordinary SQP C API path.
+The adapters apply `nlp_lower_bound_inf` to lower limits and
+`nlp_upper_bound_inf` to upper limits before passing the bounds to the
+internal LSQ descriptor. Absent sides use `A4SQP_NO_LOWER_BOUND` or
+`A4SQP_NO_UPPER_BOUND`. After projection the solver checks feasibility
+in physical coordinates. An infeasible fit returns
+`A4SQP_LSQ_BOUND_VIOLATION` and the pre-solve restores the original
+point for SQP.
 
-The adapter does not implement the LSQ algorithm. It only recognises ASCEND
-expression structure, evaluates residual expressions and residual-Jacobian rows
-at trial `x` values, and maps ASCEND variables to A4SQP vector columns. Step
-acceptance, damping, bound projection, convergence tests, and fallback status
-are core-owned.
+Residual callbacks take physical variables. The optional positive
+`x_scale` array defines the SQP coordinates `x[i] / x_scale[i]`. With
+unit scales the gradient is unchanged. At an active bound a component
+whose descent direction points out of the box contributes zero to the
+stationarity norm. A finite full gradient above tolerance gives
+`A4SQP_LSQ_GRADIENT_REJECTED` and allows SQP to continue.
 
-The CUTEst profiling driver has a separate least-squares recogniser for SIF
-objective groups and exposes LSQ experiment switches:
-`--lsq-max-iter N` and `--lsq-fallback-start original|improved`. These are
-adapter-level controls around the experimental LSQ pre-solve handoff, not new
-callbacks into the core SQP step machinery. They exist to make cases such as
-BROWNDEN reproducible without relying on stale builds or implicit adapter
-side-effects.
+Both adapters use the [same options](solvers/a4sqp/a4sqp_options.inc).
+
+| Option | Default | Effect |
+|---|---|---|
+| `try_lsq` | `LM` | Try Levenberg–Marquardt on unbounded fits. `AUTO` includes bounded fits. `GAUSS` requests Gauss–Newton with or without bounds. `OFF` bypasses recognition. |
+| `lsq_max_iter` | `0` | Inherit `max_iter` for direct modes. AUTO can start with a shorter LM attempt. |
+| `lsq_fallback_start` | `IMPROVED` | Keep the last accepted fit on a stall or limit. `ORIGINAL` restores the starting point. |
+| `feas_tol`, `step_tol` | `1e-7` each | Stationarity and step tolerances. A positive `acceptable_iter` enables relaxed LSQ exits at `acceptable_tol`. |
+
+`AUTO` can try continuation after a stalled LM solve on an eligible
+large fit. Only an actual AUTO continuation attempt charges the combined
+iteration count against the subsequent per-attempt SQP limit. A rejected
+discovery leaves that limit intact. The [adapter comparison](A4SQP.md#least-squares-policy)
+covers projection, the required objective weights and the different sources
+of model information.
 
 ## Lifecycle
 
@@ -343,10 +359,11 @@ String options:
   the C API owns scaling. `ROW_2NORM` caps the scaled row norm at `1.0`, so it
   scales down large rows but does not amplify rows whose Jacobian norm is small
   near a degenerate solution.
-  An explicit `x_scale` supplied through `SetA4SqpProblemScaling` can still be
-  combined with automatic row scaling; an explicit `g_scale` is authoritative
-  and disables automatic row scaling to avoid double-scaling adapter-built
-  views.
+  With `NONE`, the ASCEND and CUTEst adapters disable variable nominals
+  and start-based scaling. An explicit `x_scale` supplied by a C caller
+  through `SetA4SqpProblemScaling` still applies with `NONE` and can also
+  be combined with automatic row scaling. An explicit `g_scale` disables
+  automatic row scaling to avoid scaling rows twice.
 
 Numeric options:
 

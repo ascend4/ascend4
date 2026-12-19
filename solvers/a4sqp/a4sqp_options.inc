@@ -14,13 +14,13 @@ A4SQP_OPTION(EXACT_LAGRANGIAN_MULTIPLIERS,STR,exact_lagrangian_multipliers,"Exac
 		"Multiplier source for exact Lagrangian Hessian callbacks: ROW_DUAL_SIGNED, ROW_DUAL, or RECOVERED.",
 		"ROW_DUAL_SIGNED",((const char *const[]){"ROW_DUAL_SIGNED","ROW_DUAL","RECOVERED",NULL}),A4SQP_TRUE)
 A4SQP_METADATA(TRY_LSQ,STR,try_lsq,"Try least squares",1,
-		"AUTO enables bounded LM and recovery on eligible fits. LM and GAUSS require unbounded variables. Projected Newton and continuation require a jointly affine block. Continuation requires LAPACK.",
+		"LM tries unbounded fits. AUTO also tries LM with variable bounds and enables recovery on eligible fits. GAUSS permits bounds. Projected Newton and continuation require an unbounded fit and a jointly affine block. Continuation requires LAPACK.",
 		"LM",lsq_modes,A4SQP_FALSE)
 A4SQP_METADATA(LSQ_MAX_ITER,INT,lsq_max_iter,"LSQ maximum iterations",1,
 		"Maximum iterations for the least-squares pre-solve; zero reuses max_iter.",
 		0,0,1000000,A4SQP_FALSE)
 A4SQP_METADATA(LSQ_SCALED_STATIONARITY,BOOL,lsq_scaled_stationarity,"LSQ scaled stationarity",1,
-		"Use diagonal J'J scaling when testing least-squares stationarity.",
+		"Use diagonal J'J scaling to detect candidate fits. The final check uses the original objective gradient in SQP coordinates.",
 		0,A4SQP_FALSE)
 A4SQP_METADATA(LSQ_LINEAR_SOLVER,STR,lsq_linear_solver,"LSQ linear solver",1,
 		"Linear solver for least-squares trial steps: DENSE_QR or NORMAL.",
@@ -185,3 +185,6 @@ A4SQP_OPTION(FEASIBILITY_START,STR,feasibility_start,"Feasibility start",3,
 A4SQP_METADATA(DECOMP,STR,decomp,"ASCEND decomposition",1,
 		"OFF keeps the full problem. PRE solves independent equations once with QRSlv. QUICK adds downstream solves while retaining bounds and inequalities in SQP. CHECK also defers downstream limits and fails if violated. EXPAND starts like CHECK and retries SQP with violated limits and their dependencies.",
 		"OFF",((const char *const[]){"OFF","PRE","QUICK","CHECK","EXPAND",NULL}),A4SQP_FALSE)
+A4SQP_METADATA(LSQ_FALLBACK_START,STR,lsq_fallback_start,"SQP start after least squares",1,
+		"IMPROVED keeps the last accepted fit after a stall or iteration limit. ORIGINAL restarts SQP at the original point. Evaluation errors always restore the original point.",
+		"IMPROVED",((const char *const[]){"IMPROVED","ORIGINAL",NULL}),A4SQP_FALSE)

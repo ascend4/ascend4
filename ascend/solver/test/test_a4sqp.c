@@ -4006,6 +4006,8 @@ struct projected_newton_case {
 	int rejected;
 	int singular;
 	double background;
+	int gradient_checks;
+	double checked_gradient;
 };
 
 static int newton_affine(void *data, const double *x, int k, double *offset, double *basis){
@@ -4087,6 +4089,7 @@ struct workspace_case {
 	struct A4SqpLsqProblem problem;
 	int row_calls;
 	int oversized_qr_row;
+	double upper;
 };
 
 static int workspace_residual(void *userdata, const double *x, double *residuals){
@@ -4522,6 +4525,131 @@ static double continuation_profile_gradient(double v){
 	return 1.3*cosh(v)*(2*(a+b*z-2)*b+2*z*(z*z-1.2)+.15*(.3*z-.2)+2*z);
 }
 
+static double presolve_gradient(void *data, const double *x){
+	struct projected_newton_case *ctx = data;
+	++ctx->gradient_checks;
+	CU_ASSERT_DOUBLE_EQUAL(x[1],ctx->x[1],1e-12);
+	return ctx->checked_gradient;
+}
+
+static int unavailable_affine(void *data, const double *x, int k, double *offset, double *basis){
+	(void)data; (void)x; (void)k; (void)offset; (void)basis;
+	return 1;
+}
+
+static double inconsistent_objective_gradient(void *data, const double *x){
+	(void)data;
+	(void)x;
+	return 1.0;
+}
+
+/* Simulate a candidate outside the effective box after the trial step.
+ * The final gradient is zero, so only an independent bound check catches it. */
+static int tighten_lsq_upper(void *data, const struct A4SqpLsqIteration *iteration){
+	struct workspace_case *ctx = data;
+	if(iteration->accepted)ctx->upper = 0.5;
+	return 0;
+}
+
+static void test_a4sqp_lsq_presolve(void){
+	typedef enum A4SqpLsqOutcome (*presolve_fn)(const struct A4SqpLsqProblem *,
+		const struct A4SqpLsqSettings *,double *,A4SqpLsqDiscover,A4SqpLsqCheckGradient,
+		struct A4SqpLsqResult *);
+	if(Asc_DynamicLoad(A4SQP_CORE_LIBRARY,NULL) != 0){
+		CU_SKIP("Optional A4SQP core library unavailable.");
+		return;
+	}
+	presolve_fn presolve = (presolve_fn)Asc_DynamicFunction(A4SQP_CORE_LIBRARY,"a4sqp_lsq_presolve");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(presolve);
+	struct projected_newton_case ctx = {0};
+	double weights[] = {2,3,4,1,.5,1};
+	struct A4SqpLsqProblem p = {.n_var=3,.n_res=6,.weights=weights,.userdata=&ctx,
+		.eval_residuals=newton_residuals,.eval_jacobian_row=newton_row,.eval_objective_hessian=newton_hessian};
+	struct A4SqpLsqSettings settings = {.sqp_limit=10,.keep_improved=1,
+		.options={.mode=A4SQP_LSQ_MODE_LM,.max_iter=1,.grad_tol=1e-7}};
+	struct A4SqpLsqResult result;
+	/* A stationary residual fit cannot certify a different full objective. */
+	struct workspace_case single = {0};
+	struct A4SqpLsqProblem fit = {.n_var=1,.n_res=1,.userdata=&single,
+		.eval_residuals=workspace_residual,.eval_jacobian_row=workspace_row};
+	double point = 1;
+	CU_ASSERT_EQUAL(presolve(&fit,&settings,&point,NULL,inconsistent_objective_gradient,&result),A4SQP_LSQ_HANDOFF);
+	CU_ASSERT_EQUAL(result.status,A4SQP_LSQ_GRADIENT_REJECTED);
+	CU_ASSERT_EQUAL(result.stats.grad_inf,1.0);
+	CU_ASSERT_FALSE(result.gradient_checked);
+
+	point = 0;
+	single.upper = 2;
+	fit.x_upper = &single.upper;
+	fit.progress = tighten_lsq_upper;
+	settings.options.mode = A4SQP_LSQ_MODE_GAUSS;
+	CU_ASSERT_EQUAL(presolve(&fit,&settings,&point,NULL,NULL,&result),A4SQP_LSQ_HANDOFF);
+	CU_ASSERT_EQUAL(result.stats.accepted_steps,1);
+	CU_ASSERT_EQUAL(result.stats.grad_inf,0.0);
+	CU_ASSERT_EQUAL(result.status,A4SQP_LSQ_BOUND_VIOLATION);
+	CU_ASSERT_FALSE(result.handoff_improved);
+	CU_ASSERT_EQUAL(point,0.0);
+	settings.options.mode = A4SQP_LSQ_MODE_LM;
+
+	double start[] = {0,1.3,0}, x[3];
+	memcpy(x,start,sizeof(x));
+	CU_ASSERT_EQUAL(presolve(&p,&settings,x,NULL,NULL,&result),A4SQP_LSQ_HANDOFF);
+	CU_ASSERT_TRUE(result.handoff_improved);
+	CU_ASSERT_EQUAL(result.remaining,10);
+	CU_ASSERT_EQUAL(result.stats.accepted_steps,1);
+	CU_ASSERT_NOT_EQUAL(x[0],start[0]);
+	double f = result.stats.objective;
+	settings.keep_improved = 0;
+	memcpy(x,start,sizeof(x));
+	CU_ASSERT_EQUAL(presolve(&p,&settings,x,NULL,NULL,&result),A4SQP_LSQ_HANDOFF);
+	CU_ASSERT_FALSE(result.handoff_improved);
+	CU_ASSERT_EQUAL(result.stats.objective,f);
+	CU_ASSERT_EQUAL(memcmp(x,start,sizeof(x)),0);
+
+	/* An error after an accepted step restores the start even with IMPROVED. */
+	settings.keep_improved = 1;
+	p.progress = fail_lsq_progress;
+	CU_ASSERT_EQUAL(presolve(&p,&settings,x,NULL,NULL,&result),A4SQP_LSQ_HANDOFF);
+	CU_ASSERT_EQUAL(result.status,A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(ctx.progress_calls,1);
+	CU_ASSERT_EQUAL(memcmp(x,start,sizeof(x)),0);
+	p.progress = NULL;
+
+	/* A failed initial projection can still use ordinary residuals. */
+	int linear[] = {2,0};
+	struct A4SqpLsqProjection projection = {2,linear,unavailable_affine};
+	p.projection = &projection;
+	settings.options.mode = A4SQP_LSQ_MODE_PROJECTED_NEWTON;
+	CU_ASSERT_EQUAL(presolve(&p,&settings,x,NULL,presolve_gradient,&result),A4SQP_LSQ_HANDOFF);
+	CU_ASSERT_TRUE(result.affine_fallback);
+	CU_ASSERT_EQUAL(result.stats.objective,f);
+	CU_ASSERT_EQUAL(ctx.gradient_checks,0);
+
+	/* A projected solution is classified by the full gradient, checked once. */
+	projection.eval_affine_model = newton_affine;
+	settings.options.max_iter = 50;
+	settings.options.acceptable_tol = 1e-5;
+	ctx.checked_gradient = 5e-6;
+	memcpy(x,start,sizeof(x));
+	CU_ASSERT_EQUAL(presolve(&p,&settings,x,NULL,presolve_gradient,&result),A4SQP_LSQ_ACCEPTABLE);
+	CU_ASSERT_TRUE(result.gradient_checked);
+	CU_ASSERT_EQUAL(result.stats.grad_inf,ctx.checked_gradient);
+	CU_ASSERT_EQUAL(ctx.gradient_checks,1);
+	settings.options.acceptable_tol = 0;
+	CU_ASSERT_EQUAL(presolve(&p,&settings,x,NULL,presolve_gradient,&result),A4SQP_LSQ_HANDOFF);
+	CU_ASSERT_EQUAL(result.status,A4SQP_LSQ_GRADIENT_REJECTED);
+	CU_ASSERT_FALSE(result.gradient_checked);
+	ctx.checked_gradient = 1e-8;
+	CU_ASSERT_EQUAL(presolve(&p,&settings,x,NULL,presolve_gradient,&result),A4SQP_LSQ_STRICT);
+	CU_ASSERT_EQUAL(ctx.gradient_checks,3);
+	ctx.checked_gradient = INFINITY;
+	memcpy(x,start,sizeof(x));
+	CU_ASSERT_EQUAL(presolve(&p,&settings,x,NULL,presolve_gradient,&result),A4SQP_LSQ_HANDOFF);
+	CU_ASSERT_EQUAL(result.status,A4SQP_LSQ_EVAL_ERROR);
+	CU_ASSERT_EQUAL(memcmp(x,start,sizeof(x)),0);
+	(void)Asc_DynamicUnLoad(A4SQP_CORE_LIBRARY);
+}
+
 static void test_a4sqp_lsq_auto(void){
 	typedef struct A4SqpLsqPlan (*plan_fn)(const struct A4SqpLsqProblem *,const char *,int,int,int,int);
 	typedef enum A4SqpLsqStatus (*solve_fn)(const struct A4SqpLsqProblem *,
@@ -4573,12 +4701,6 @@ static void test_a4sqp_lsq_auto(void){
 		"lsq_auto_bounded","sim_auto_bounded"),0);
 	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
 		"lsq_auto_balance","sim_auto_balance"),0);
-}
-
-static double inconsistent_objective_gradient(void *data, const double *x){
-	(void)data;
-	(void)x;
-	return 1.0;
 }
 
 static void test_a4sqp_lsq_continuation(void){
@@ -4654,7 +4776,7 @@ static void test_a4sqp_lsq_continuation(void){
 	struct A4SqpLsqStats lm = {.iterations=20,.objective=100,.grad_inf=5};
 	enum A4SqpLsqStatus stopped = A4SQP_LSQ_MAX_ITER;
 	CU_ASSERT_EQUAL(retry(&problem,opt,200,start,incumbent,&stopped,&lm,
-		&inconsistent_objective_gradient),A4SQP_LSQ_LINEAR_ERROR);
+		&inconsistent_objective_gradient),A4SQP_LSQ_GRADIENT_REJECTED);
 	CU_ASSERT_EQUAL(stopped,A4SQP_LSQ_MAX_ITER);
 	CU_ASSERT(lm.iterations > 20 && lm.iterations <= 200);
 	CU_ASSERT_EQUAL(lm.objective,100);
@@ -4714,9 +4836,27 @@ static void test_a4sqp_lsq_small_residual(void){
 		"lsq_small_residual","sim_lsq_small_residual"),0);
 }
 
+static void test_a4sqp_lsq_nominals(void){
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_large_nominal","sim_lsq_large_nominal"),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_large_nominal_bound","sim_lsq_large_nominal_bound"),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_small_nominal","sim_lsq_small_nominal"),0);
+}
+
 static void test_a4sqp_lsq_fixed_input(void){
 	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
 		"lsq_fixed_input","sim_lsq_fixed_input"),0);
+}
+
+static void test_a4sqp_lsq_bounded(void){
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_exp2b","sim_lsq_exp2b"),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_projected_bound","sim_lsq_projected_bound"),0);
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_projection_limits","sim_lsq_projection_limits"),0);
 }
 
 static void test_a4sqp_lsq_projected_solve(void){
@@ -4910,7 +5050,10 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_lsq_basic_solve) \
 	T(a4sqp_lsq_dense_qr_solve) \
 	T(a4sqp_lsq_small_residual) \
+	T(a4sqp_lsq_nominals) \
 	T(a4sqp_lsq_fixed_input) \
+	T(a4sqp_lsq_bounded) \
+	T(a4sqp_lsq_presolve) \
 	T(a4sqp_lsq_workspace_dimensions) \
 	T(a4sqp_lsq_workspace_retries) \
 	T(a4sqp_lsq_normal_pivots) \

@@ -22,9 +22,8 @@ Implemented core capabilities include:
 - merit line search, trust-radius QP retries, and experimental filter-lite
   acceptance;
 - optional feasibility restoration with core-owned phase/status counters;
-- opt-in least-squares recognition from ASCEND objective expressions, with a
-  core-owned Gauss-Newton/Levenberg-Marquardt solve path for unconstrained
-  recognised sum-of-squares objectives;
+- a shared least-squares pre-solve for recognised ASCEND expressions and
+  CUTEst objective groups, including fits with variable bounds
 - KKT, bound-stationarity, restoration, and solve-statistics reporting;
 - CUTEst benchmarking support against IPOPT, including JSONL outcome
   classification;
@@ -552,9 +551,10 @@ of modified Gram–Schmidt and the order of the arithmetic are unchanged.
 The regularised least-squares fallback builds a dense normal matrix only
 when needed, accumulating contributions from rows sharing a variable.
 
-A4SQP tries LM by default on recognised unconstrained least-squares
-objectives. The ASCEND parameter `try_lsq` also accepts `OFF`, `GAUSS`,
-`PROJECTED_NEWTON` and, in LAPACK builds, `CONTINUATION`. To request reduced Newton on a native model, use
+A4SQP tries LM by default on recognised least-squares objectives with
+no general constraints or finite variable bounds. Set `try_lsq` to
+`AUTO` to include bounded fits, `GAUSS` to request Gauss–Newton or `OFF`
+to skip the pre-solve. To request reduced Newton on a native model, use
 
 ```ascend
 OPTION try_lsq 'PROJECTED_NEWTON';
@@ -567,9 +567,9 @@ objective Hessian in original variables, forms the Schur complement using
 the same QR factors and computes the Newton step in the remaining
 variables. It shifts indefinite curvature and backtracks on the refitted
 objective. The convergence test uses the largest absolute component of the
-full, unscaled objective gradient. The LSQ mode requires an unbounded
-problem and a full-column-rank affine block. The usual SQP handoff applies
-when projection is unavailable or the LSQ solve fails. The dense objective
+full objective gradient in SQP coordinates. Projected Newton requires an unbounded
+problem and a full-column-rank affine block. If the initial conditional
+fit fails, the core tries ordinary LM before handing the problem to SQP. The dense objective
 Hessian costs quadratic storage in the variable count. Trial evaluations
 during backtracking require neither a new objective Hessian nor a full
 residual Jacobian from the core. A frontend may evaluate derivatives to
@@ -612,32 +612,127 @@ It follows IPOPT's C callback shape:
   multipliers, and bound multipliers;
 - solve statistics, including phase/restoration counters and KKT diagnostics.
 
-The core solver does not read environment variables. The CUTEst runner and
-package driver may read environment variables as harness plumbing, but they
-must translate them into ordinary C API options before calling `A4SqpSolve`.
+The CUTEst driver reads environment variables. ASCEND reads parameters
+from the current simulation. Both supply typed values to the shared
+library for the least-squares pre-solve and the ordinary C API setters.
 
 ## CUTEst / SIFDecode Bridge
 
-The CUTEst bridge remains thin:
+Both [ASCEND](solvers/a4sqp/asc_a4sqp.c) and the
+[CUTEst driver](solvers/a4sqp/cutest/a4sqp_main.c) use the same
+least-squares pre-solve and SQP loop in `liba4sqp.so`.
 
 ```text
-SIFDecode/CUTEst callbacks
-    -> A4SQP C callbacks
-        -> liba4sqp.so
+ASCEND ─┐               ┌─ eligible fit → a4sqp_lsq_presolve → solution
+        ├─ callbacks ───┤                         ↓ handoff
+CUTEst ─┘               └─ other NLP ───→ CreateA4SqpProblem → A4SqpSolve
 ```
 
-It decodes dimensions, bounds, sparse Jacobian structure, optional sparse
-Hessian structure, and initial guesses, then calls the A4SQP C API. It should
-not contain solver algorithm logic.
+The adapters translate the [shared options](solvers/a4sqp/a4sqp_options.inc)
+and supply the callbacks, bounds, starting point and derivative structure.
+Changes to trial evaluation, curvature, QPs, stationarity and trust radius
+reach both through the C library. ASCEND can use nominal values, inspect
+expressions for complementarity and missing blackbox derivatives, and
+partition the model with libascend and QRSlv. SIFDecode supplies CUTEst
+with problem data. A CUTEst replay cannot test native PRE, POST or EXPAND.
 
-The current comparison target is A4SQP versus IPOPT over CUTEst NLP problems.
-SLSQP remains deferred.
+### Comparing the two adapters
 
-For a given mathematical model, the ASCEND and SIFDecode paths should converge
-to the same result when solver options, scaling, bound conventions, initial
-guesses, and derivative data are harmonized. If the same problem behaves
-differently through the two frontends, treat that as an adapter or
-normalization bug until proven otherwise.
+Match the starting point, objective and row signs, bounds, variable and
+row scales, derivative availability, tolerances and iteration limits.
+Use the native `on_load_test` method where available to avoid settings
+from a model's `on_load`. Compare the original objective and feasibility
+at the same point before comparing iteration counts. Count all attempts
+when measuring work, including any least-squares pre-solve and retries.
+
+* **Scaling.** With least squares disabled, the native
+  [BROWNBS](models/test/a4sqp/brownbs.a4c) run uses variable scales of
+  0.5. Setting `A4SQP_X_SCALE=0.5` reproduced its 200-iteration BFGS
+  endpoint in CUTEst. With LM enabled, both found the solution in 15 steps.
+* **Arithmetic.** With scaling and least squares off, six Boggs–Tolle
+  models (BT2, BT4, BT5, BT8, BT10 and BT13) agreed on convergence and
+  iteration count with BFGS, exact objective and exact Lagrangian Hessians.
+  These runs enabled restoration and used 200 iterations per attempt,
+  a strict tolerance of 10⁻⁷ and five acceptable iterations at 10⁻⁵.
+  In [BT4](models/test/a4sqp/bt4.a4c) subtracting the right-hand sides
+  before summing the terms reproduced all 200 CUTEst BFGS iterates.
+  Subtracting them last changed the initial residual by about 2 × 10⁻¹⁵
+  and eventually changed the restoration path. Both hit the iteration limit.
+* **Input precision.** In [CERI651ALS](models/test/a4sqp/ceri651als.a4c)
+  13 observations differ from the SIF source by up to 5 × 10⁻⁸. SIFDecode
+  also rounds the coefficients for the background and measurements
+  separately. At the same native fit, the derivative with respect to
+  `ell` was about −3.5 × 10⁻⁶ using the native table and −1.8 × 10⁻³
+  using the decoded coefficients. Both objectives rounded to 334.815206.
+
+### Least-squares policy
+
+Both adapters call [`a4sqp_lsq_presolve`](solvers/a4sqp/a4sqp_lsq.c)
+before creating an SQP problem for a recognised fit with no general
+constraints. ASCEND extracts residuals from expressions and CUTEst reads
+objective groups. Both supply weights for ½ Σ wᵢ rᵢ² so the value,
+gradient and Hessian match the original objective. For example, the native
+term `3*(x-y)^2` gives the core a weight of six. Fixed ASCEND inputs
+contribute to residual values and drop out of the Jacobian and affine
+variable search.
+
+The same [option reader](solvers/a4sqp/a4sqp_adapter.h) interface supplies
+the least-squares and SQP settings. The core chooses the iteration budget,
+checks the full objective gradient before accepting a fit and selects the point
+for SQP if the fit stalls. `lsq_fallback_start='IMPROVED'` keeps the last
+accepted point by default. Use `'ORIGINAL'` to restart SQP at the original
+point. An evaluation failure in the initial fit restores the original
+point. A failed AUTO continuation leaves the LM point available.
+
+| Setting | ASCEND | CUTEst |
+|---|---|---|
+| Default `try_lsq` | `LM` | `LM` in the driver and Python runner. The 160-case study specifies `AUTO`. |
+| Default `scaleopt` | `ROW_2NORM` | `ROW_2NORM` in the driver and `AUTO` in the Python runner. |
+| Affine variables | `lsq_variable_projection` selects structural analysis. | `--lsq-affine-vars` supplies names. AUTO can also discover a block numerically. |
+| Tolerances | `feas_tol` for stationarity and `step_tol` for steps | `A4SQP_FEAS_TOL` and `A4SQP_STEP_TOL` take precedence over `A4SQP_TOL` independently. |
+
+For a variable with nominal `s`, SQP uses the coordinate `x/s`. The
+stationarity test therefore uses `s * dF/dx`. Both adapters check the
+original objective in these coordinates, including on the last allowed
+step. With `scaleopt='NONE'`, both adapters use unit variable scales for
+LSQ and SQP, even if `variable_scale_priority='START'` is set or CUTEst
+receives an explicit nominal through `A4SQP_X_SCALE`.
+Enabling `lsq_scaled_stationarity` adds a preliminary check using
+Jacobian column norms. The same full gradient test still decides success.
+
+The two stages interpret bounds using the same `nlp_lower_bound_inf`
+and `nlp_upper_bound_inf` settings. For example, with an upper infinity
+threshold of 10²⁵, an upper bound of 10¹⁹ prevents elimination of that
+variable. The core checks all physical variables after reconstructing
+the fit, before accepting the result or keeping it as an improved SQP
+start. A bound violation restores the original start for SQP.
+
+For a bounded fit, `AUTO` and `GAUSS` hold a variable at its bound while
+steepest descent points outside the box. They solve for the remaining
+variables and reconsider the active bounds after each accepted step.
+Only feasible descent directions count towards stationarity. Damping
+uses the predicted reduction for the step actually taken after clipping
+and backtracking. Projection can eliminate only unbounded columns.
+Projected Newton and continuation require the entire fit to be unbounded.
+
+On the [bounded EXP2B example](models/test/a4sqp/lsq_basic.a4c), both
+adapters reached (1, 10) in five steps with `AUTO` or `GAUSS` and
+13 SQP steps with the default `LM` or `OFF`. The [paired regression](solvers/a4sqp/cutest/tests/test_lsq_adapters.py)
+also checks infinity thresholds, scaling and the SQP handoff after one LSQ step.
+
+In the CUTEst JSON, `used_lsq` identifies the solver that returned the
+endpoint. Check `lsq_iterations` for work done before a handoff. For
+example, in the 160-case study BROWNDEN took 200 LM iterations, kept the
+improved point and reached strict convergence in SQP. The two exact
+profiles took nine SQP iterations each and Lagrangian BFGS took 35.
+
+In the [160-case profiles](solvers/a4sqp/CUTEST_PROGRESS_160.md),
+CERI651ALS, ENSOLS and GAUSS1LS returned a least-squares
+gradient between 10⁻⁷ and 10⁻⁵ in all three profiles. These are acceptable
+successes under the study's relaxed tolerance. BA-L1LS reaches strict
+tolerance after one further step. See the
+[runner settings](solvers/a4sqp/cutest/README.md#matching-native-ascend-settings)
+for the options that enable continuation and constrained recovery.
 
 ## Testing Workflows
 

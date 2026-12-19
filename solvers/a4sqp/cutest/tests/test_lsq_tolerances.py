@@ -39,6 +39,25 @@ def main():
     assert not fallback["used_lsq"] and fallback["lsq_iterations"] > 0
     assert fallback["sqp_attempts"]
 
+    # Scaling the stationarity test must leave the first trial step intact.
+    one_step = dict(A4SQP_MAX_ITER="1", A4SQP_LSQ_MAX_ITER="1", A4SQP_LSQ_LAMBDA_INIT="0.5")
+    raw = solve("1e-7", **one_step)
+    scaled = solve("1e-7", A4SQP_LSQ_SCALED_STATIONARITY="1", **one_step)
+    assert raw["lsq_objective"] == scaled["lsq_objective"]
+    assert 0 < scaled["lsq_grad_inf"] < raw["lsq_grad_inf"]
+
+    # Column normalisation crosses the tolerance early. Keep fitting until
+    # the original objective passes and share the check with the reporter.
+    checked = solve("1e-5", acceptable=0, A4SQP_LSQ_SCALED_STATIONARITY="1")
+    assert checked["used_lsq"] and checked["status"] == 0
+    assert checked["lsq_grad_inf"] == checked["objective_gradient_inf"] <= 1e-5
+    assert checked["cutest_calls_objgrad"] == 1
+
+    # Report the full objective gradient that certified the projected fit.
+    projected = solve("1e-7", A4SQP_TRY_LSQ="PROJECTED_NEWTON", A4SQP_LSQ_AFFINE_VARS="B1,B3,B6")
+    assert projected["used_lsq"] and projected["lsq_affine_variables"] == 3
+    assert projected["lsq_grad_inf"] == projected["objective_gradient_inf"] <= 1e-5
+
 
 if __name__ == "__main__":
     main()

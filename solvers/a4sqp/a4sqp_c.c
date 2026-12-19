@@ -4,17 +4,17 @@
 
 #define ASC_BUILDING_INTERFACE
 
-#include "a4sqp_c.h"
+#include "a4sqp_adapter.h"
 #include "a4sqp_fit.h"
 
 #include "a4sqp_core.h"
 #include "a4sqp_hessian.h"
-#include "a4sqp_lsq.h"
 #include "a4sqp_qp_highs.h"
 #include "a4sqp_scale.h"
 #include "a4sqp_trust.h"
 #include "a4sqp_view.h"
 
+#include <ctype.h>
 #include <float.h>
 #include <limits.h>
 #include <math.h>
@@ -248,23 +248,6 @@ static const struct A4SqpCOptions a4sqp_c_defaults = {
 #undef A4SQP_OPTION
 };
 
-static double a4sqp_c_map_bound(double value, double lower_inf, double upper_inf){
-	if(value <= lower_inf){
-		return A4SQP_NO_LOWER_BOUND;
-	}
-	if(value >= upper_inf){
-		return A4SQP_NO_UPPER_BOUND;
-	}
-	return value;
-}
-
-/* Supplied C API scales allow either sign and exclude tiny magnitudes.
- * ASCEND nominals go directly through a4sqp_positive_scale. */
-static double a4sqp_c_safe_scale(double value){
-	double magnitude = fabs(value);
-	return magnitude < 1e-300 ? 1.0 : a4sqp_positive_scale(magnitude);
-}
-
 static int a4sqp_c_alloc_array(double **ptr, int n){
 	*ptr = NULL;
 	if(n <= 0){
@@ -372,6 +355,86 @@ enum A4SqpOptionIndex {
 #undef A4SQP_OPTION
 	A4SQP_INDEX_COUNT
 };
+
+/* Resolve LSQ choices against the actual build's metadata, including
+ * whether LAPACK-backed continuation is available. */
+static const char *a4sqp_lsq_choice(int index, const char *value){
+	if(!value)return NULL;
+	for(const char *const *choice = a4sqp_c_option_info[index].choices; *choice; ++choice){
+		const char *s = value, *c = *choice;
+		while(*s && toupper((unsigned char)*s) == *c){
+			++s;
+			++c;
+		}
+		if(!*s && !*c)return *choice;
+	}
+	return NULL;
+}
+
+/* Use the same option source for the pre-solve and for the SQP problem.
+ * Problem construction can be expensive, so read just the LSQ subset first. */
+const char *a4sqp_lsq_settings(A4SqpReadOption read, void *data, struct A4SqpLsqSettings *out){
+	struct A4SqpLsqSettings settings = {0};
+	struct A4SqpLsqOptions *opt = &settings.options;
+#define VALUE(ID) read(data,A4SQP_INDEX_##ID,&a4sqp_c_option_info[A4SQP_INDEX_##ID])
+#define CHOICE(ID) a4sqp_lsq_choice(A4SQP_INDEX_##ID,VALUE(ID).text)
+	const char *mode = CHOICE(TRY_LSQ);
+	const char *fallback = CHOICE(LSQ_FALLBACK_START);
+	const char *linear_solver = CHOICE(LSQ_LINEAR_SOLVER);
+	const char *damping = CHOICE(LSQ_DAMPING_UPDATE);
+#undef CHOICE
+	if(!mode)return "try_lsq";
+	if(!fallback)return "lsq_fallback_start";
+	if(!linear_solver)return "lsq_linear_solver";
+	if(!damping)return "lsq_damping_update";
+	settings.mode_name = mode;
+	settings.automatic = a4sqp_c_streq(mode,"AUTO");
+	settings.hessian = VALUE(HESS_MODE).text;
+	settings.sqp_limit = (int)VALUE(MAX_ITER).number;
+	settings.keep_improved = a4sqp_c_streq(fallback,"IMPROVED");
+	settings.scaling_enabled = !a4sqp_c_streq(VALUE(SCALEOPT).text,"NONE");
+	settings.scale_from_start = settings.scaling_enabled && a4sqp_c_streq(VALUE(VARIABLE_SCALE_PRIORITY).text,"START");
+	settings.lower_inf = VALUE(NLP_LOWER_BOUND_INF).number;
+	settings.upper_inf = VALUE(NLP_UPPER_BOUND_INF).number;
+	opt->mode = a4sqp_c_streq(mode,"CONTINUATION") ? A4SQP_LSQ_MODE_CONTINUATION
+		: a4sqp_c_streq(mode,"PROJECTED_NEWTON") ? A4SQP_LSQ_MODE_PROJECTED_NEWTON
+		: a4sqp_c_streq(mode,"GAUSS") ? A4SQP_LSQ_MODE_GAUSS : A4SQP_LSQ_MODE_LM;
+	opt->max_iter = (int)VALUE(LSQ_MAX_ITER).number;
+	opt->max_backtrack = (int)VALUE(MAX_BACKTRACK).number;
+	opt->grad_tol = VALUE(FEAS_TOL).number;
+	opt->acceptable_tol = VALUE(ACCEPTABLE_ITER).number > 0 ? VALUE(ACCEPTABLE_TOL).number : 0.0;
+	opt->step_tol = VALUE(STEP_TOL).number;
+	opt->scaled_stationarity = VALUE(LSQ_SCALED_STATIONARITY).number != 0;
+	opt->linear_solver = a4sqp_c_streq(linear_solver,"NORMAL")
+		? A4SQP_LSQ_LINEAR_NORMAL : A4SQP_LSQ_LINEAR_DENSE_QR;
+	opt->damping_update = a4sqp_c_streq(damping,"MINPACK") ? A4SQP_LSQ_DAMPING_MINPACK
+		: a4sqp_c_streq(damping,"BOLD") ? A4SQP_LSQ_DAMPING_BOLD
+		: a4sqp_c_streq(damping,"TRUST") ? A4SQP_LSQ_DAMPING_TRUST : A4SQP_LSQ_DAMPING_NIELSEN;
+	opt->lambda_init = VALUE(LSQ_LAMBDA_INIT).number;
+#undef VALUE
+	*out = settings;
+	return NULL;
+}
+
+const char *a4sqp_apply_options(A4SqpProblem problem, A4SqpReadOption read, void *data, int remaining){
+	for(int i = 0; i < A4SQP_INDEX_COUNT; ++i){
+		const struct A4SqpOptionInfo *info = &a4sqp_c_option_info[i];
+		if(!info->problem_option)continue;
+		struct A4SqpOptionValue value = read(data,i,info);
+		if(i == A4SQP_INDEX_MAX_ITER && remaining > 0)value.number = remaining;
+		char *key = (char *)info->keyword;
+		A4SqpBool ok;
+		switch(info->type){
+		case A4SqpOptionInteger:
+		case A4SqpOptionBool: ok = AddA4SqpIntOption(problem,key,(int)value.number); break;
+		case A4SqpOptionNumber: ok = AddA4SqpNumOption(problem,key,value.number); break;
+		case A4SqpOptionString: ok = AddA4SqpStrOption(problem,key,(char *)value.text); break;
+		default: return key;
+		}
+		if(!ok)return key;
+	}
+	return NULL;
+}
 
 static int a4sqp_c_option_index(const char *keyword){
 	for(int i = 0; i < A4SQP_INDEX_COUNT; ++i){
@@ -669,8 +732,8 @@ static int a4sqp_c_view_values(struct A4SqpCSolve *solve, const double *x){
 		if(solve->scale_start){
 			scale = a4sqp_start_nominal(solve->scale_start[i],scale);
 		}
-		double lower = a4sqp_c_map_bound(p->x_l[i],p->opt.nlp_lower_bound_inf,p->opt.nlp_upper_bound_inf);
-		double upper = a4sqp_c_map_bound(p->x_u[i],p->opt.nlp_lower_bound_inf,p->opt.nlp_upper_bound_inf);
+		double lower = a4sqp_lower_bound(p->x_l[i],p->opt.nlp_lower_bound_inf);
+		double upper = a4sqp_upper_bound(p->x_u[i],p->opt.nlp_upper_bound_inf);
 		view->var_value[i] = x[i];
 		view->var_lower[i] = lower;
 		view->var_upper[i] = upper;
@@ -712,8 +775,8 @@ static int a4sqp_c_view_values(struct A4SqpCSolve *solve, const double *x){
 		}
 		for(i = 0; i < m; ++i){
 			double rscale = p->g_scale != NULL ? p->g_scale[i] : 1.0;
-			double lower = a4sqp_c_map_bound(p->g_l[i],p->opt.nlp_lower_bound_inf,p->opt.nlp_upper_bound_inf);
-			double upper = a4sqp_c_map_bound(p->g_u[i],p->opt.nlp_lower_bound_inf,p->opt.nlp_upper_bound_inf);
+			double lower = a4sqp_lower_bound(p->g_l[i],p->opt.nlp_lower_bound_inf);
+			double upper = a4sqp_upper_bound(p->g_u[i],p->opt.nlp_upper_bound_inf);
 			if(!isfinite(view->rel_residual[i])){
 				++view->calc_errors;
 				solve->callback_error = 1;
@@ -1016,8 +1079,8 @@ static void a4sqp_c_project_x_to_bounds(const struct A4SqpProblemInfo *p, double
 	}
 	bound_push = p->opt.bound_push;
 	for(i = 0; i < p->n; ++i){
-		double lower = a4sqp_c_map_bound(p->x_l[i],p->opt.nlp_lower_bound_inf,p->opt.nlp_upper_bound_inf);
-		double upper = a4sqp_c_map_bound(p->x_u[i],p->opt.nlp_lower_bound_inf,p->opt.nlp_upper_bound_inf);
+		double lower = a4sqp_lower_bound(p->x_l[i],p->opt.nlp_lower_bound_inf);
+		double upper = a4sqp_upper_bound(p->x_u[i],p->opt.nlp_upper_bound_inf);
 		if(!a4sqp_core_is_lower_inf(lower) && x[i] < lower){
 			x[i] = (!a4sqp_core_is_upper_inf(upper) && lower + bound_push > upper)
 				? lower
@@ -2094,8 +2157,8 @@ static int a4sqp_c_try_active_bound_release(
 	}
 	value = x[col];
 	grad = p->stats.bound_worst_lagrangian_gradient;
-	lower = a4sqp_c_map_bound(p->x_l[col],p->opt.nlp_lower_bound_inf,p->opt.nlp_upper_bound_inf);
-	upper = a4sqp_c_map_bound(p->x_u[col],p->opt.nlp_lower_bound_inf,p->opt.nlp_upper_bound_inf);
+	lower = a4sqp_lower_bound(p->x_l[col],p->opt.nlp_lower_bound_inf);
+	upper = a4sqp_upper_bound(p->x_u[col],p->opt.nlp_upper_bound_inf);
 	if(!isfinite(value) || !isfinite(grad)){
 		return 0;
 	}
@@ -3243,8 +3306,8 @@ static const char *a4sqp_repair_start(struct A4SqpRepair *fit){
 		fit->reduced[j] = fit->q;
 		double scale = p->x_scale ? p->x_scale[j] : 1;
 		fit->nominal[j] = fit->scale_start ? a4sqp_start_nominal(fit->scale_start[j],scale) : scale;
-		lower[fit->q] = a4sqp_c_map_bound(p->x_l[j],p->opt.nlp_lower_bound_inf,p->opt.nlp_upper_bound_inf);
-		upper[fit->q] = a4sqp_c_map_bound(p->x_u[j],p->opt.nlp_lower_bound_inf,p->opt.nlp_upper_bound_inf);
+		lower[fit->q] = a4sqp_lower_bound(p->x_l[j],p->opt.nlp_lower_bound_inf);
+		upper[fit->q] = a4sqp_upper_bound(p->x_u[j],p->opt.nlp_upper_bound_inf);
 		if(!a4sqp_core_is_lower_inf(lower[fit->q]))lower[fit->q] /= fit->nominal[j];
 		if(!a4sqp_core_is_upper_inf(upper[fit->q]))upper[fit->q] /= fit->nominal[j];
 		z[fit->q++] = fit->point[j]/fit->nominal[j];

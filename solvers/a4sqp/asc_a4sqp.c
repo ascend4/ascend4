@@ -7,12 +7,11 @@
 #include "asc_a4sqp.h"
 
 #include "asc_a4sqp_adapter.h"
-#include "a4sqp_c.h"
+#include "a4sqp_adapter.h"
 #include "a4sqp_fit.h"
 #include "a4sqp_core.h"
 #include "asc_a4sqp_diag.h"
 #include "a4sqp_hessian.h"
-#include "a4sqp_lsq.h"
 #include "a4sqp_scale.h"
 #include "asc_a4sqp_internal.h"
 #include "asc_a4sqp_report.h"
@@ -711,49 +710,30 @@ static A4SqpBool asc_a4sqp_intermediate_cb(
 	return A4SQP_TRUE;
 }
 
-static int asc_a4sqp_set_core_options(A4SqpProblem problem, struct A4SqpSystem *sys){
-	A4SqpIndex i;
-	A4SqpIndex count;
-	if(problem == NULL || sys == NULL){
-		return 1;
+static struct A4SqpOptionValue asc_a4sqp_read_option(
+	void *data, int index, const struct A4SqpOptionInfo *info
+){
+	struct A4SqpSystem *sys = data;
+	int pindex = A4SQP_PARAM_CORE_BASE + index;
+	struct A4SqpOptionValue value = {0};
+	switch(info->type){
+	case A4SqpOptionInteger: value.number = SLV_PARAM_INT(&sys->params,pindex); break;
+	case A4SqpOptionBool: value.number = SLV_PARAM_BOOL(&sys->params,pindex); break;
+	case A4SqpOptionNumber: value.number = SLV_PARAM_REAL(&sys->params,pindex); break;
+	case A4SqpOptionString:
+		/* ASCEND already resolved the scales during presolve. */
+		value.text = pindex == A4SQP_PARAM_VARIABLE_SCALE_PRIORITY
+			? info->default_string : SLV_PARAM_CHAR(&sys->params,pindex);
+		break;
 	}
-	count = GetA4SqpOptionCount();
-	if(A4SQP_PARAM_CORE_BASE + count != A4SQP_PARAM_COUNT){
-		return 1;
-	}
-	for(i = 0; i < count; ++i){
-		struct A4SqpOptionInfo info;
-		int pindex = A4SQP_PARAM_CORE_BASE + i;
-		A4SqpBool ok = A4SQP_FALSE;
-		if(!GetA4SqpOptionInfo(i,&info)){
-			return 1;
-		}
-		/* The adapter passes the resolved presolve scales to the core. */
-		if(!info.problem_option || pindex == A4SQP_PARAM_VARIABLE_SCALE_PRIORITY){
-			continue;
-		}
-		switch(info.type){
-		case A4SqpOptionInteger:
-			ok = AddA4SqpIntOption(problem,(char *)info.keyword,SLV_PARAM_INT(&sys->params,pindex));
-			break;
-		case A4SqpOptionBool:
-			ok = AddA4SqpIntOption(problem,(char *)info.keyword,SLV_PARAM_BOOL(&sys->params,pindex));
-			break;
-		case A4SqpOptionNumber:
-			ok = AddA4SqpNumOption(problem,(char *)info.keyword,SLV_PARAM_REAL(&sys->params,pindex));
-			break;
-		case A4SqpOptionString:
-			ok = AddA4SqpStrOption(problem,(char *)info.keyword,SLV_PARAM_CHAR(&sys->params,pindex));
-			break;
-		default:
-			return 1;
-		}
-		if(!ok){
-			ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP rejected solver option %s.",info.keyword);
-			return 1;
-		}
-	}
-	return 0;
+	return value;
+}
+
+static int asc_a4sqp_set_core_options(A4SqpProblem problem, struct A4SqpSystem *sys, int remaining){
+	const char *rejected = a4sqp_apply_options(problem,asc_a4sqp_read_option,sys,remaining);
+	if(!rejected)return 0;
+	ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP rejected solver option %s.",rejected);
+	return 1;
 }
 
 static void asc_a4sqp_apply_solve_stats(
@@ -803,9 +783,10 @@ struct A4SqpAscendLsqCtx {
 	slv_system_t server;
 	struct A4SqpSystem *sys;
 	const struct system_lsq_view *lsq;
+	const real64 *lower, *upper;
 	const int *projected_sindex;
 	unsigned long nprojected;
-	real64 objective_factor;
+	int32 *projection_cols;
 };
 
 static int asc_a4sqp_lsq_col_from_sindex(const struct A4SqpView *view, int sindex){
@@ -832,21 +813,6 @@ static int asc_a4sqp_lsq_projected_index(const int *projected_sindex, unsigned l
 		}
 	}
 	return -1;
-}
-
-static int asc_a4sqp_lsq_is_bounded_col(const struct A4SqpSystem *sys, int col){
-	real64 lower;
-	real64 upper;
-	int no_lower;
-	int no_upper;
-	if(sys == NULL || col < 0 || col >= sys->view.n_var){
-		return 1;
-	}
-	lower = sys->view.var_lower != NULL ? sys->view.var_lower[col] : A4SQP_NO_LOWER_BOUND;
-	upper = sys->view.var_upper != NULL ? sys->view.var_upper[col] : A4SQP_NO_UPPER_BOUND;
-	no_lower = a4sqp_lsq_is_no_lower(lower);
-	no_upper = a4sqp_lsq_is_no_upper(upper);
-	return !no_lower || !no_upper;
 }
 
 static void asc_a4sqp_lsq_report_bounded_variable(
@@ -884,19 +850,6 @@ static void asc_a4sqp_lsq_report_bounded_variable(
 	);
 	a4sqp_report_progress(&sys->params,message);
 	ASC_FREE(name);
-}
-
-static int asc_a4sqp_lsq_first_bounded_col(const struct A4SqpSystem *sys){
-	int32 i;
-	if(sys == NULL){
-		return -1;
-	}
-	for(i = 0; i < sys->view.n_var; ++i){
-		if(asc_a4sqp_lsq_is_bounded_col(sys,i)){
-			return (int)i;
-		}
-	}
-	return -1;
 }
 
 static int asc_a4sqp_lsq_set_point(struct A4SqpAscendLsqCtx *ctx, const real64 *x){
@@ -950,7 +903,7 @@ static int asc_a4sqp_lsq_eval_objective_hessian(void *userdata, const real64 *x,
 				error = 1;
 				break;
 			}
-			hessian[(size_t)row*n+col] = hessian[(size_t)col*n+row] = ctx->objective_factor * values[j];
+			hessian[(size_t)row*n+col] = hessian[(size_t)col*n+row] = values[j];
 		}
 	}
 	ASC_FREE(columns);
@@ -1121,7 +1074,9 @@ static int32 *asc_a4sqp_projection_columns(struct A4SqpAscendLsqCtx *ctx,
 	if(!columns)return NULL;
 	for(unsigned long i = 0; i < lsq->nprojected; ++i){
 		int col = asc_a4sqp_lsq_col_from_sindex(&ctx->sys->view,lsq->projected_sindex[i]);
-		if(col < 0 || asc_a4sqp_lsq_is_bounded_col(ctx->sys,col)){
+		if(col < 0 || a4sqp_lsq_bounded(ctx->lower,ctx->upper,col)){
+			if(col >= 0)asc_a4sqp_lsq_report_bounded_variable(ctx->sys,
+				SLV_PARAM_CHAR(&ctx->sys->params,A4SQP_PARAM_TRY_LSQ),col,"fallback_sqp");
 			ASC_FREE(columns);
 			return NULL;
 		}
@@ -1135,212 +1090,143 @@ static int32 *asc_a4sqp_projection_columns(struct A4SqpAscendLsqCtx *ctx,
 	return columns;
 }
 
-/* Check the full, unbounded objective independently of the residual view.
- * On acceptance this also supplies the final ASCEND view. */
-static real64 asc_a4sqp_continuation_gradient(void *data, const real64 *x){
+/* Certify the original objective in SQP coordinates. On acceptance this
+ * view also supplies the final ASCEND values and derivatives. */
+static real64 asc_a4sqp_lsq_gradient(void *data, const real64 *x){
 	struct A4SqpAscendLsqCtx *ctx = data;
 	struct A4SqpView *view = &ctx->sys->view;
 	if(asc_a4sqp_lsq_set_point(ctx,x) || asc_a4sqp_build_view(ctx->sys,ctx->server)
 		|| !view->obj || !view->obj_gradient || view->obj_calc_errors || view->obj_derivative_errors)
 		return INFINITY;
-	real64 norm = 0.0;
-	for(int i=0; i<view->n_var; ++i){
-		if(!isfinite(view->obj_gradient[i]))return INFINITY;
-		norm = fmax(norm,fabs(view->obj_gradient[i]));
-	}
-	return norm;
+	return a4sqp_lsq_gradient_inf(view->n_var,x,ctx->lower,ctx->upper,view->scaled_obj_gradient,NULL);
 }
 
-static int asc_a4sqp_try_continuation(struct A4SqpLsqProblem problem,
-	struct A4SqpLsqOptions options, int budget, real64 *start,
-	enum A4SqpLsqStatus *status, struct A4SqpLsqStats *stats
+static int asc_a4sqp_lsq_discover(void *data, const real64 *start, int used, int remaining,
+	struct A4SqpLsqProjection *projection
 ){
-	struct A4SqpAscendLsqCtx *ctx = problem.userdata;
-	struct A4SqpLsqProjection projection = {0};
-	if(!start || !a4sqp_lsq_stalled(*status) || stats->iterations >= budget)return 0;
+	struct A4SqpAscendLsqCtx *ctx = data;
+	(void)start;
+	(void)used;
+	(void)remaining;
 	a4sqp_report_progress(&ctx->sys->params,
 		"LM stalled. Checking for jointly affine variables. Set lsq_variable_projection='OFF' to skip this check.");
 	/* Rebuilding the system view invalidates the ordinary residual descriptors.
-	 * The solver weights and original point are owned by this adapter. */
+	 * The solver weights and original point are stored independently. */
+	unsigned long nres = ctx->lsq->nresiduals;
 	unsigned flags = SYSTEM_LSQ_ANALYSE_BUILD_VIEW | SYSTEM_LSQ_ANALYSE_BUILD_PROJECTION;
 	if(!system_analyse_lsq_objective(ctx->server,flags,NULL))return 0;
 	ctx->lsq = system_get_lsq_view(ctx->server);
-	if(!ctx->lsq || ctx->lsq->nresiduals != (unsigned long)problem.n_res)return 0;
-	int32 *cols = asc_a4sqp_projection_columns(ctx,&projection);
-	if(!cols)return 0;
-	problem.projection = &projection;
+	if(!ctx->lsq || ctx->lsq->nresiduals != nres)return 0;
+	ctx->projection_cols = asc_a4sqp_projection_columns(ctx,projection);
+	if(!ctx->projection_cols)return 0;
 	a4sqp_report_progress(&ctx->sys->params,
 		"Trying projected continuation. Set try_lsq='CONTINUATION' to request it directly.");
-	a4sqp_lsq_retry_continuation(&problem,options,budget,start,ctx->sys->x,status,stats,
-		&asc_a4sqp_continuation_gradient);
-	ASC_FREE(cols);
 	return 1;
 }
 
-static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys, int *remaining){
-	const char *mode_name;
-	const char *projection_name;
-	struct RelationLeastSquaresAnalysis analysis;
-	const struct system_lsq_view *lsq;
-	struct A4SqpAscendLsqCtx ctx;
-	struct A4SqpLsqProblem problem;
-	struct A4SqpLsqProjection projection;
-	struct A4SqpLsqOptions options;
-	struct A4SqpLsqStats stats;
-	real64 *weights = NULL;
-	int32 *projection_cols = NULL;
-	enum A4SqpLsqStatus status;
-	unsigned flags = SYSTEM_LSQ_ANALYSE_BUILD_VIEW;
-	unsigned long i;
+/* The numerical core minimises 0.5 sum(w r^2). Preserve the value and
+ * derivatives of the original ASCEND sum of squares in every mode. */
+static real64 *asc_a4sqp_lsq_weights(const struct system_lsq_view *lsq){
+	real64 *weights = ASC_NEW_ARRAY_OR_NULL(real64,lsq->nresiduals);
+	if(!weights)return NULL;
+	for(unsigned long i=0; i<lsq->nresiduals; ++i)weights[i] = 2.0*lsq->residuals[i].weight;
+	return weights;
+}
 
-	if(sys == NULL || server == NULL){
-		return -1;
+static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys, int *remaining){
+	/* The LSQ analyser sees the full server, including PRE and POST. */
+	if(sys->decomp.column || !sys->view.obj || sys->view.n_rel != 0)return -1;
+	struct A4SqpLsqSettings settings;
+	const char *rejected = a4sqp_lsq_settings(asc_a4sqp_read_option,sys,&settings);
+	if(rejected){
+		sys->status.ok = sys->status.ready_to_solve = FALSE;
+		ERROR_REPORTER_HERE(ASC_USER_ERROR,"A4SQP invalid least-squares option '%s'.",rejected);
+		return 1;
 	}
-	mode_name = SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_TRY_LSQ);
-	if(mode_name == NULL || strcmp(mode_name,"OFF") == 0){
-		return -1;
-	}
-	int automatic = strcmp(mode_name,"AUTO") == 0;
-	int continuation = strcmp(mode_name,"CONTINUATION") == 0;
-	int newton = continuation || strcmp(mode_name,"PROJECTED_NEWTON") == 0;
-	projection_name = SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_LSQ_VARIABLE_PROJECTION);
-	if(newton && (!projection_name || strcmp(projection_name,"OFF") == 0)){
+	const char *mode_name = settings.mode_name;
+	if(!strcmp(mode_name,"OFF"))return -1;
+	int newton = a4sqp_lsq_requires_projection(settings.options.mode);
+	const char *projection_name = SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_LSQ_VARIABLE_PROJECTION);
+	if(newton && (!projection_name || !strcmp(projection_name,"OFF"))){
 		a4sqp_report_progress(&sys->params,"Projected Newton modes require lsq_variable_projection='ON' or 'AUTO'. Falling back to SQP.");
 		return -1;
 	}
-	int deferred = automatic && projection_name && strcmp(projection_name,"AUTO") == 0;
-	if(!deferred && projection_name != NULL && strcmp(projection_name,"OFF") != 0){
+	int deferred = settings.automatic && projection_name && !strcmp(projection_name,"AUTO");
+	unsigned flags = SYSTEM_LSQ_ANALYSE_BUILD_VIEW;
+	if(!deferred && projection_name && strcmp(projection_name,"OFF")){
 		flags |= SYSTEM_LSQ_ANALYSE_BUILD_PROJECTION;
-	}
-	/* The LSQ analyser sees the full server, including PRE and POST. */
-	if(sys->decomp.column || sys->view.obj == NULL || sys->view.n_rel != 0){
-		return -1;
 	}
 	a4sqp_report_progress(&sys->params, (flags & SYSTEM_LSQ_ANALYSE_BUILD_PROJECTION)
 		? "Checking the objective expression for least squares and jointly affine variables. "
 		  "Set lsq_variable_projection='OFF' to skip the affine check, or try_lsq='OFF' to skip both."
 		: "Checking the objective expression for least squares. Set try_lsq='OFF' to skip this check.");
-	if(!system_analyse_lsq_objective(server,flags,&analysis)){
-		return -1;
-	}
-	lsq = system_get_lsq_view(server);
-	if(lsq == NULL || lsq->nresiduals == 0 || lsq->nresiduals > INT_MAX){
-		return -1;
-	}
-	{
-		int bounded_col = asc_a4sqp_lsq_first_bounded_col(sys);
-		if(bounded_col >= 0 && (!automatic || (flags & SYSTEM_LSQ_ANALYSE_BUILD_PROJECTION))){
-			asc_a4sqp_lsq_report_bounded_variable(sys,mode_name,bounded_col,"fallback_sqp");
-			return -1;
+	if(!system_analyse_lsq_objective(server,flags,NULL))return -1;
+	const struct system_lsq_view *lsq = system_get_lsq_view(server);
+	int32 n = sys->view.n_var;
+	if(!lsq || !lsq->nresiduals || lsq->nresiduals > INT_MAX || n <= 0)return -1;
+	/* View refreshes restore the original ASCEND limits. Keep the effective
+	 * bounds stable through projection, discovery and the final check. */
+	real64 *bounds = A4SQP_NEW_ARRAY(real64,2*(size_t)n);
+	if(!bounds)return -1;
+	a4sqp_lsq_bounds(&settings,n,sys->view.var_lower,sys->view.var_upper,bounds,bounds+n);
+	struct A4SqpAscendLsqCtx ctx = {.server=server,.sys=sys,.lsq=lsq,.lower=bounds,.upper=bounds+n};
+	if(a4sqp_lsq_requires_unbounded(&settings)){
+		int col = a4sqp_lsq_first_bound(n,ctx.lower,ctx.upper);
+		if(col >= 0){
+			asc_a4sqp_lsq_report_bounded_variable(sys,mode_name,col,"fallback_sqp");
+			goto skip_lsq;
 		}
 	}
-	if((newton || (projection_name && strcmp(projection_name,"ON") == 0)) && lsq->nprojected == 0){
+	if((newton || (projection_name && !strcmp(projection_name,"ON"))) && !lsq->nprojected){
 		ERROR_REPORTER_HERE(ASC_PROG_NOTE,
-			"A4SQP least-squares variable projection requested but no jointly affine variable block was detected."
-		);
-		return -1;
+			"A4SQP least-squares variable projection requested but no jointly affine variable block was detected.");
+		goto skip_lsq;
 	}
-	weights = ASC_NEW_ARRAY_OR_NULL(real64,lsq->nresiduals);
-	if(weights == NULL){
+	struct A4SqpLsqProjection projection = {0};
+	if(lsq->nprojected){
+		ctx.projection_cols = asc_a4sqp_projection_columns(&ctx,&projection);
+		if(!ctx.projection_cols)goto skip_lsq;
+	}
+	real64 *weights = asc_a4sqp_lsq_weights(lsq);
+	if(!weights){
+		A4SQP_FREE(bounds);
+		ASC_FREE(ctx.projection_cols);
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP could not allocate weights for %lu least-squares residuals.",lsq->nresiduals);
 		return 1;
 	}
-	for(i = 0; i < lsq->nresiduals; ++i){
-		/* Match 0.5 sum(w r^2) to the native objective for exact Newton. */
-		weights[i] = lsq->residuals[i].weight * ((newton || automatic) ? 2.0 : 1.0);
-	}
-
-	memset(&ctx,0,sizeof(ctx));
-	ctx.server = server;
-	ctx.sys = sys;
-	ctx.lsq = lsq;
-	ctx.objective_factor = (newton || automatic) ? 1.0 : 0.5;
-
-	memset(&projection,0,sizeof(projection));
-	if(lsq->nprojected > 0){
-		projection_cols = asc_a4sqp_projection_columns(&ctx,&projection);
-		if(!projection_cols){
-			ASC_FREE(weights);
-			return -1;
-		}
-	}
-
-	memset(&problem,0,sizeof(problem));
-	problem.n_var = sys->view.n_var;
-	problem.n_res = (int32)lsq->nresiduals;
-	problem.weights = weights;
-	problem.x_lower = sys->view.var_lower;
-	problem.x_upper = sys->view.var_upper;
-	problem.userdata = &ctx;
-	problem.eval_residuals = asc_a4sqp_lsq_eval_residuals;
-	problem.eval_jacobian_row = asc_a4sqp_lsq_eval_jacobian_row;
-	problem.eval_objective_hessian = asc_a4sqp_lsq_eval_objective_hessian;
-	problem.progress = SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_PROGRESS_CALLBACKS)
-		? asc_a4sqp_lsq_progress
-		: NULL;
-	problem.projection = projection.n_linear > 0 ? &projection : NULL;
-
-	memset(&options,0,sizeof(options));
-	options.mode = continuation ? A4SQP_LSQ_MODE_CONTINUATION
-		: newton ? A4SQP_LSQ_MODE_PROJECTED_NEWTON
-		: (automatic || strcmp(mode_name,"LM") == 0) ? A4SQP_LSQ_MODE_LM : A4SQP_LSQ_MODE_GAUSS;
-	options.max_backtrack = SLV_PARAM_INT(&sys->params,A4SQP_PARAM_MAX_BACKTRACK);
-	options.grad_tol = SLV_PARAM_REAL(&sys->params,A4SQP_PARAM_FEAS_TOL);
-	options.acceptable_tol = SLV_PARAM_INT(&sys->params,A4SQP_PARAM_ACCEPTABLE_ITER) > 0
-		? SLV_PARAM_REAL(&sys->params,A4SQP_PARAM_ACCEPTABLE_TOL)
-		: 0.0;
-	options.step_tol = SLV_PARAM_REAL(&sys->params,A4SQP_PARAM_STEP_TOL);
-	options.scaled_stationarity = SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_LSQ_SCALED_STATIONARITY);
-	options.linear_solver = strcmp(SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_LSQ_LINEAR_SOLVER),"NORMAL") == 0
-		? A4SQP_LSQ_LINEAR_NORMAL
-		: A4SQP_LSQ_LINEAR_DENSE_QR;
-	if(strcmp(SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_LSQ_DAMPING_UPDATE),"MINPACK") == 0){
-		options.damping_update = A4SQP_LSQ_DAMPING_MINPACK;
-	}else if(strcmp(SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_LSQ_DAMPING_UPDATE),"BOLD") == 0){
-		options.damping_update = A4SQP_LSQ_DAMPING_BOLD;
-	}else if(strcmp(SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_LSQ_DAMPING_UPDATE),"TRUST") == 0){
-		options.damping_update = A4SQP_LSQ_DAMPING_TRUST;
-	}else{
-		options.damping_update = A4SQP_LSQ_DAMPING_NIELSEN;
-	}
-	options.lambda_init = SLV_PARAM_REAL(&sys->params,A4SQP_PARAM_LSQ_LAMBDA_INIT);
-
-	struct A4SqpLsqPlan plan = a4sqp_lsq_plan(&problem,
-		SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_HESS_MODE),automatic,
-		deferred && options.linear_solver == A4SQP_LSQ_LINEAR_DENSE_QR,
-		*remaining,SLV_PARAM_INT(&sys->params,A4SQP_PARAM_LSQ_MAX_ITER));
-	options.max_iter = plan.first_limit;
-	real64 *start = NULL;
-	if(plan.discover){
-		start = ASC_NEW_ARRAY_OR_NULL(real64,problem.n_var);
-		if(start)memcpy(start,sys->x,sizeof(*start)*(size_t)problem.n_var);
-	}
-	memset(&stats,0,sizeof(stats));
-	status = a4sqp_lsq_solve(&problem,&options,sys->x,&stats);
-	int retried = asc_a4sqp_try_continuation(problem,options,plan.budget,start,&status,&stats);
-	if(retried)*remaining -= stats.iterations;
-	ASC_FREE(start);
+	struct A4SqpLsqProblem problem = {
+		.n_var = n, .n_res = (int32)lsq->nresiduals, .weights = weights,
+		.x_scale = sys->view.var_scale,
+		.x_lower = ctx.lower, .x_upper = ctx.upper, .userdata = &ctx,
+		.eval_residuals = asc_a4sqp_lsq_eval_residuals,
+		.eval_jacobian_row = asc_a4sqp_lsq_eval_jacobian_row,
+		.eval_objective_hessian = asc_a4sqp_lsq_eval_objective_hessian,
+		.progress = SLV_PARAM_BOOL(&sys->params,A4SQP_PARAM_PROGRESS_CALLBACKS) ? asc_a4sqp_lsq_progress : NULL,
+		.projection = projection.n_linear ? &projection : NULL
+	};
+	struct A4SqpLsqResult result;
+	enum A4SqpLsqOutcome outcome = a4sqp_lsq_presolve(&problem,&settings,sys->x,
+		deferred ? asc_a4sqp_lsq_discover : NULL,asc_a4sqp_lsq_gradient,&result);
+	A4SQP_FREE(bounds);
 	ASC_FREE(weights);
-	ASC_FREE(projection_cols);
-	if(status == A4SQP_LSQ_SOLVED
-		&& options.acceptable_tol > options.grad_tol
-		&& stats.grad_inf > options.grad_tol
-		&& stats.grad_inf <= options.acceptable_tol
-	){
+	ASC_FREE(ctx.projection_cols);
+	if(outcome == A4SQP_LSQ_DISCOVERY_ERROR){
+		sys->status.ok = FALSE;
+		sys->status.calc_ok = FALSE;
+		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP could not restore the model after least-squares analysis.");
+		return 1;
+	}
+	*remaining = result.remaining;
+	const struct A4SqpLsqStats stats = result.stats;
+	if(result.affine_fallback)a4sqp_report_progress(&sys->params,
+		"Initial projected fit failed. Retrying least squares without projection.");
+	if(outcome == A4SQP_LSQ_ACCEPTABLE){
 		char message[256];
-		snprintf(
-			message,
-			sizeof(message),
-			"lsq_status=%s grad=%g strict_tol=%g acceptable_tol=%g step=%g",
-			(continuation || retried) ? "acceptable_gradient" : "acceptable_stalled",
-			stats.grad_inf,
-			options.grad_tol,
-			options.acceptable_tol,
-			stats.step_norm
-		);
+		snprintf(message,sizeof(message),"lsq_status=acceptable_gradient grad=%g strict_tol=%g acceptable_tol=%g step=%g",
+			stats.grad_inf,settings.options.grad_tol,settings.options.acceptable_tol,stats.step_norm);
 		a4sqp_report_progress(&sys->params,message);
 	}
-	if(!(retried && status == A4SQP_LSQ_SOLVED)
+	if(!result.gradient_checked
 		&& (a4sqp_x_push_to_ascend(sys,sys->x) || asc_a4sqp_build_view(sys,server))){
 		sys->status.ok = FALSE;
 		sys->status.calc_ok = FALSE;
@@ -1354,7 +1240,7 @@ static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys,
 	sys->last_dual_infeasibility = stats.grad_inf;
 	sys->last_step_norm = stats.step_norm;
 	sys->last_regularization_size = stats.lambda;
-	if(status == A4SQP_LSQ_SOLVED){
+	if(outcome == A4SQP_LSQ_STRICT || outcome == A4SQP_LSQ_ACCEPTABLE){
 		if(asc_a4sqp_check_evaluations(sys,"returned point")) return 1;
 		sys->status.converged = TRUE;
 		sys->status.diverged = FALSE;
@@ -1363,23 +1249,29 @@ static int asc_a4sqp_try_lsq_solve(slv_system_t server, struct A4SqpSystem *sys,
 		asc_a4sqp_report_view(sys);
 		return 0;
 	}
-	if(*remaining <= 0){
+	if(outcome == A4SQP_LSQ_LIMIT){
 		sys->status.iteration_limit_exceeded = TRUE;
 		sys->status.ready_to_solve = FALSE;
 		sys->status.converged = FALSE;
 		return 0;
 	}
 	const char *reason;
-	switch(status){
+	switch(result.status){
 	case A4SQP_LSQ_MAX_ITER:
-		reason = stats.iterations >= options.max_iter ? "iteration limit reached" : "progress stalled";
+		reason = stats.iterations >= result.plan.first_limit ? "iteration limit reached" : "progress stalled";
 		break;
 	case A4SQP_LSQ_LINEAR_ERROR: reason = "linear step failed"; break;
+	case A4SQP_LSQ_GRADIENT_REJECTED: reason = "original objective gradient exceeds tolerance"; break;
+	case A4SQP_LSQ_BOUND_VIOLATION: reason = "returned point violates a variable bound"; break;
 	case A4SQP_LSQ_EVAL_ERROR: reason = "model evaluation failed"; break;
 	default: reason = "invalid least-squares setup or unavailable workspace"; break;
 	}
-	ERROR_REPORTER_NOLINE(ASC_USER_NOTE,"A4SQP least squares (%s) stopped after %d iterations (%s). Continuing with SQP from the returned point.",
-		mode_name,stats.iterations,reason);
+	ERROR_REPORTER_NOLINE(ASC_USER_NOTE,"A4SQP least squares (%s) stopped after %d iteration%s (%s). Continuing with SQP from the %s point.",
+		mode_name,stats.iterations,stats.iterations == 1 ? "" : "s",reason,result.handoff_improved ? "improved" : "original");
+	return -1;
+
+skip_lsq:
+	A4SQP_FREE(bounds);
 	return -1;
 }
 
@@ -1614,9 +1506,8 @@ static A4SqpProblem asc_a4sqp_recover_fit(struct A4SqpAscendProblemCtx *ctx, con
 		|| !system_analyse_lsq_objective(ctx->server,SYSTEM_LSQ_ANALYSE_BUILD_VIEW,&analysis))return NULL;
 	const struct system_lsq_view *lsq = system_get_lsq_view(ctx->server);
 	if(!lsq || !lsq->nresiduals || lsq->nresiduals > A4SQP_RECOVERY_MAX_RESIDUALS)return NULL;
-	double *weights = ASC_NEW_ARRAY_OR_NULL(double,lsq->nresiduals);
+	double *weights = asc_a4sqp_lsq_weights(lsq);
 	if(!weights)return NULL;
-	for(unsigned long i=0; i<lsq->nresiduals; ++i)weights[i] = 2.0*lsq->residuals[i].weight;
 	struct A4SqpFit fit = {(int)lsq->nresiduals,weights,&asc_a4sqp_fit_jacobian,0};
 	a4sqp_report_progress(&sys->params,
 		"Trying constrained Gauss-Newton with model scales. Set try_lsq='OFF' to skip this retry.");
@@ -1644,6 +1535,7 @@ static int a4sqp_solve_partition(slv_system_t server, struct A4SqpSystem *sys, i
 	ctx.sys = sys;
 	sys->hessian_nnz = sys->hessian_colors = sys->colored_evaluations = 0;
 
+	if(A4SQP_PARAM_CORE_BASE + GetA4SqpOptionCount() != A4SQP_PARAM_COUNT)return 1;
 	int remaining = SLV_PARAM_INT(&sys->params,A4SQP_PARAM_MAX_ITER);
 	{
 		int lsq_status = asc_a4sqp_try_lsq_solve(server,sys,&remaining);
@@ -1718,7 +1610,7 @@ static int a4sqp_solve_partition(slv_system_t server, struct A4SqpSystem *sys, i
 		goto setup_failed;
 	}
 	ctx.problem = problem;
-	if(asc_a4sqp_set_core_options(problem,sys) || !AddA4SqpIntOption(problem,"max_iter",remaining)){
+	if(asc_a4sqp_set_core_options(problem,sys,remaining)){
 		sys->status.ok = FALSE;
 		sys->status.ready_to_solve = FALSE;
 		ERROR_REPORTER_HERE(ASC_PROG_ERR,"A4SQP could not apply the solver options.");
