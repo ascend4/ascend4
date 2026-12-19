@@ -45,6 +45,8 @@ ASC_DLLSPEC int system_analyse_lsq_objective(
  *  If flags includes SYSTEM_LSQ_ANALYSE_BUILD_VIEW, a retained view is stored
  *  on sys and can be retrieved using system_get_lsq_view(). Without that flag,
  *  the function only classifies the objective and fills analysis when non-NULL.
+ *  Only free variables are candidates for projection. Rebuild the projection
+ *  after changing which variables are fixed.
  */
 
 ASC_DLLSPEC const struct system_lsq_view *system_get_lsq_view(slv_system_t sys);
@@ -80,6 +82,7 @@ ASC_DLLSPEC int system_lsq_eval_jacobian_row(
 );
 /**<
  *  Evaluate one sparse residual-Jacobian row by zero-based residual index.
+ *  Fixed variables contribute to residual values and are omitted from the row.
  *
  *  columns[k] is var_sindex(var), suitable for solver-column use. values[k]
  *  is d r_i / d x_columns[k]. If capacity is zero, only nnz is reported.

@@ -2756,6 +2756,9 @@ static void test_a4sqp_blackbox_modes(void){
 	struct A4SqpSystem *a4 = slv_get_client_token(sys);
 	slv_parameters_t p;
 	slv_get_parameters(sys,&p);
+	/* Exercise SQP Hessian selection even when excluding calc leaves a
+	 * recognised fit with two fixed inputs. */
+	CU_ASSERT_EQUAL_FATAL(slv_param_char_choose(&p,"try_lsq","OFF"),0);
 	enum {FALLBACK, EXACT, REJECT};
 	const struct {
 		const char *method, *mode;
@@ -4608,6 +4611,11 @@ static void test_a4sqp_lsq_small_residual(void){
 		"lsq_small_residual","sim_lsq_small_residual"),0);
 }
 
+static void test_a4sqp_lsq_fixed_input(void){
+	CU_ASSERT_EQUAL(a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c",
+		"lsq_fixed_input","sim_lsq_fixed_input"),0);
+}
+
 static void test_a4sqp_lsq_projected_solve(void){
 	CU_ASSERT_EQUAL(
 		a4sqp_run_model_self_test("test/a4sqp/lsq_basic.a4c","lsq_projected_rational","sim_lsq_projected"),
@@ -4799,6 +4807,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_lsq_basic_solve) \
 	T(a4sqp_lsq_dense_qr_solve) \
 	T(a4sqp_lsq_small_residual) \
+	T(a4sqp_lsq_fixed_input) \
 	T(a4sqp_lsq_workspace_dimensions) \
 	T(a4sqp_lsq_workspace_retries) \
 	T(a4sqp_lsq_normal_pivots) \

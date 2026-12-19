@@ -62,6 +62,25 @@ METHOD self_test;
 END self_test;
 END lsq_small_residual;
 
+(* A measured input contributes to the residual but is not a fit variable. *)
+MODEL lsq_fixed_input;
+	x, p IS_A solver_var;
+	obj: MINIMIZE (x^2 - p)^2;
+METHODS
+METHOD on_load;
+	FIX p;
+	p := 4;
+	x := 0.7;
+	SOLVER A4SQP;
+	OPTION max_iter 1;
+	OPTION lsq_max_iter 30;
+END on_load;
+METHOD self_test;
+	ASSERT p = 4;
+	ASSERT abs(x-2) < 1e-7;
+END self_test;
+END lsq_fixed_input;
+
 MODEL lsq_projected_rational;
 	a, b, c, d IS_A solver_var;
 	t[1..8], y[1..8] IS_A real_constant;
