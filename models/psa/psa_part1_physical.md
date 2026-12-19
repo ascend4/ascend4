@@ -28,6 +28,11 @@ duplicating their equations. The [comparison script](psa_part1_physical.py)
 also runs the unchanged [literal-equation audit](psa_part1_cycle.md).
 No licence is required: these equation systems solve with QRSlv.
 
+The [A4SQP pressure study](../../solvers/a4sqp/benchmarks/README.md#native-pressure-swing-adsorption)
+releases the high pressure in the adiabatic full-LRC case. It compares
+maximising H₂ recovery with finding the lowest pressure that achieves
+90% recovery. Both designs retain the Part I geometry and feed.
+
 Sources: Smith & Westerberg, *The optimal design of pressure swing
 adsorption systems* (1991), [DOI](https://doi.org/10.1016/0009-2509(91)85001-E),
 local `~/Downloads/1-s2.0-000925099185001E-main.pdf`; Cen & Yang (1986),

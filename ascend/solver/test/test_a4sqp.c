@@ -2027,6 +2027,14 @@ static void test_a4sqp_phase_flash(void){
 	CU_ASSERT_EQUAL(a4sqp_run_model(file,"a4sqp_cool_bfgs","cool_bfgs",0),0);
 }
 
+static void test_a4sqp_psa(void){
+	const char *file = "test/a4sqp/psa.a4c";
+	int result = a4sqp_run_model(file,"a4sqp_psa_recovery","psa_recovery",1);
+	if(result < 0)CU_SKIP("A4SQP and QRSlv required for the PSA cycle");
+	CU_ASSERT_EQUAL(result,0);
+	CU_ASSERT_EQUAL(a4sqp_run_model(file,"a4sqp_psa_pressure","psa_pressure",1),0);
+}
+
 static void test_a4sqp_second_order_correction(void){
 	const char *lib = A4SQP_CORE_LIBRARY;
 	if(Asc_DynamicLoad(lib,NULL) != 0){
@@ -4768,6 +4776,7 @@ static void test_a4sqp_cont6_qq_solve_skipped(void){
 	T(a4sqp_phase_slack) \
 	T(a4sqp_product_corner) \
 	T(a4sqp_phase_flash) \
+	T(a4sqp_psa) \
 	T(a4sqp_second_order_correction) \
 	T(a4sqp_post) \
 	T(a4sqp_expand) \

@@ -586,3 +586,107 @@ also produce the `Tt` messages described above.
 ./a4 cutest -- --list-failures solver_a4sqp.a4sqp_phase_slack \
     solver_a4sqp.a4sqp_product_corner solver_a4sqp.a4sqp_phase_flash
 ```
+
+## Native pressure swing adsorption
+
+[psa.a4c](../../../models/test/a4sqp/psa.a4c) varies the high pressure in
+the [physical PSA cycle](../../../models/psa/psa_part1_physical.md).
+It uses the adiabatic zero-equalisation case with the nonlinear purge
+closure. QRSlv first closes the cycle at 225 psia, giving 88.4677% H₂
+recovery. The bed geometry, 31.1 mol/s feed (95% H₂) and 15 psia low
+pressure stay fixed. The illustrative 150–625 psia range brackets a
+recovery maximum while keeping the purge sweep positive. It is a study
+range, with no assessment of equipment pressure ratings.
+
+* **Maximise recovery.** The maximum is about **91.13567% at 591.56 psia**,
+  giving 26.9260 mol/s net H₂. The peak is flat. The pressures returned
+  by A4SQP differ by less than 0.02 psi from the QRSlv reference, with
+  recovery fractions agreeing within 3 × 10⁻¹¹.
+* **Minimise pressure.** Use the reported 90% recovery as a lower bound
+  on the calculated recovery. The first crossing is **309.07682 psia**
+  with 26.5905 mol/s net H₂. The target is a design requirement here,
+  independent of the recovery implied by the published flow table.
+
+Both cases use the original component and energy balances. The cycle
+assumes pure H₂ product and complete regeneration. The period accounts
+for throughput. Scheduling, compression costs and equipment economics
+are outside this comparison.
+
+### Reproducing the pressure study
+
+From a built tree with ascpy, QRSlv, A4SQP and HiGHS, run
+
+```sh
+./a4 script solvers/a4sqp/benchmarks/psa.py
+./a4 script solvers/a4sqp/benchmarks/psa.py --reference
+./a4 script solvers/a4sqp/benchmarks/psa.py --case pressure --decomp EXPAND --progress
+./a4 run models/test/a4sqp/psa.a4c -m a4sqp_psa_recovery -r self_test -p PH recovery Fproduct
+./a4 run models/test/a4sqp/psa.a4c -m a4sqp_psa_pressure -r self_test -p PH recovery Fproduct
+./a4 cutest -- --list-failures solver_a4sqp.a4sqp_psa
+./a4 pytest -q models/psa/test/test_psa_part1_physical.py
+```
+
+The [driver](psa.py) runs both designs in all five modes by default.
+It samples the original square model at 25 psi intervals with QRSlv,
+refines the sampled peak and solves for pressure at fixed recovery on
+the rising branch. It then replays every returned pressure in that model.
+The Python regression also checks the designs by independent scalar
+cycle marching and samples either side of the maximum.
+
+### Effect of the partition
+
+The native examples select `EXPAND` locally and enable second-order
+correction. Both use nominal values of 2 MPa for high-side pressures,
+1500 mol for the large feed and product amounts and 20 J/(mol K) for
+blowdown gas heat capacity. The recovery case allows eight correction
+iterations. The pressure case sets both feasibility and step tolerances
+to 10⁻⁹. Each mode starts from a fresh simulation.
+These are median CPU times from five local runs with one
+BLAS thread. They include A4SQP presolve, progress reporting, retries
+and POST checks. Initialisation and QRSlv reference solves are excluded.
+
+| Design | Mode | PRE | Final OPT vars × equations | POST | Iterations | CPU (s) |
+|---|---|---:|---:|---:|---:|---:|
+| Recovery | OFF | 0 | 94 × 93 | 0 | 11 | 0.319 |
+| | PRE | 13 | 81 × 80 | 0 | 11 | 0.280 |
+| | QUICK | 13 | 81 × 80 | 0 | 11 | 0.281 |
+| | CHECK | 13 | 60 × 59 | 21 | 17 | 0.338 |
+| | EXPAND | 13 | 60 × 59 | 21 | 17 | 0.338 |
+| Pressure | OFF | 0 | 94 × 93 | 0 | 11 | 0.123 |
+| | PRE | 13 | 81 × 80 | 0 | 11 | 0.105 |
+| | QUICK | 13 | 81 × 80 | 0 | 11 | 0.105 |
+| | CHECK | 13 | 1 × 0 | 80 | 1, rejected | 0.002 |
+| | EXPAND | 13 | 60 × 59 | 21 | 1 + 16 | 0.122 |
+
+PRE removes 13 equations including the carbon mass, bed heat capacity
+and adiabatic heat specifications. QUICK keeps the remaining bounded
+outputs in OPT. For maximum recovery, CHECK and EXPAND defer another
+21 equations, including product flow, period, exhaust composition and
+heat accounting. The smaller OPT system took six extra iterations.
+
+For minimum pressure, CHECK and EXPAND initially see only the pressure
+variable. At 150 psia the deferred cycle gives **85.2375%** recovery.
+CHECK correctly rejects this point and restores the old outputs.
+The driver verifies this rejection, labels the row `post_rejected` and
+leaves the A4SQP product and recovery fields blank. The `qr_recovery`
+column shows the independent result at 150 psia.
+
+EXPAND promotes the violated recovery bound and its dependencies in
+one retry. That brings **59 variables and 59 equations** back into OPT
+and leaves the same 21 outputs deferred as in the recovery design.
+PRE and QUICK were about 12–14% faster than OFF on these two designs.
+EXPAND recovered the active bound automatically, with total CPU time
+close to OFF in the pressure case.
+
+### Two numerical checks from the PSA study
+
+* Converting a scaled step back to model units could round the recovery
+  to 0.8999999999999998 at its 0.9 lower bound. The line search now
+  snaps such a trial to the bound before calling the model.
+  The POST check still tests the actual bound.
+* Near the flat maximum, a failed line search could repeatedly return
+  the same feasible point with a stationarity error above tolerance.
+  If the next search fails to move again, A4SQP reduces the trust radius.
+  This leaves the first zero step available for testing convergence and
+  refining complementarity rows. With this change, 150 consecutive
+  recovery solves on the same simulation converged in 17–27 iterations.
