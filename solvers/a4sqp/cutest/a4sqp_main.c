@@ -366,6 +366,14 @@ static double a4sqp_cutest_parse_env_double(const char *value, double fallback){
 	return parsed;
 }
 
+static double a4sqp_cutest_option_number(char *keyword){
+	struct A4SqpOptionInfo info;
+	char name[128];
+	if(!GetA4SqpOptionInfoByName(keyword,&info))return NAN;
+	const char *value = a4sqp_cutest_env_for_option(&info,name,sizeof(name));
+	return a4sqp_cutest_parse_env_double(value,info.default_number);
+}
+
 static A4SqpBool a4sqp_cutest_apply_core_options(A4SqpProblem problem){
 	A4SqpIndex i;
 	A4SqpIndex count;
@@ -874,11 +882,11 @@ static int a4sqp_cutest_try_lsq(
 		: strcmp(mode_name,"GAUSS") == 0 ? A4SQP_LSQ_MODE_GAUSS : A4SQP_LSQ_MODE_LM;
 	sqp_max_iter = a4sqp_cutest_env_int("A4SQP_MAX_ITER",200);
 	options.max_backtrack = a4sqp_cutest_env_int("A4SQP_MAX_BACKTRACK",20);
-	options.grad_tol = a4sqp_cutest_env_double("A4SQP_TOL",1e-7);
+	options.grad_tol = a4sqp_cutest_option_number("feas_tol");
 	options.acceptable_tol = a4sqp_cutest_env_int("A4SQP_ACCEPTABLE_ITER",0) > 0
-		? a4sqp_cutest_env_double("A4SQP_ACCEPTABLE_TOL",1e-5)
+		? a4sqp_cutest_option_number("acceptable_tol")
 		: 0.0;
-	options.step_tol = a4sqp_cutest_env_double("A4SQP_STEP_TOL",1e-8);
+	options.step_tol = a4sqp_cutest_option_number("step_tol");
 	options.linear_solver =
 		linear_solver_name != NULL && strcmp(linear_solver_name,"NORMAL") == 0
 		? A4SQP_LSQ_LINEAR_NORMAL
@@ -912,13 +920,11 @@ static int a4sqp_cutest_try_lsq(
 			return A4SQP_CUTEST_RESET_FAILED;
 		}
 	}
-	int acceptable = 0;
 	if(projection.n_linear && lsq_status == A4SQP_LSQ_SOLVED){
 		/* Check every original variable before reporting reduced-space success. */
 		double norm = ctx->auto_cont_attempted ? lsq_stats.grad_inf
 			: a4sqp_cutest_checked_gradient(ctx,x,x_l,x_u);
 		lsq_stats.grad_inf = norm;
-		acceptable = norm > options.grad_tol;
 		if(!isfinite(norm) || norm > fmax(options.grad_tol,options.acceptable_tol)){
 			lsq_status = A4SQP_LSQ_LINEAR_ERROR;
 		}
@@ -942,7 +948,8 @@ static int a4sqp_cutest_try_lsq(
 		}
 	}
 	if(lsq_status == A4SQP_LSQ_SOLVED){
-		*solve_status = acceptable ? A4SqpSolvedToAcceptableLevel : A4SqpSolveSucceeded;
+		*solve_status = lsq_stats.grad_inf > options.grad_tol
+			? A4SqpSolvedToAcceptableLevel : A4SqpSolveSucceeded;
 		FREE(x_backup);
 		return 0;
 	}

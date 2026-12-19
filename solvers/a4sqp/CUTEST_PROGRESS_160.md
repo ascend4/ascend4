@@ -2,6 +2,8 @@
 
 A4SQP verifies **150/160 with the exact objective Hessian**, **148/160 with the exact Lagrangian Hessian** and **132/160 with Lagrangian BFGS**. The exact-objective profile now covers all 150 problems verified by any of the three profiles. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
 
+The CUTEst driver now reports acceptable success for BA-L1LS, CERI651ALS, ENSOLS and GAUSS1LS in all three profiles. Their least-squares gradients lie between the strict tolerance of 10⁻⁷ and the relaxed tolerance of 10⁻⁵. All 12 changes correct the reported status. The returned points and verified sets are unchanged.
+
 The [complementarity checks](benchmarks/README.md#phase-disappearance) preserved the verified sets in a replay of all 480 A4SQP runs against `84013e28`. DEMBO7 moved from strict to acceptable success in all three profiles. DIPIGRI did so with the objective Hessian alone. In that profile ELATTAR now reaches the iteration limit instead of reporting an unverified success. Both exact profiles still time out on DMN37143LS.
 
 At `4ec9d041` the sets of classified and verified passes were unchanged in all three profiles. Six cells reflect the earlier change in `162e60c1` to return a better point after unsuccessful retries. In both Lagrangian profiles, ERRINBAR now reports an iteration limit with a stationarity residual above tolerance. SPANHYD with Lagrangian BFGS now reports a line-search failure. The `P` markers for AVION2, DNIEPER and ERRINBAR reflect polishing in the returned attempt. [How A4SQP selects a point](TERMINATION_DIAGNOSTICS.md#returning-an-earlier-point-after-unsuccessful-retries)
@@ -76,7 +78,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 
 | Problem | Cat | Class | n | m | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [BA-L1LS](https://github.com/ralna/SIF/blob/master/BA-L1LS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🔴16 | 🟢1 |
+| [BA-L1LS](https://github.com/ralna/SIF/blob/master/BA-L1LS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟢2L | 🟢2L | 🟢2L | 🟢1 | 🟢1 | 🔴16 | 🟢1 |
 | [BA-L1SPLS](https://github.com/ralna/SIF/blob/master/BA-L1SPLS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🔴16 | 🟢1 |
 | [BARD](https://github.com/ralna/SIF/blob/master/BARD.SIF) | SU | SUR2-AN-3-0 | 3 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [BEALE](https://github.com/ralna/SIF/blob/master/BEALE.SIF) | SU | SUR2-AN-2-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
@@ -86,7 +88,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | [BOXBODLS](https://github.com/ralna/SIF/blob/master/BOXBODLS.SIF) | SU | SUR2-MN-2-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [BROWNBS](https://github.com/ralna/SIF/blob/master/BROWNBS.SIF) [(a4c)](../../models/test/a4sqp/brownbs.a4c) | SU | SUR2-AN-2-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
 | [BROWNDEN](https://github.com/ralna/SIF/blob/master/BROWNDEN.SIF) [(a4c)](../../models/test/a4sqp/brownden.a4c) | SU | SUR2-AN-4-0 | 4 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
-| [CERI651ALS](https://github.com/ralna/SIF/blob/master/CERI651ALS.SIF) [(a4c)](../../models/test/a4sqp/ceri651als.a4c) | SU | SUR2-MN-7-0 | 7 | 0 | 🟢1L | 🟢1L | 🟢1L | 🔴15 | 🟠3 | 🟠6 | 🔴7 |
+| [CERI651ALS](https://github.com/ralna/SIF/blob/master/CERI651ALS.SIF) [(a4c)](../../models/test/a4sqp/ceri651als.a4c) | SU | SUR2-MN-7-0 | 7 | 0 | 🟢2L | 🟢2L | 🟢2L | 🔴15 | 🟠3 | 🟠6 | 🔴7 |
 | [CERI651BLS](https://github.com/ralna/SIF/blob/master/CERI651BLS.SIF) | SU | SUR2-MN-7-0 | 7 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟠3 | 🟠6 | 🔴7 |
 | [CERI651CLS](https://github.com/ralna/SIF/blob/master/CERI651CLS.SIF) | SU | SUR2-MN-7-0 | 7 | 0 | 🟢1L | 🟢1L | 🟢1L | 🔴15 | 🟢1 | 🟠6 | 🔴7 |
 | [CERI651DLS](https://github.com/ralna/SIF/blob/master/CERI651DLS.SIF) | SU | SUR2-MN-7-0 | 7 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟠6 | 🔴7 |
@@ -118,11 +120,11 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | [EGGCRATE](https://github.com/ralna/SIF/blob/master/EGGCRATE.SIF) | SU | SUR2-MN-4-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
 | [ELATVIDU](https://github.com/ralna/SIF/blob/master/ELATVIDU.SIF) | SU | SUR2-MN-2-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
 | [ENGVAL2](https://github.com/ralna/SIF/blob/master/ENGVAL2.SIF) | SU | SUR2-AN-3-0 | 3 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [ENSOLS](https://github.com/ralna/SIF/blob/master/ENSOLS.SIF) | SU | SUR2-MN-9-0 | 9 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
+| [ENSOLS](https://github.com/ralna/SIF/blob/master/ENSOLS.SIF) | SU | SUR2-MN-9-0 | 9 | 0 | 🟢2L | 🟢2L | 🟢2L | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
 | [EXP2](https://github.com/ralna/SIF/blob/master/EXP2.SIF) | SU | SUR2-MN-2-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [EXPFIT](https://github.com/ralna/SIF/blob/master/EXPFIT.SIF) | SU | SUR2-AN-2-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [FBRAIN3LS](https://github.com/ralna/SIF/blob/master/FBRAIN3LS.SIF) | SU | SUR2-AN-6-0 | 6 | 0 | 🔴7 | 🔴7 | 🔴7 | 🟠3 | 🟠3 | 🔴16 | 🔴7 |
-| [GAUSS1LS](https://github.com/ralna/SIF/blob/master/GAUSS1LS.SIF) | SU | SUR2-MN-8-0 | 8 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟠3 | 🟢1 | 🟠6 | 🟢1 |
+| [GAUSS1LS](https://github.com/ralna/SIF/blob/master/GAUSS1LS.SIF) | SU | SUR2-MN-8-0 | 8 | 0 | 🟢2L | 🟢2L | 🟢2L | 🟠3 | 🟢1 | 🟠6 | 🟢1 |
 | [GAUSS2LS](https://github.com/ralna/SIF/blob/master/GAUSS2LS.SIF) | SU | SUR2-MN-8-0 | 8 | 0 | 🔴9 | 🟢1 | 🟢1 | 🔴15 | 🟢1 | 🟠6 | 🟢1 |
 | [GAUSS3LS](https://github.com/ralna/SIF/blob/master/GAUSS3LS.SIF) | SU | SUR2-MN-8-0 | 8 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
 | [GAUSSIAN](https://github.com/ralna/SIF/blob/master/GAUSSIAN.SIF) | SU | SUR2-AN-3-0 | 3 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
