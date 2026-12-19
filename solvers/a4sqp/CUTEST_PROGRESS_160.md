@@ -2,7 +2,11 @@
 
 A4SQP verifies **150/160 with the exact objective Hessian**, **148/160 with the exact Lagrangian Hessian** and **132/160 with Lagrangian BFGS**. The exact-objective profile now covers all 150 problems verified by any of the three profiles. [Jump to the traffic-light matrix](#problem-outcomes) · [Historical profiles](CUTEST_PROFILE_MATRIX_160.md#profile-summary)
 
-The CUTEst driver now reports acceptable success for BA-L1LS, CERI651ALS, ENSOLS and GAUSS1LS in all three profiles. Their least-squares gradients lie between the strict tolerance of 10⁻⁷ and the relaxed tolerance of 10⁻⁵. All 12 changes correct the reported status. The returned points and verified sets are unchanged.
+The [shared least-squares pre-solve](../../A4SQP.md#least-squares-policy) now finishes AIRCRFTB, BIGGS3, BIGGS5, DECONVB, DEVGLA2B and FBRAIN2LS without an SQP handoff in all three profiles. The study uses `try_lsq=AUTO` to include bounded fits. BIGGS5 takes 16 LM steps, down from 200 plus the SQP solve. DEVGLA2B takes 85 LM steps, up from 36 plus six SQP steps in the exact profiles.
+
+All six fits used less solver CPU time in local paired runs against the first unified pre-solve. For DEVGLA2B with the exact objective Hessian, the median fell from 4.43 ms to 0.55 ms despite the extra iterations. Across these six fits the sum of medians fell from 200 ms to 11 ms in that profile. Each comparison alternated builds, discarded one warm-up per build and used 11 measurements of `cutest_solve_time` per build, excluding setup. These timings cover only the six changed handoffs.
+
+Ten of the 480 runs moved from acceptable to strict success. The verified sets are unchanged. BA-L1LS takes one more LM step and reaches the strict tolerance of 10⁻⁷. CERI651ALS, ENSOLS and GAUSS1LS still finish between 10⁻⁷ and 10⁻⁵ in all three profiles. Both exact runs of DMN37143LS exceeded the 30-second limit. With extra time they reproduced the previous iteration-limited points. The matrix retains the timeouts.
 
 The [complementarity checks](benchmarks/README.md#phase-disappearance) preserved the verified sets in a replay of all 480 A4SQP runs against `84013e28`. DEMBO7 moved from strict to acceptable success in all three profiles. DIPIGRI did so with the objective Hessian alone. In that profile ELATTAR now reaches the iteration limit instead of reporting an unverified success. Both exact profiles still time out on DMN37143LS.
 
@@ -43,7 +47,7 @@ CANTILVR passes in all three displayed profiles. Lagrangian BFGS and the exact L
 
 All three A4SQP profiles now pass WATER. Both exact profiles solve all five ON network problems, and Lagrangian BFGS solves three. The two exact profiles also verify six of the eight DIAMON/DMN names in SU, representing four distinct diffraction fits. [WATER feasibility restart](CUTEST_NETWORK_CONSTRAINTS.md#water-feasibility-restart) · [SPANHYD convergence](CUTEST_NETWORK_CONSTRAINTS.md#spanhyd-terminal-newton-step) · [Diffraction results](CUTEST_DIAMON.md#blind-cutest-fallback-and-memory-limits)
 
-All three A4SQP profiles verify BROWNDEN and DJTL. Both exact profiles also gain CHWIRUT1LS and GAUSS2LS. BFGS gains ALLINIT and DEVGLA2B with the bounded gradient fallback. [BROWNDEN line-search study](CUTEST_ZERO_STEP.md#brownden-at-objective-roundoff)
+All three A4SQP profiles verify BROWNDEN and DJTL. Both exact profiles also gain CHWIRUT1LS and GAUSS2LS. BFGS gains ALLINIT with the bounded gradient fallback. [BROWNDEN line-search study](CUTEST_ZERO_STEP.md#brownden-at-objective-roundoff)
 
 AIRPORT now verifies in all three profiles. Its infeasible start has zero objective gradient. An initial feasibility step lets BFGS reach the optimum and halves the iterations required with exact Lagrangian curvature. [AIRPORT study and native model](CUTEST_AIRPORT.md)
 
@@ -78,7 +82,7 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 
 | Problem | Cat | Class | n | m | A4SQP Lag BFGS | A4SQP exact obj | A4SQP exact Lagr | IPOPT L-BFGS | IPOPT exact | SLSQP | CONOPT |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [BA-L1LS](https://github.com/ralna/SIF/blob/master/BA-L1LS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟢2L | 🟢2L | 🟢2L | 🟢1 | 🟢1 | 🔴16 | 🟢1 |
+| [BA-L1LS](https://github.com/ralna/SIF/blob/master/BA-L1LS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🔴16 | 🟢1 |
 | [BA-L1SPLS](https://github.com/ralna/SIF/blob/master/BA-L1SPLS.SIF) | SU | SUR2-MN-57-0 | 57 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🔴16 | 🟢1 |
 | [BARD](https://github.com/ralna/SIF/blob/master/BARD.SIF) | SU | SUR2-AN-3-0 | 3 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [BEALE](https://github.com/ralna/SIF/blob/master/BEALE.SIF) | SU | SUR2-AN-2-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
@@ -135,20 +139,20 @@ AIRPORT now verifies in all three profiles. Its infeasible start has zero object
 | [CLIFF](https://github.com/ralna/SIF/blob/master/CLIFF.SIF) | OU | OUR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢2 | 🟢1 | 🟠6 | 🟢1 |
 | [DENSCHNA](https://github.com/ralna/SIF/blob/master/DENSCHNA.SIF) | OU | OUR2-AN-2-0 | 2 | 0 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [DJTL](https://github.com/ralna/SIF/blob/master/DJTL.SIF) | OU | OUR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟠3 | 🔴16 | 🔴7 |
-| [AIRCRFTB](https://github.com/ralna/SIF/blob/master/AIRCRFTB.SIF) | SX | SXR2-RN-8-0 | 8 | 0 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [BIGGS3](https://github.com/ralna/SIF/blob/master/BIGGS3.SIF) | SX | SXR2-AN-6-0 | 6 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [BIGGS5](https://github.com/ralna/SIF/blob/master/BIGGS5.SIF) | SX | SXR2-AN-6-0 | 6 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [AIRCRFTB](https://github.com/ralna/SIF/blob/master/AIRCRFTB.SIF) | SX | SXR2-RN-8-0 | 8 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [BIGGS3](https://github.com/ralna/SIF/blob/master/BIGGS3.SIF) | SX | SXR2-AN-6-0 | 6 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
+| [BIGGS5](https://github.com/ralna/SIF/blob/master/BIGGS5.SIF) | SX | SXR2-AN-6-0 | 6 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [BOX2](https://github.com/ralna/SIF/blob/master/BOX2.SIF) | SX | SXR2-AN-3-0 | 3 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [DECONVU](https://github.com/ralna/SIF/blob/master/DECONVU.SIF) | SX | SXR2-MN-61-0 | 63 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟠3 | 🟢1 | 🔴16 | 🔴11 |
 | [MINSURF](https://github.com/ralna/SIF/blob/master/MINSURF.SIF) | OX | OXR2-MY-64-0 | 64 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [3PK](https://github.com/ralna/SIF/blob/master/3PK.SIF) | SB | SBR2-MN-30-0 | 30 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟠3 | 🟢1 | 🟠6 | 🟢1 |
-| [DECONVB](https://github.com/ralna/SIF/blob/master/DECONVB.SIF) | SB | SBR2-MN-61-0 | 63 | 0 | 🟢2 | 🟢2 | 🟢2 | 🟠3 | 🟠3 | 🟢1 | 🟢1 |
+| [DECONVB](https://github.com/ralna/SIF/blob/master/DECONVB.SIF) | SB | SBR2-MN-61-0 | 63 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟠3 | 🟠3 | 🟢1 | 🟢1 |
 | [DEVGLA1B](https://github.com/ralna/SIF/blob/master/DEVGLA1B.SIF) | SB | SBR2-MN-4-0 | 4 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [DEVGLA2B](https://github.com/ralna/SIF/blob/master/DEVGLA2B.SIF) | SB | SBR2-MN-5-0 | 5 | 0 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
+| [DEVGLA2B](https://github.com/ralna/SIF/blob/master/DEVGLA2B.SIF) | SB | SBR2-MN-5-0 | 5 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
 | [EGGCRATEB](https://github.com/ralna/SIF/blob/master/EGGCRATEB.SIF) | SB | SBR2-MN-4-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [ELATVIDUB](https://github.com/ralna/SIF/blob/master/ELATVIDUB.SIF) | SB | SBR2-MN-2-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [EXP2B](https://github.com/ralna/SIF/blob/master/EXP2B.SIF) | SB | SBR2-MN-2-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
-| [FBRAIN2LS](https://github.com/ralna/SIF/blob/master/FBRAIN2LS.SIF) | SB | SBR2-AN-4-0 | 4 | 0 | 🟢1 | 🟢2 | 🟢2 | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
+| [FBRAIN2LS](https://github.com/ralna/SIF/blob/master/FBRAIN2LS.SIF) | SB | SBR2-AN-4-0 | 4 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟠6 | 🟢1 |
 | [FBRAINLS](https://github.com/ralna/SIF/blob/master/FBRAINLS.SIF) | SB | SBR2-AN-2-0 | 2 | 0 | 🟢1L | 🟢1L | 🟢1L | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [ALLINIT](https://github.com/ralna/SIF/blob/master/ALLINIT.SIF) | OB | OBR2-AY-4-0 | 4 | 0 | 🟢2 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
 | [BRANIN](https://github.com/ralna/SIF/blob/master/BRANIN.SIF) | OB | OBR2-AN-2-0 | 2 | 0 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 | 🟢1 |
