@@ -458,7 +458,7 @@ static int a4sqp_lsq_apply_qr(
 static int a4sqp_lsq_solve_dense_qr(struct A4SqpLsqWorkspace *w, real64 lambda){
 	const int32 m = w->m, n = w->n;
 	const int32 rows = lambda > 0.0 || w->has_active ? m+n : m;
-	if(rows < n)return 1;
+	if(!w->qr_matrix || rows < n)return 1;
 
 	/* QR overwrites both inputs. Rebuild [J; sqrt(lambda) I] and [b; 0]
 	 * from the scaled system, including the off-diagonal zeros on retries. */
@@ -1687,6 +1687,7 @@ static int a4sqp_lsq_auto_retry(
 ){
 	int budget = result->plan.budget;
 	int used = result->stats.iterations;
+	if(!discover || !check_gradient)return 0;
 	if(!a4sqp_lsq_stalled(result->status) || used >= budget)return 0;
 	result->lm_iterations = used;
 	struct A4SqpLsqProjection projection = {0};

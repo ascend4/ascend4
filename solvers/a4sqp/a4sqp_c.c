@@ -373,10 +373,10 @@ static const char *a4sqp_lsq_choice(int index, const char *value){
 
 /* Use the same option source for the pre-solve and for the SQP problem.
  * Problem construction can be expensive, so read just the LSQ subset first. */
-const char *a4sqp_lsq_settings(A4SqpReadOption read, void *data, struct A4SqpLsqSettings *out){
+const char *a4sqp_lsq_settings(A4SqpReadOption read_option, void *data, struct A4SqpLsqSettings *out){
 	struct A4SqpLsqSettings settings = {0};
 	struct A4SqpLsqOptions *opt = &settings.options;
-#define VALUE(ID) read(data,A4SQP_INDEX_##ID,&a4sqp_c_option_info[A4SQP_INDEX_##ID])
+#define VALUE(ID) read_option(data,A4SQP_INDEX_##ID,&a4sqp_c_option_info[A4SQP_INDEX_##ID])
 #define CHOICE(ID) a4sqp_lsq_choice(A4SQP_INDEX_##ID,VALUE(ID).text)
 	const char *mode = CHOICE(TRY_LSQ);
 	const char *fallback = CHOICE(LSQ_FALLBACK_START);
@@ -416,11 +416,11 @@ const char *a4sqp_lsq_settings(A4SqpReadOption read, void *data, struct A4SqpLsq
 	return NULL;
 }
 
-const char *a4sqp_apply_options(A4SqpProblem problem, A4SqpReadOption read, void *data, int remaining){
+const char *a4sqp_apply_options(A4SqpProblem problem, A4SqpReadOption read_option, void *data, int remaining){
 	for(int i = 0; i < A4SQP_INDEX_COUNT; ++i){
 		const struct A4SqpOptionInfo *info = &a4sqp_c_option_info[i];
 		if(!info->problem_option)continue;
-		struct A4SqpOptionValue value = read(data,i,info);
+		struct A4SqpOptionValue value = read_option(data,i,info);
 		if(i == A4SQP_INDEX_MAX_ITER && remaining > 0)value.number = remaining;
 		char *key = (char *)info->keyword;
 		A4SqpBool ok;
@@ -2616,9 +2616,9 @@ static int a4sqp_c_check_product_corner(struct A4SqpCSolve *solve, double *x){
 		double old_a = x[a], old_b = x[b], worst;
 		x[a] = bound[0];
 		x[b] = bound[1];
-		if(!a4sqp_c_build_view(solve,x,A4SQP_VIEW_VIOLATION) && !solve->callback_error
-			&& v->obj_value <= obj_limit && v->rel_residual[row] == v->rel_lower[row]
-			&& !a4sqp_c_build_view(solve,x,A4SQP_VIEW_COMPLETE) && !solve->callback_error){
+		int on_corner = !a4sqp_c_build_view(solve,x,A4SQP_VIEW_VIOLATION) && !solve->callback_error
+			&& v->obj_value <= obj_limit && v->rel_residual[row] == v->rel_lower[row];
+		if(on_corner && !a4sqp_c_build_view(solve,x,A4SQP_VIEW_COMPLETE) && !solve->callback_error){
 			int k = v->jac_row_start[row];
 			while(k < v->jac_row_start[row+1] && v->jac_value[k] == 0.0)++k;
 			a4sqp_c_view_violation(v,&worst);

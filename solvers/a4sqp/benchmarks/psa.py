@@ -3,7 +3,6 @@
 import argparse
 import csv
 import math
-import re
 import sys
 import time
 
@@ -92,7 +91,10 @@ class Diagnostics:
     def __call__(self, severity, filename, line, message):
         if message.startswith("(A4SQP progress) "):
             if "decomp " in message or "view: " in message:
-                self.partition.update(re.findall(r"(\w+)=(\d+)", message))
+                for field in message.replace(",", " ").split():
+                    name, _, value = field.partition("=")
+                    if name and value.isdecimal():
+                        self.partition[name] = value
             if self.progress:
                 print(message, file=sys.stderr)
         elif message.startswith("A4SQP POST variable 'recovery' has value "):

@@ -18,13 +18,13 @@ typedef struct A4SqpOptionValue (*A4SqpReadOption)(
 /* A positive remaining limit overrides max_iter after a pre-solve.
  * Return the rejected keyword on error, NULL on success. */
 A4SQP_CORE_EXPORT const char *a4sqp_apply_options(
-	A4SqpProblem problem, A4SqpReadOption read, void *data, int remaining
+	A4SqpProblem problem, A4SqpReadOption read_option, void *data, int remaining
 );
 
 /* Validate adapter-only choices before a direct fit can bypass SQP option
  * processing. Return the rejected keyword on error, NULL on success. */
 A4SQP_CORE_EXPORT const char *a4sqp_lsq_settings(
-	A4SqpReadOption read, void *data, struct A4SqpLsqSettings *settings
+	A4SqpReadOption read_option, void *data, struct A4SqpLsqSettings *settings
 );
 
 /* The two thresholds apply to their own sides of the box. In particular,

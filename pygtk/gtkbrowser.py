@@ -4,7 +4,7 @@ try:
 
 	import gi 
 	gi.require_version('Gtk', '3.0') 
-	from gi.repository import Gtk, GdkPixbuf, Gdk, GLib
+	from gi.repository import Gtk, GdkPixbuf, Gdk, GLib, GObject
 	import re
 	import urllib.parse
 	import optparse
@@ -26,7 +26,7 @@ try:
 
 	loading.print_status("Loading ASCEND python modules")
 	from preferences import *      # loading/saving of .ini options
-	from solverparameters import * # 'solver parameters' window
+	from solverparameters import SolverParametersWindow
 	from help import *             # viewing help files
 	from incidencematrix import *  # incidence/sparsity matrix matplotlib window
 	from imagewindow import *      # image viewer window
@@ -34,7 +34,7 @@ try:
 	from properties import *       # solver_var properties dialog
 	from varentry import *         # for inputting of variables with units
 	from diagnose import * 	       # for diagnosing block non-convergence
-	from solverreporter import *   # solver status reporting
+	from solverreporter import PopupSolverReporter, SimpleSolverReporter
 	from moduleview import *       # module browser
 	from modelview import *        # model browser
 	from integrator import *       # integrator dialog	
