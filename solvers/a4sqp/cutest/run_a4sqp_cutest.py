@@ -16,6 +16,17 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 
+LSQ_MODES = ("OFF", "LM", "GAUSS", "AUTO", "PROJECTED_NEWTON", "CONTINUATION")
+
+
+def lsq_mode(value: str) -> str:
+    # argparse applies the type converter to environment defaults too.
+    mode = "OFF" if value == "0" else value.upper()
+    if mode not in LSQ_MODES:
+        raise argparse.ArgumentTypeError(f"unknown mode {value!r}, expected one of {', '.join(LSQ_MODES)}")
+    return mode
+
+
 def repo_root() -> pathlib.Path:
     return pathlib.Path(__file__).resolve().parents[3]
 
@@ -439,10 +450,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--a4sqp-hessian", default=os.environ.get("A4SQP_HESSIAN", "BFGS"))
     parser.add_argument("--a4sqp-exact-lagrangian-multipliers", default=os.environ.get("A4SQP_EXACT_LAGRANGIAN_MULTIPLIERS", "ROW_DUAL_SIGNED"))
     parser.add_argument("--a4sqp-scaleopt", default=os.environ.get("A4SQP_SCALEOPT", "AUTO"))
-    parser.add_argument("--a4sqp-x-scale", type=float, default=float(os.environ.get("A4SQP_X_SCALE", "0")))
+    parser.add_argument("--a4sqp-x-scale", type=float, default=float(os.environ.get("A4SQP_X_SCALE", "0")),
+                        help="Uniform variable nominal. Ignored when --a4sqp-scaleopt is NONE.")
     parser.add_argument("--lsq-discovery-mib", type=int, default=os.environ.get("A4SQP_LSQ_DISCOVERY_MIB", "512"),
                         help="Budget in MiB for estimated AUTO discovery workspace. Zero disables discovery.")
-    parser.add_argument("--try-lsq", help="LSQ mode. AUTO tries LM first and may discover a block for continuation.", default=os.environ.get("A4SQP_TRY_LSQ", "LM"))
+    parser.add_argument("--try-lsq", type=lsq_mode, metavar="{" + ",".join(LSQ_MODES) + "}",
+                        default=os.environ.get("A4SQP_TRY_LSQ", "LM"),
+                        help="LM tries unbounded fits. AUTO also tries bounded LM and may discover a block for continuation. GAUSS permits bounds. OFF skips the pre-solve.")
     parser.add_argument(
         "--lsq-max-iter",
         type=int,
@@ -461,6 +475,11 @@ def main(argv: list[str]) -> int:
         default=os.environ.get("A4SQP_LSQ_LINEAR_SOLVER", "DENSE_QR"),
         help="Linear solver for recognised least-squares pre-solves.",
     )
+    parser.add_argument("--lsq-damping-update", choices=["NIELSEN", "MINPACK", "BOLD", "TRUST"],
+                        help="LM damping update rule.")
+    parser.add_argument("--lsq-lambda-init", type=float, help="Initial LM damping. Zero uses the solver default.")
+    parser.add_argument("--lsq-scaled-stationarity", action=argparse.BooleanOptionalAction,
+                        help="Use Jacobian column norms for the preliminary LSQ test. Final acceptance uses the original gradient in SQP coordinates.")
     parser.add_argument(
         "--lsq-affine-vars", default=os.environ.get("A4SQP_LSQ_AFFINE_VARS", ""),
         help="Comma-separated CUTEst variable names known to be jointly affine in the LS residuals.",
@@ -544,6 +563,14 @@ def main(argv: list[str]) -> int:
         env.pop("A4SQP_LSQ_MAX_ITER", None)
     env["A4SQP_LSQ_FALLBACK_START"] = args.lsq_fallback_start.upper()
     env["A4SQP_LSQ_LINEAR_SOLVER"] = args.lsq_linear_solver
+    if args.lsq_damping_update is not None:
+        env["A4SQP_LSQ_DAMPING_UPDATE"] = args.lsq_damping_update
+    if args.lsq_lambda_init is not None:
+        if not 0 <= args.lsq_lambda_init <= 1e12:
+            parser.error("--lsq-lambda-init must be between 0 and 1e12")
+        env["A4SQP_LSQ_LAMBDA_INIT"] = str(args.lsq_lambda_init)
+    if args.lsq_scaled_stationarity is not None:
+        env["A4SQP_LSQ_SCALED_STATIONARITY"] = "1" if args.lsq_scaled_stationarity else "0"
     env["A4SQP_LSQ_AFFINE_VARS"] = args.lsq_affine_vars
     env["A4SQP_HESS_REG"] = str(args.a4sqp_hess_reg)
     env["A4SQP_BOUND_PUSH"] = str(args.a4sqp_bound_push)

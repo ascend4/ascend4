@@ -109,8 +109,16 @@ done:
 	return failed;
 }
 
-/* Policy is separate from the structural calculation. Any bounds brought
- * back into OPT on a later pass must be protected here before reanalysis. */
+/* Protect every free input of an objective or retained inequality. */
+static void protect_inputs(struct rel_relation *r, struct var_variable **vars,
+		int32 nfree, unsigned char *candidates){
+	const struct var_variable **inc = rel_incidence_list(r);
+	for(int32 j = 0; j < rel_n_incidences(r); ++j){
+		int32 k = var_sindex(inc[j]);
+		if(k >= 0 && k < nfree && vars[k] == inc[j])candidates[k] = 0;
+	}
+}
+
 static void post_candidates(struct A4SqpSystem *sys, int32 neq, int32 nr, int check){
 	struct A4SqpDecomp *d = &sys->decomp;
 	struct var_variable **vars = slv_get_solvers_var_list(sys->server);
@@ -132,11 +140,7 @@ static void post_candidates(struct A4SqpSystem *sys, int32 neq, int32 nr, int ch
 		struct rel_relation *r = i == nr ? slv_get_obj_relation(sys->server) : d->rels[i];
 		if(!r)continue;
 		if(check && i < nr && rel_less(r) != rel_greater(r))continue;
-		const struct var_variable **inc = rel_incidence_list(r);
-		for(int32 j = 0; j < rel_n_incidences(r); ++j){
-			int32 k = var_sindex(inc[j]);
-			if(k >= 0 && k < d->nfree && vars[k] == inc[j])d->post_var[k] = 0;
-		}
+		protect_inputs(r,vars,d->nfree,d->post_var);
 	}
 }
 
@@ -153,15 +157,11 @@ static int uses_post_var(const struct A4SqpDecomp *d, struct rel_relation *r){
  * underdetermined part in SQP, then keep every equation needed by an
  * excess row. Only the remaining square part can be solved independently.
  * QRSlv performs the actual block triangularisation at the returned point. */
-static int partition_post(struct A4SqpSystem *sys, int32 neq, int32 nr, int check, int32 nopt){
-	struct A4SqpDecomp *d = &sys->decomp;
-	d->post_var = A4SQP_NEW_ARRAY_CLEAR(unsigned char,d->nfree);
-	d->post_rels = A4SQP_NEW_ARRAY(struct rel_relation *,nr);
-	if(!d->post_var || !d->post_rels)return 1;
-	post_candidates(sys,neq,nr,check);
+static int select_post(slv_system_t server, struct A4SqpDecomp *d,
+		struct rel_relation **rows, int32 neq){
 	if(!memchr(d->post_var,1,d->nfree))return 0;
 
-	slv_system_t child = equation_system(sys->server,d->rels,neq,d);
+	slv_system_t child = equation_system(server,rows,neq,d);
 	if(!child)return 1;
 	struct var_variable **vars = slv_get_solvers_var_list(child);
 	struct rel_relation **rels = slv_get_solvers_rel_list(child);
@@ -182,40 +182,27 @@ static int partition_post(struct A4SqpSystem *sys, int32 neq, int32 nr, int chec
 	int32 n = 0, ne = 0;
 	for(int32 i = 0; i < neq; ++i){
 		if(!rel_active(rels[i]))continue;
-		d->post_rels[ne++] = d->rels[i];
+		++ne;
 		const struct var_variable **inc = rel_incidence_list(rels[i]);
-		const struct var_variable **parent = rel_incidence_list(d->rels[i]);
+		const struct var_variable **parent = rel_incidence_list(rows[i]);
 		for(int32 j = 0; j < rel_n_incidences(rels[i]); ++j){
 			if(!var_flagbit(inc[j],VAR_SVAR) || !var_active(inc[j]))continue;
 			int32 k = var_sindex(parent[j]);
+			if(k < 0 || k >= d->nfree)goto done;
 			if(!d->post_var[k])++n;
 			d->post_var[k] = 1;
 		}
 	}
 	result = 0;
-	if(!ne || n != ne)goto done;
+	if(n != ne)goto full;
 	for(int32 i = 0; i < neq; ++i){
-		if(!rel_active(rels[i]) && uses_post_var(d,d->rels[i]))goto done;
+		if(!!rel_active(rels[i]) != uses_post_var(d,rows[i]))goto full;
 	}
 	d->npost = n;
-	n = 0;
-	for(int32 i = 0; i < nr; ++i){
-		if(i < neq && rel_active(rels[i]))continue;
-		/* A constraint on OPT alone still applies during optimisation. */
-		if(check && i >= neq && uses_post_var(d,d->rels[i])){
-			d->post_rels[d->npost + d->npost_ineq++] = d->rels[i];
-		}else{
-			d->rels[n++] = d->rels[i];
-		}
-	}
-	d->rels[n] = NULL;
-	n = 0;
-	for(int32 i = 0; i < nopt; ++i){
-		int32 k = var_sindex(d->vars[i]);
-		d->column[k] = d->post_var[k] ? -1 : n;
-		if(!d->post_var[k])d->vars[n++] = d->vars[i];
-	}
-	d->vars[n] = NULL;
+	goto done;
+full:
+	/* No verified square remainder. Keep all these equations in OPT. */
+	memset(d->post_var,0,d->nfree);
 done:
 	ASC_FREE(free_cols);
 	ASC_FREE(over_cols);
@@ -225,23 +212,73 @@ done:
 	return result;
 }
 
-/* Check every deferred limit at the same returned point, so that one
- * violation does not mask the others. Only evaluation errors set calc_ok
- * false. A limit violation alone says nothing about global feasibility. */
-static int check_post_limits(struct A4SqpSystem *sys, real64 tol, int32 nfree){
+/* Initially split all non-PRE rows. On a retry only the previous POST
+ * rows are eligible, so no prior OPT row can leave the optimisation.
+ * The optional retry mask has one entry per original free variable. */
+static int partition_post(struct A4SqpSystem *sys, int32 neq, int32 nr, unsigned char *retry, int32 nfree){
+	struct A4SqpDecomp *d = &sys->decomp;
+	struct var_variable **vars = slv_get_solvers_var_list(sys->server);
+	struct rel_relation **rows = retry ? d->post_rels : d->rels;
+	unsigned char *candidates = retry ? retry : d->post_var;
+	struct A4SqpDecomp next = {.nfree=nfree, .post_var=candidates};
+	if(select_post(sys->server,&next,rows,neq) || slv_get_solver_interrupt())return 1;
+	if(retry && next.npost >= neq)return 1;
+
+	/* Append to the previous OPT lists. Their original prefixes distinguish
+	 * limits that were in POST and still need a final native check. */
+	int32 nv = retry ? sys->view.n_var : 0;
+	int32 opt = retry ? sys->view.n_rel : 0, post = 0;
+	for(int32 k = 0; k < nfree; ++k){
+		if(retry ? !d->post_var[k] : d->column[k] < 0)continue;
+		d->column[k] = candidates[k] ? -1 : nv;
+		if(!candidates[k])d->vars[nv++] = vars[k];
+	}
+	d->vars[nv] = NULL;
+	/* Compact the source list in place. Equalities precede inequalities
+	 * in the remaining POST list on every pass. */
+	for(int32 i = 0; i < nr; ++i){
+		struct rel_relation *r = rows[i];
+		if(uses_post_var(&next,r))d->post_rels[post++] = r;
+		else d->rels[opt++] = r;
+	}
+	d->rels[opt] = NULL;
+	if(retry){
+		memcpy(d->post_var,retry,nfree);
+	}else{
+		d->initial_vars = nv;
+		d->initial_rels = opt;
+	}
+	d->npost = next.npost;
+	d->npost_ineq = post - next.npost;
+	d->post_blocks = 0;
+	return 0;
+}
+
+/* Check all limits at the same point. Collect every finite violation for
+ * a single retry. An undefined value cannot identify a limit to enforce. */
+static int check_post_limits(struct A4SqpSystem *sys, real64 tol, unsigned char *candidates, int32 nfree){
 	const struct A4SqpDecomp *d = &sys->decomp;
 	struct var_variable **vars = slv_get_solvers_var_list(sys->server);
-	int violated = 0;
+	char message[256];
+	int violations = 0;
 	for(int32 k = 0; k < nfree; ++k){
 		if(!d->post_var[k])continue;
 		real64 x = var_value(vars[k]), lo = var_lower_bound(vars[k]), hi = var_upper_bound(vars[k]);
 		if(isfinite(x) && lo <= x && x <= hi)continue;
 		char *name = var_make_name(sys->server,vars[k]);
-		ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP POST variable '%s' has value %.17g outside [%.17g, %.17g].",
-			name ? name : "?",x,lo,hi);
+		if(!isfinite(x) || !(lo <= hi))sys->status.calc_ok = FALSE;
+		if(candidates && isfinite(x) && lo <= hi){
+			candidates[k] = 0;
+			snprintf(message,sizeof(message),"EXPAND: POST variable '%s' has value %.17g outside [%.17g, %.17g].",
+				name ? name : "?",x,lo,hi);
+			a4sqp_report_progress(&sys->params,message);
+		}else{
+			ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP POST variable '%s' has value %.17g outside [%.17g, %.17g].",
+				name ? name : "?",x,lo,hi);
+		}
 		ASC_FREE(name);
-		if(!isfinite(x))sys->status.calc_ok = FALSE;
-		violated = 1;
+		++violations;
+		if(slv_get_solver_interrupt())return violations;
 	}
 	for(int32 i = d->npost; i < d->npost + d->npost_ineq; ++i){
 		struct rel_relation *r = d->post_rels[i];
@@ -250,17 +287,23 @@ static int check_post_limits(struct A4SqpSystem *sys, real64 tol, int32 nfree){
 		real64 violation = rel_less(r) ? residual : -residual;
 		if(ok && isfinite(residual) && violation <= tol)continue;
 		char *name = rel_make_name(sys->server,r);
-		violated = 1;
+		++violations;
 		if(!ok || !isfinite(residual)){
 			ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP could not evaluate POST inequality '%s'.",name ? name : "?");
 			sys->status.calc_ok = FALSE;
+		}else if(candidates){
+			protect_inputs(r,vars,nfree,candidates);
+			snprintf(message,sizeof(message),"EXPAND: POST inequality '%s' is violated by %.12g (tolerance %.3g).",
+				name ? name : "?",violation,tol);
+			a4sqp_report_progress(&sys->params,message);
 		}else{
 			ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP POST inequality '%s' is violated by %.12g (tolerance %.3g).",
 				name ? name : "?",violation,tol);
 		}
 		ASC_FREE(name);
+		if(slv_get_solver_interrupt())return violations;
 	}
-	return violated;
+	return violations;
 }
 
 static void bound_start(struct var_variable *v){
@@ -268,25 +311,68 @@ static void bound_start(struct var_variable *v){
 	if(lo <= hi && (x < lo || x > hi))var_set_value(v,x < lo ? lo : hi);
 }
 
+/* The core applies numerical infinity thresholds and scaled tolerances.
+ * Recheck promoted limits in model units using the returned OPT values.
+ * No property calls or derivative evaluations are needed here. */
+static int verify_promoted_limits(struct A4SqpSystem *sys, real64 tol){
+	const struct A4SqpView *v = &sys->view;
+	int failed = 0;
+	for(int32 i = sys->decomp.initial_vars; i < v->n_var; ++i){
+		real64 x = v->var_value[i], lo = v->var_lower[i], hi = v->var_upper[i];
+		if(isfinite(x) && lo <= x && x <= hi)continue;
+		char *name = var_make_name(sys->server,v->vars[i]);
+		const char *hint = "";
+		if(x < lo && lo <= SLV_PARAM_REAL(&sys->params,A4SQP_PARAM_NLP_LOWER_BOUND_INF)){
+			hint = " Check nlp_lower_bound_inf.";
+		}else if(x > hi && hi >= SLV_PARAM_REAL(&sys->params,A4SQP_PARAM_NLP_UPPER_BOUND_INF)){
+			hint = " Check nlp_upper_bound_inf.";
+		}
+		ERROR_REPORTER_NOLINE(ASC_USER_ERROR,
+			"A4SQP EXPAND variable '%s' is still outside [%.17g, %.17g] at %.17g.%s",
+			name ? name : "?",lo,hi,x,hint);
+		ASC_FREE(name);
+		if(!isfinite(x))sys->status.calc_ok = FALSE;
+		failed = 1;
+	}
+	for(int32 i = sys->decomp.initial_rels; i < v->n_rel; ++i){
+		if(v->rel_kind[i] != A4SQP_REL_KIND_INEQUALITY)continue;
+		struct rel_relation *r = v->rels[i];
+		real64 violation = rel_less(r) ? v->rel_residual[i] : -v->rel_residual[i];
+		if(violation <= tol)continue;
+		char *name = rel_make_name(sys->server,r);
+		ERROR_REPORTER_NOLINE(ASC_USER_ERROR,
+			"A4SQP EXPAND inequality '%s' is still violated by %.12g (tolerance %.3g in model units).",
+			name ? name : "?",violation,tol);
+		ASC_FREE(name);
+		failed = 1;
+	}
+	return failed;
+}
+
 struct A4SqpPostValue {
 	struct var_variable *var;
 	real64 value;
 };
 
-int asc_a4sqp_postsolve(struct A4SqpSystem *sys){
+enum A4SqpPostResult asc_a4sqp_postsolve(struct A4SqpSystem *sys){
 	struct A4SqpDecomp *d = &sys->decomp;
 	struct var_variable **vars = slv_get_solvers_var_list(sys->server);
+	int expand = strcmp(SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_DECOMP),"EXPAND") == 0;
 	real64 tol = SLV_PARAM_REAL(&sys->params,A4SQP_PARAM_FEAS_TOL);
+	if(slv_get_solver_interrupt())return A4SQP_POST_FAILED;
+	if(d->expansions && verify_promoted_limits(sys,tol))return A4SQP_POST_FAILED;
 	const int32 npost = d->npost, nfree = d->nfree;
-	if(!npost)return 0;
+	if(!npost)return A4SQP_POST_OK;
 	const int32 nr = npost + d->npost_ineq;
 	struct A4SqpPostValue *saved = A4SQP_NEW_ARRAY(struct A4SqpPostValue,npost);
 	real64 *residuals = A4SQP_NEW_ARRAY(real64,nr);
-	int failed = 1;
-	if(!saved || !residuals){
+	unsigned char *candidates = expand ? A4SQP_NEW_ARRAY(unsigned char,nfree) : NULL;
+	enum A4SqpPostResult result = A4SQP_POST_FAILED;
+	if(!saved || !residuals || (expand && !candidates)){
 		ERROR_REPORTER_NOLINE(ASC_PROG_ERR,"A4SQP could not save the POST values.");
 		goto done;
 	}
+	if(expand)memcpy(candidates,d->post_var,nfree);
 	/* Pair each saved value with its variable before changing any starts.
 	 * Rollback then needs neither the current POST mask nor a packed offset. */
 	int32 n = 0;
@@ -299,10 +385,30 @@ int asc_a4sqp_postsolve(struct A4SqpSystem *sys){
 	for(int32 i = 0; i < nr; ++i)residuals[i] = rel_residual(d->post_rels[i]);
 	/* QRSlv checks the starting point even with ignorebounds enabled. */
 	for(int32 i = 0; i < npost; ++i)bound_start(saved[i].var);
-	failed = solve_equations(sys->server,d->post_rels,npost,tol,&d->post_blocks,d);
+	int failed = solve_equations(sys->server,d->post_rels,npost,tol,&d->post_blocks,d);
+	int violations = 0;
 	if(failed)sys->status.calc_ok = FALSE;
-	else if(!slv_get_solver_interrupt())failed = check_post_limits(sys,tol,nfree);
-	if(failed || slv_get_solver_interrupt()){
+	else if(!slv_get_solver_interrupt())violations = check_post_limits(sys,tol,candidates,nfree);
+	if(violations && expand && sys->status.calc_ok && !slv_get_solver_interrupt()){
+		/* Use QRSlv's calculated values as the next starting point. Project
+		 * violated bounds only after evaluating every inequality. */
+		for(int32 i = 0; i < npost; ++i)bound_start(saved[i].var);
+		if(!partition_post(sys,npost,nr,candidates,nfree)){
+			char message[192];
+			++d->expansions;
+			snprintf(message,sizeof(message),
+				"decomp EXPAND retry=%d violations=%d added_vars=%d opt_vars=%d opt_rels=%d post=%d post_ineq=%d",
+				d->expansions,violations,npost-d->npost,nfree-d->npre-d->npost,
+				sys->view.n_rel+nr-d->npost-d->npost_ineq,d->npost,d->npost_ineq);
+			a4sqp_report_progress(&sys->params,message);
+			result = A4SQP_POST_EXPANDED;
+			goto done;
+		}
+		if(!slv_get_solver_interrupt()){
+			ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP could not expand OPT to enforce the violated POST limits.");
+		}
+	}
+	if(failed || violations || slv_get_solver_interrupt()){
 		for(int32 i = 0; i < npost; ++i)var_set_value(saved[i].var,saved[i].value);
 		for(int32 i = 0; i < nr; ++i)rel_set_residual(d->post_rels[i],residuals[i]);
 		if(!slv_get_solver_interrupt()){
@@ -310,21 +416,23 @@ int asc_a4sqp_postsolve(struct A4SqpSystem *sys){
 				"A4SQP %s failed the POST check and restored the deferred outputs. %s",
 				SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_DECOMP),
 				!sys->status.calc_ok ? "Use OPTION decomp 'PRE' or 'OFF' to keep these equations in the optimisation."
-					: "Use OPTION decomp 'QUICK' to enforce bounds and inequalities during optimisation, or use 'PRE' or 'OFF'.");
+					: expand ? "Use OPTION decomp 'QUICK', 'PRE' or 'OFF'."
+					: "Use OPTION decomp 'EXPAND' to retry with violated limits or 'QUICK' to enforce them up front.");
 		}
-		failed = 1;
 	}else{
 		char message[96];
 		snprintf(message,sizeof(message),"decomp post=%d post_blocks=%d post_ineq=%d",d->npost,d->post_blocks,d->npost_ineq);
 		a4sqp_report_progress(&sys->params,message);
+		result = A4SQP_POST_OK;
 	}
 	goto done;
 inconsistent:
 	ERROR_REPORTER_NOLINE(ASC_PROG_ERR,"A4SQP POST variable count does not match the partition.");
 done:
+	A4SQP_FREE(candidates);
 	A4SQP_FREE(residuals);
 	A4SQP_FREE(saved);
-	return failed;
+	return result;
 }
 
 /* slv_sort_rels_and_vars has placed included active equalities and free
@@ -334,10 +442,10 @@ done:
 int asc_a4sqp_decompose(struct A4SqpSystem *sys, int32 neq, int32 nfree){
 	const char *mode = SLV_PARAM_CHAR(&sys->params,A4SQP_PARAM_DECOMP);
 	if(mode && strcmp(mode,"OFF") == 0)return 0;
-	int check = mode && strcmp(mode,"CHECK") == 0;
+	int check = mode && (strcmp(mode,"CHECK") == 0 || strcmp(mode,"EXPAND") == 0);
 	int post = check || (mode && strcmp(mode,"QUICK") == 0);
 	if(!post && (!mode || strcmp(mode,"PRE") != 0)){
-		ERROR_REPORTER_HERE(ASC_USER_ERROR,"Invalid A4SQP decomp value '%s'. Choose OFF, PRE, QUICK or CHECK.",
+		ERROR_REPORTER_HERE(ASC_USER_ERROR,"Invalid A4SQP decomp value '%s'. Choose OFF, PRE, QUICK, CHECK or EXPAND.",
 			mode ? mode : "");
 		return 1;
 	}
@@ -412,9 +520,14 @@ int asc_a4sqp_decompose(struct A4SqpSystem *sys, int32 neq, int32 nfree){
 			"A4SQP could not verify the QRSlv PRE solution. Restoring the full problem.");
 		goto discard;
 	}
-	if(post && neq > np && partition_post(sys,neq-np,nr,check,nopt)){
+	if(post && neq > np){
 		result = 1;
-		goto discard;
+		d->post_var = A4SQP_NEW_ARRAY_CLEAR(unsigned char,nfree);
+		d->post_rels = A4SQP_NEW_ARRAY(struct rel_relation *,nr);
+		if(!d->post_var || !d->post_rels)goto discard;
+		post_candidates(sys,neq-np,nr,check);
+		if(partition_post(sys,neq-np,nr,NULL,nfree))goto discard;
+		result = 0;
 	}
 	if(!np && !d->npost)goto discard;
 	char message[160];

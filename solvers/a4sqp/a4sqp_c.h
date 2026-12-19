@@ -77,6 +77,9 @@ typedef A4SqpBool (*A4SqpEvalJacGCB)(
 	A4SqpUserDataPtr user_data
 );
 
+/* As for eval_jac_g, supply every coordinate and every finite value.
+ * An all-zero result is valid curvature at this point. Return A4SQP_FALSE
+ * for an evaluation failure and omit the callback if unsupported. */
 typedef A4SqpBool (*A4SqpEvalHCB)(
 	A4SqpIndex n,
 	A4SqpNumber *x,
@@ -216,6 +219,8 @@ struct A4SqpSolveStats {
 	A4SqpNumber projected_gradient_inf;
 	A4SqpNumber kkt_error;
 	A4SqpNumber dual_infeasibility_inf;
+	/* Largest absolute multiplier times gap, in scaled coordinates,
+	 * over inequality rows and active variable bounds. */
 	A4SqpNumber complementarity_inf;
 	A4SqpInt kkt_lambda_sign;
 	A4SqpInt bound_lower_active;

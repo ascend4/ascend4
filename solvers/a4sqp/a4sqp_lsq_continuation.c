@@ -59,7 +59,7 @@ static int derivatives(struct ProjectedFit *p, double *norm){
 	*norm = 0;
 	for(int i = 0; i < p->n; ++i){
 		if(!isfinite(p->raw_gradient[i]) || !isfinite(p->column_norm2[i]))return 1;
-		*norm = fmax(*norm,fabs(p->raw_gradient[i]));
+		*norm = fmax(*norm,fabs(p->raw_gradient[i])*a4sqp_lsq_nominal(p->problem,i));
 	}
 	return 0;
 }

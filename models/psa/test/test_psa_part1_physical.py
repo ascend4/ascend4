@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Conservative Part I alternatives: no assertion of a historical optimum."""
+import csv
 import importlib.util
 import json
 import math
 from pathlib import Path
 from contextlib import redirect_stdout
 from io import StringIO
+import subprocess
+import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[3]
@@ -54,6 +57,65 @@ class PartIPhysical(unittest.TestCase):
         r=self.compare()
         self.assertTrue(1300 < r['amounts_mol']['ads_feed'] < 1400)
         self.assertLess(max(abs(q) for q in r['operation_heat_J'].values()),.01)
+
+    def design_library(self):
+        import ascpy
+        lib = ascpy.Library()  # Initialise solver registration before getIndex.
+        try:
+            ascpy.Solver('A4SQP').getIndex()
+        except RuntimeError:
+            self.skipTest('A4SQP not built')
+        return lib
+
+    def test_design_restart(self):
+        lib = self.design_library()
+        lib.load('test/a4sqp/psa.a4c')
+        for case in ('pressure', 'recovery'):
+            with self.subTest(case=case):
+                model = lib.findType('a4sqp_psa_' + case)
+                sim = model.getSimulation('restart_' + case, False)
+                for _ in range(2):
+                    sim.run(model.getMethod('on_load'))
+                    self.assertTrue(sim.getStatus().isConverged() and sim.getStatus().isOK())
+                    sim.run(model.getMethod('self_test'))
+
+    def test_pressure_designs(self):
+        self.design_library()
+        # Keep the benchmark's ASCEND reporter local to its own process.
+        driver = ROOT / 'solvers/a4sqp/benchmarks/psa.py'
+        output = subprocess.check_output([sys.executable, driver], cwd=ROOT, text=True)
+        rows = {(row['case'], row['decomp']): row for row in csv.DictReader(StringIO(output))}
+        modes = ('OFF', 'PRE', 'QUICK', 'CHECK', 'EXPAND')
+        self.assertEqual(set(rows), {(c, d) for c in ('pressure', 'recovery') for d in modes})
+
+        def cycle(pressure):
+            return self.reference(PH=pressure, volume=math.pi*.45**2*2.24/4, eta=.95,
+                                  regenerated=1, Ffeed=31.1, purge_rule='lrc')
+
+        for (case, mode), row in rows.items():
+            with self.subTest(case=case, mode=mode):
+                pressure = float(row['psia'])
+                ref = cycle(pressure)
+                self.assertAlmostEqual(float(row['qr_recovery']), ref['recovery'], delta=1e-8)
+                if (case, mode) == ('pressure', 'CHECK'):
+                    self.assertEqual(row['status'], 'post_rejected')
+                    self.assertEqual(row['recovery'], '')
+                    self.assertEqual(row['H2_mol_s'], '')
+                    self.assertLess(ref['recovery'], .90)
+                    continue
+                self.assertEqual(row['status'], 'solved')
+                self.assertAlmostEqual(float(row['H2_mol_s']), ref['Fproduct'], delta=1e-5)
+                self.assertAlmostEqual(float(row['recovery']), ref['recovery'], delta=1e-8)
+                if case == 'recovery':
+                    for offset in (-1, 1):
+                        self.assertLess(cycle(pressure + offset)['recovery'], ref['recovery'])
+                else:
+                    self.assertAlmostEqual(ref['recovery'], .90, delta=1e-8)
+                    self.assertLess(cycle(pressure - 1)['recovery'], .90)
+        expanded = rows['pressure', 'EXPAND']
+        self.assertGreater(int(expanded['added_vars']), 1)
+        self.assertGreater(int(expanded['post']), 0)
+        self.assertEqual(int(expanded['opt_vars']), int(expanded['added_vars']) + 1)
 
     def test_alternative_purge_rules(self):
         henry=self.compare('henry'); ratio=self.compare('ratio'); lrc=self.driver.solve()

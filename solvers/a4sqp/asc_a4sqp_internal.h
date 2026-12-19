@@ -36,6 +36,8 @@ int asc_a4sqp_colored_hessian(struct A4SqpColoring *g, const struct relation *r,
 
 struct A4SqpDecomp {
 	int32 npre, npost, npost_ineq, nfree, post_blocks;
+	int32 expansions, prior_iterations;
+	int32 initial_vars, initial_rels; /* Promoted columns and rows follow these prefixes. */
 	unsigned char *post_var; /* Indexed by parent solver index. */
 	struct rel_relation **post_rels; /* npost equations followed by npost_ineq checks. */
 	int32 *column; /* Parent solver index to OPT column, -1 for PRE or POST. */
@@ -87,7 +89,10 @@ struct A4SqpSystem {
 };
 
 void asc_a4sqp_clear_decomp(struct A4SqpDecomp *d);
-int asc_a4sqp_postsolve(struct A4SqpSystem *sys);
+enum A4SqpPostResult {
+	A4SQP_POST_OK, A4SQP_POST_FAILED, A4SQP_POST_EXPANDED
+};
+enum A4SqpPostResult asc_a4sqp_postsolve(struct A4SqpSystem *sys);
 int asc_a4sqp_decompose(struct A4SqpSystem *sys, int32 neq, int32 nfree);
 
 #endif

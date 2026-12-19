@@ -185,11 +185,7 @@ void asc_a4sqp_report_termination(struct A4SqpSystem *sys, const struct A4SqpTer
 		else if(strcmp(reason,"hessian_preparation") == 0) description = "Hessian preparation failed";
 		break;
 	case A4SqpInvalidNumberDetected:
-		if(strcmp(reason,"hessian_gradient_probe") == 0){
-			ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP could not difference objective gradients for Hessian estimation. Check the domain near the iterate or select a BFGS Hessian.");
-		}else{
-			ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP evaluation failed (%s) on attempt %d.",reason,t->attempt);
-		}
+		ERROR_REPORTER_NOLINE(ASC_USER_ERROR,"A4SQP evaluation failed (%s) on attempt %d.",reason,t->attempt);
 		return;
 	case A4SqpUserRequestedStop: description = "Stopped at the user's request"; break;
 	case A4SqpInsufficientMemory:

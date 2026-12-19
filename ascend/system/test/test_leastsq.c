@@ -29,6 +29,7 @@
 #include <ascend/system/slv_client.h>
 #include <ascend/system/rel.h>
 #include <ascend/system/lsq.h>
+#include <ascend/system/var.h>
 
 #include <test/common.h>
 
@@ -245,6 +246,27 @@ static void test_variable_projection(void){
 	CU_ASSERT_PTR_NOT_NULL_FATAL(view->projected_sindex);
 	for(i = 0; i < view->nprojected; ++i){
 		CU_ASSERT(view->projected_sindex[i] >= 0);
+	}
+	/* Fix one affine input. Each row now has only two free derivatives,
+	 * even in the count-only query used to size a sparse row. */
+	int fixed = view->projected_sindex[0], remaining = view->projected_sindex[1];
+	CU_ASSERT_FATAL(fixed >= 0 && fixed < slv_get_num_solvers_vars(sys));
+	var_set_fixed(slv_get_solvers_var_list(sys)[fixed],TRUE);
+	CU_ASSERT_TRUE_FATAL(system_analyse_lsq_objective(sys,
+		SYSTEM_LSQ_ANALYSE_BUILD_VIEW | SYSTEM_LSQ_ANALYSE_BUILD_PROJECTION,NULL));
+	view = system_get_lsq_view(sys);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(view);
+	CU_ASSERT_EQUAL_FATAL(view->nprojected,1);
+	CU_ASSERT_EQUAL(view->projected_sindex[0],remaining);
+	for(i = 0; i < view->nresiduals; ++i){
+		int columns[2];
+		double values[2];
+		unsigned long nnz;
+		CU_ASSERT_EQUAL(system_lsq_eval_jacobian_row(sys,i,NULL,NULL,0,&nnz),0);
+		CU_ASSERT_EQUAL(nnz,2);
+		CU_ASSERT_EQUAL_FATAL(system_lsq_eval_jacobian_row(sys,i,columns,values,2,&nnz),0);
+		CU_ASSERT_EQUAL_FATAL(nnz,2);
+		CU_ASSERT(columns[0] != fixed && columns[1] != fixed);
 	}
 	leastsq_destroy_system(sys, sim);
 }

@@ -32,52 +32,6 @@ extern "C"{
 
 namespace{
 
-struct StoredOption{
-	enum ValueType{
-		INT_VALUE,
-		BOOL_VALUE,
-		REAL_VALUE,
-		SYMBOL_VALUE
-	};
-
-	std::string name;
-	ValueType type;
-	long int_data;
-	bool bool_data;
-	double real_data;
-	std::string symbol_data;
-
-	StoredOption(const std::string &name, const value_t &value)
-		: name(name), type(INT_VALUE), int_data(0), bool_data(false), real_data(0.0){
-		switch(ValueKind(value)){
-		case integer_value:
-			type = INT_VALUE;
-			int_data = IntegerValue(value);
-			break;
-		case boolean_value:
-			type = BOOL_VALUE;
-			bool_data = BooleanValue(value);
-			break;
-		case real_value:
-			type = REAL_VALUE;
-			real_data = RealValue(value);
-			break;
-		case symbol_value:
-			type = SYMBOL_VALUE;
-			symbol_data = SCP(SymbolValue(value));
-			break;
-		default:
-			throw std::runtime_error("Unsupported solver option value type");
-		}
-	}
-};
-
-struct StoredSolverConfig{
-	bool have_solver = false;
-	std::string solver_name;
-	std::vector<StoredOption> options;
-};
-
 struct StoredIntegratorConfig{
 	bool have_integrator = false;
 	std::string integrator_name;
@@ -187,14 +141,9 @@ static int write_study_row(FILE *fp, const std::vector<StudyColumn> &columns){
 	return fprintf(fp, "\n");
 }
 
-static std::map<Instance *, StoredSolverConfig> g_solver_configs;
 static std::map<Instance *, StoredIntegratorConfig> g_integrator_configs;
 static std::map<Instance *, StoredStudyConfig> g_study_configs;
 static std::map<Instance *, StoredFocus> g_focus_configs;
-
-static StoredSolverConfig &get_solver_config(Simulation *S){
-	return g_solver_configs[S->getInternalType()];
-}
 
 static StoredStudyConfig &get_study_config(Simulation *S){
 	return g_study_configs[S->getInternalType()];
@@ -231,33 +180,6 @@ static int apply_option_to_parameters(SolverParameters &pp, const char *optionna
 	return 0;
 }
 
-static int apply_option_to_parameters(SolverParameters &pp, const StoredOption &stored){
-	try{
-		SolverParameter p = pp.getParameter(stored.name);
-		try{
-			switch(stored.type){
-			case StoredOption::INT_VALUE:
-				p.setIntValue((int)stored.int_data);
-				break;
-			case StoredOption::BOOL_VALUE:
-				p.setBoolValue(stored.bool_data);
-				break;
-			case StoredOption::REAL_VALUE:
-				p.setRealValue(stored.real_data);
-				break;
-			case StoredOption::SYMBOL_VALUE:
-				p.setStrValue(stored.symbol_data);
-				break;
-			}
-		}catch(std::runtime_error &){
-			return SLVREQ_WRONG_OPTION_VALUE_TYPE;
-		}
-	}catch(std::runtime_error &){
-		return SLVREQ_INVALID_OPTION_NAME;
-	}
-	return 0;
-}
-
 static int apply_option_to_system(Simulation *S, const char *optionname, const value_t *val){
 	SolverParameters pp = S->getParameters();
 	int res = apply_option_to_parameters(pp, optionname, val);
@@ -268,57 +190,13 @@ static int apply_option_to_system(Simulation *S, const char *optionname, const v
 	return 0;
 }
 
-static int apply_option_to_system(Simulation *S, const StoredOption &stored){
-	SolverParameters pp = S->getParameters();
-	int res = apply_option_to_parameters(pp, stored);
-	if(res != 0){
-		return res;
-	}
-	S->setParameters(pp);
-	return 0;
-}
-
-static void remember_option(StoredSolverConfig &config, const char *optionname, const value_t *val){
-	for(std::vector<StoredOption>::iterator i = config.options.begin(); i != config.options.end(); ++i){
-		if(i->name == optionname){
-			*i = StoredOption(optionname, *val);
-			return;
-		}
-	}
-	config.options.push_back(StoredOption(optionname, *val));
-}
-
-static void remember_option(StoredIntegratorConfig &config, const char *optionname, const value_t *val){
-	for(std::vector<StoredOption>::iterator i = config.options.begin(); i != config.options.end(); ++i){
-		if(i->name == optionname){
-			*i = StoredOption(optionname, *val);
-			return;
-		}
-	}
-	config.options.push_back(StoredOption(optionname, *val));
-}
-
-static int apply_stored_solver_config(Simulation *S){
-	StoredSolverConfig &config = get_solver_config(S);
-	if(config.have_solver){
-		Solver solver(config.solver_name.c_str());
-		S->setSolver(solver);
-	}
-	for(std::vector<StoredOption>::const_iterator i = config.options.begin(); i != config.options.end(); ++i){
-		int res = apply_option_to_system(S, *i);
-		if(res != 0){
-			return res;
-		}
-	}
-	return 0;
-}
-
 static int apply_stored_integrator_config(Integrator &I, const StoredIntegratorConfig &config){
 	SolverParameters pp = I.getParameters();
-	for(std::vector<StoredOption>::const_iterator i = config.options.begin(); i != config.options.end(); ++i){
-		int res = apply_option_to_parameters(pp, *i);
-		if(res != 0){
-			return res;
+	for(const auto &option : config.options){
+		try{
+			option.apply(pp);
+		}catch(std::runtime_error &){
+			return SLVREQ_WRONG_OPTION_VALUE_TYPE;
 		}
 	}
 	I.setParameters(pp);
@@ -494,9 +372,6 @@ SolverHooks::setSolver(const char *solvername, Simulation *S){
 	/* note desired return codes from slvreq.h */
 	try{
 		Solver solver(solvername);
-		StoredSolverConfig &config = get_solver_config(S);
-		config.have_solver = true;
-		config.solver_name = solvername;
 		S->build();
 		S->setSolver(solver);
 	}catch(std::runtime_error &E){
@@ -543,23 +418,18 @@ SolverHooks::doObserve(const ObserveRequest &request, Simulation *S){
 int
 SolverHooks::setOption(const char *optionname, Value val, Simulation *S){
 	StoredFocus focus = get_focus_config(S);
-	if(focus == FOCUS_SOLVER){
+	if(focus == FOCUS_SOLVER || (focus == FOCUS_NONE && !S->solver_config->solver_name.empty())){
 		try{
-			S->build();
+			if(!S->hasSolver()){
+				Solver solver(S->solver_config->solver_name);
+				S->setSolver(solver);
+			}
+			int res = apply_option_to_system(S, optionname, val.v);
+			if(res == 0)S->rememberParameter(optionname);
+			return res;
 		}catch(std::runtime_error &){
 			return SLVREQ_OPTIONS_UNAVAILABLE;
 		}
-		try{
-			(void)S->getSolver();
-		}catch(std::runtime_error &){
-			return SLVREQ_OPTIONS_UNAVAILABLE;
-		}
-		int res = apply_option_to_system(S, optionname, val.v);
-		if(res == 0){
-			remember_option(get_solver_config(S), optionname, val.v);
-			asc_simstatus_mark_dirty(S->getInternalType());
-		}
-		return res;
 	}else if(focus == FOCUS_INTEGRATOR){
 		StoredIntegratorConfig &config = get_integrator_config(S);
 		if(!config.have_integrator){
@@ -575,7 +445,7 @@ SolverHooks::setOption(const char *optionname, Value val, Simulation *S){
 				return res;
 			}
 			I.setParameters(pp);
-			remember_option(config, optionname, val.v);
+			StoredOption::remember(config.options, pp.getParameter(optionname));
 			asc_simstatus_mark_dirty(S->getInternalType());
 			return 0;
 		}catch(std::runtime_error &){
@@ -592,17 +462,15 @@ SolverHooks::doSolve(Instance *i, Simulation *S){
 	try{
 		Instanc target(i);
 		S->build(target);
-		int applyres = apply_stored_solver_config(S);
-		if(applyres != 0){
-			return applyres;
-		}
+		if(S->solver_config->solver_name.empty())return SLVREQ_NO_SOLVER_SELECTED;
+		Solver solver(S->solver_config->solver_name);
 		if(!getSolverReporter()){
 			MSG("Creating default SolverReporter");
 			SolverReporter R;
-			S->solve(S->getSolver(), R);
+			S->solve(solver, R);
 		}else{
 			MSG("Using SolverReporter at %p",getSolverReporter());
-			S->solve(S->getSolver(), *getSolverReporter());
+			S->solve(solver, *getSolverReporter());
 		}
 	}catch(std::runtime_error &E){
 		return SLVREQ_SOLVE_FAIL;

@@ -848,6 +848,8 @@ ExecuteInitSolve(struct procFrame *fm, struct Statement *stat){
 	if(res){
 		switch(res){
 			case SLVREQ_NO_SOLVER_SELECTED: fm->ErrNo = Proc_slvreq_no_solver_selected; break;
+			case SLVREQ_PRESOLVE_FAIL: fm->ErrNo = Proc_slvreq_presolve_fail; break;
+			case SLVREQ_SOLVE_FAIL: fm->ErrNo = Proc_slvreq_solve_fail; break;
 			case SLVREQ_NOT_IMPLEMENTED: fm->ErrNo = Proc_slvreq_not_implemented; break;
 			case SLVREQ_SOLVE_HOOK_NOT_SET: fm->ErrNo = Proc_slvreq_unhooked; break;
 			default: fm->ErrNo = Proc_slvreq_error; break;

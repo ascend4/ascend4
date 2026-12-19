@@ -89,3 +89,42 @@ SolverParameters::getInternalType(){
 	return p;
 }
 
+StoredOption::StoredOption(const SolverParameter &parameter) : name(parameter.getName()){
+	if(parameter.isInt()){
+		type = INT_VALUE;
+		int_data = parameter.getIntValue();
+	}else if(parameter.isBool()){
+		type = BOOL_VALUE;
+		bool_data = parameter.getBoolValue();
+	}else if(parameter.isReal()){
+		type = REAL_VALUE;
+		real_data = parameter.getRealValue();
+	}else if(parameter.isStr()){
+		type = SYMBOL_VALUE;
+		symbol_data = parameter.getStrValue();
+	}else{
+		throw runtime_error("Unsupported solver option value type");
+	}
+}
+
+void StoredOption::remember(vector<StoredOption> &options, const SolverParameter &parameter){
+	StoredOption value(parameter);
+	for(auto &option : options){
+		if(option.name == value.name){
+			option = value;
+			return;
+		}
+	}
+	options.push_back(value);
+}
+
+void StoredOption::apply(SolverParameters &parameters) const{
+	SolverParameter parameter = parameters.getParameter(name);
+	switch(type){
+		case INT_VALUE: parameter.setIntValue(int_data); break;
+		case BOOL_VALUE: parameter.setBoolValue(bool_data); break;
+		case REAL_VALUE: parameter.setRealValue(real_data); break;
+		case SYMBOL_VALUE: parameter.setStrValue(symbol_data); break;
+	}
+}
+

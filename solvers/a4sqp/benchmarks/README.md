@@ -199,19 +199,22 @@ Use the Python interpreter used to build ascpy.
 export LD_LIBRARY_PATH="$PWD:$PWD/solvers/a4sqp:$HOME/.local/lib:${LD_LIBRARY_PATH:-}"
 export ASCENDSOLVERS="$PWD/solvers/qrslv:$PWD/solvers/a4sqp"
 export ASCENDLIBRARY="$PWD/models"
-export PYTHONPATH="$PWD/ascxx:$PWD/pygtk:$PWD/models/johnpye/fprops"
+export PYTHONPATH="$PWD/ascxx:$PWD/pygtk:$PWD/models/johnpye/fprops/python"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLBACKEND=Agg
 python3 solvers/a4sqp/benchmarks/brayton.py
 python3 solvers/a4sqp/benchmarks/brayton.py --decomp OFF
 python3 solvers/a4sqp/benchmarks/brayton.py --decomp QUICK
 python3 solvers/a4sqp/benchmarks/brayton.py --decomp CHECK
+python3 solvers/a4sqp/benchmarks/brayton.py --decomp EXPAND
+python3 solvers/a4sqp/benchmarks/brayton.py --decomp EXPAND --case pressure_limit
 ```
 
 The benchmark defaults to `PRE`. A4SQP itself defaults to `OFF`.
 Each case starts from a fresh QRSlv solution at 50 MPa and 10 K
 (48.7779% efficiency). The script checks convergence, efficiency,
 design point and energy balance. Times cover the A4SQP call including
-its presolve and POST checks. Pass `--case pressure` or `--case pinch` to run one case.
+its presolve and POST checks. Use `--case pressure`, `--case pinch` or
+`--case pressure_limit` to run a single case.
 
 | Free specification | Range | PRE rows of 53 | Expected optimum | Efficiency |
 |---|---|---:|---:|---:|
@@ -228,6 +231,70 @@ still gave short steps as the penalty for nonlinear infeasibility grew.
 The script enables feasibility corrections and limits penalty growth for
 this case. It requires two consecutive acceptable iterates at 1e-6.
 These settings are local to the benchmark.
+
+### A downstream pressure limit
+
+The optional `pressure_limit` case caps the pressure rise at 20 MPa.
+The 7.4 MPa inlet makes the best feasible discharge pressure 27.4 MPa.
+`CHECK` rejects the original optimum, which requires a 22.494 MPa rise.
+Running `--decomp CHECK --case pressure_limit` therefore exits with an error.
+`EXPAND` adds only `PU.dp` and its defining equation to OPT, leaving
+31 equations in POST. The first solve took 18 iterations and the retry
+took three. `QUICK` enforced the bound from the start and took four
+iterations. Both reached about 49.7595% efficiency. The default two
+cases have no violated POST limits, so `EXPAND` follows the same path as
+`CHECK` for them.
+
+### Regenerator cost sensitivity
+
+The separate [cost example](../../../models/test/a4sqp/brayton_cost.a4c)
+keeps heat input at 353 kW and compressor discharge pressure at 50 MPa.
+It varies the regenerator pinch from 5 to 50 K. The original model
+supplies no equipment prices, so the example varies the regenerator's
+share $s$ of annual cost at the 10 K reference design.
+
+Assume equal operating hours, all other annual costs constant and
+annualised exchanger cost proportional to conductance. For net power
+$W$, relative cost per unit of electricity is
+
+$$
+  J = (1-s+s\,UA/UA_0)\,W_0/W .
+$$
+
+QRSlv supplies $W_0$ and $UA_0$ at 10 K. Going from 10 to 5 K gains
+1.26% in net power and requires about 25% more conductance. Those two
+designs break even near a 5% cost share. The optimum can lie between
+them. Compare costs **within** each scenario, where 1 is the reference.
+
+| Assumed share | Optimum pinch (K) | UA (kW/K) | Net power (kW) | Relative unit cost |
+|---:|---:|---:|---:|---:|
+| 0% | 5.00 | 12.243 | 174.35 | 0.98757 |
+| 5% | 7.25 | 10.933 | 173.37 | 0.99904 |
+| 10% | 15.56 | 8.163 | 169.84 | 0.99708 |
+| 20% | 33.50 | 5.396 | 162.71 | 0.96346 |
+| 30% | 50.00 | 4.051 | 156.66 | 0.90602 |
+
+The model integrates $dQ/(T_h-T_c)$ at eight pairs of FPROPS states.
+An independent one-dimensional search used recovered heat per kilogram
+as the decision variable. At fixed turbine and compressor states, the
+boiler duty divided by its specific enthalpy rise gives mass flow and
+hence net power. Integrating the same temperature profiles with 32 points
+gave optimal pinches within 0.002 K of the eight-point model.
+
+Run the following with the Brayton environment above. The native model
+uses 10% and the driver checks all five illustrative shares.
+
+```sh
+./a4 run models/test/a4sqp/brayton_cost.a4c -m a4sqp_brayton_cost -r self_test -p DT_RE ua Wdot eta
+python3 solvers/a4sqp/benchmarks/brayton.py --case cost --decomp PRE
+python3 solvers/a4sqp/benchmarks/brayton.py --case cost --decomp EXPAND
+```
+
+All five partition modes passed the five scenarios locally. At 10%,
+OFF took 12 iterations with 135 variables, PRE and QUICK took 11 with
+104, and CHECK and EXPAND took 15 with 42. The latter two defer 62
+outputs, but the hot and cold temperatures still require the FPROPS
+calculations in OPT. PRE and QUICK were faster at that share.
 
 ### Where the cycle spends its evaluations
 
@@ -288,3 +355,389 @@ the incompressible enthalpy model. Unsupported states, including the
 two-phase region, request bounded numerical differences. A tied minimum
 also uses differences, which may give a directional slope at a kink.
 The callbacks provide no second derivatives.
+
+## Native distillation columns
+
+[column.a4c](../../../models/test/a4sqp/column.a4c) extends the four
+`solver_column` examples in [column.a4l](../../../models/column.a4l).
+Each starts with the original QRSlv mass balance, full thermodynamics
+and adiabatic solves and runs the original self-test. The optimisation
+varies the reflux ratio from 1 to 1.6, starting at 1.3, with reboil ratio
+fixed at 1. It minimises reboiler duty subject to a lower bound on the
+light component's mole fraction in the distillate. The simple column
+and the C5–C7 demo describe the same separation.
+
+From a built tree with ascpy, QRSlv, A4SQP and HiGHS, use the Python
+interpreter used to build ascpy. The default case is `mw` with `EXPAND`.
+
+```sh
+export LD_LIBRARY_PATH="$PWD:$PWD/solvers/a4sqp:$HOME/.local/lib:${LD_LIBRARY_PATH:-}"
+export ASCENDSOLVERS="$PWD/solvers/qrslv:$PWD/solvers/a4sqp"
+export ASCENDLIBRARY="$PWD/models"
+export PYTHONPATH="$PWD/ascxx:$PWD/pygtk"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python3 solvers/a4sqp/benchmarks/column.py --case mw
+python3 solvers/a4sqp/benchmarks/column.py --case mw --allow-disappearance
+python3 solvers/a4sqp/benchmarks/column.py --case abc --reference
+python3 solvers/a4sqp/benchmarks/column.py --case c567 --decomp QUICK --presolve
+```
+
+The progress log on stderr gives the partition. The ascpy instance check
+also reports unassigned triple-point constants (`Tt`) in the original
+demos. These constants do not enter the active equations.
+
+### What EXPAND brings back
+
+The duty depends on the column balances. The distillate mole fraction
+is a downstream calculation. In every case the first solve takes reflux
+to 1 and misses the purity specification. `CHECK` reports the violation
+and fails, as expected. `EXPAND` adds just the purity variable and its
+defining equation, then solves once more. The table counts equations.
+Each OPT problem has one more variable than equations.
+
+| Case | OFF | PRE equations removed | OPT with PRE or QUICK | OPT with CHECK | OPT after EXPAND | Remaining POST |
+|---|---:|---:|---:|---:|---:|---:|
+| Methanol–water (`mw`) | 1,198 | 123 | 1,075 | 627 | 628 | 447 |
+| C5–C7 (`c567`, `simple`) | 1,509 | 150 | 1,359 | 809 | 810 | 549 |
+| Acetone–benzene–chloroform (`abc`) | 1,573 | 154 | 1,419 | 865 | 866 | 553 |
+
+These counts use the default two-phase simplification. With
+`--allow-disappearance`, add 26 equations to OFF and to each OPT block.
+PRE and POST counts stay the same. `QUICK` keeps all the bounded
+downstream outputs here.
+
+The solver settings are local to the benchmark. The linear objective
+uses `EXACT_OBJ`, regularisation
+of 1e-6, second-order corrections, a 12,000-iteration QP limit and a
+scaled feasibility tolerance of 5e-6. The acetone case uses
+`ROW_2NORM_T5` to avoid short steps after expansion.
+
+### Independent checks
+
+In a separate simulation QRSlv fixes the purity at the target and solves
+for reflux. Fixed-reflux solves 0.001 either side check that duty and
+purity both increase locally. QRSlv also replays the A4SQP reflux with
+the original phase equations. The benchmark checks the design against
+the reference within 1e-4 in reflux, 1e-5 in purity and 5 W in duty.
+It allows at most 1e-7 purity shortfall, 1e-5 mol/s component imbalance
+and 1 W energy imbalance. The CSV includes the SQP and replayed duties at
+the returned reflux. `delta_W` compares the SQP duty with the duty at the
+QRSlv purity limit.
+
+Both formulations gave the same EXPAND results to the precision shown.
+The iteration counts separate the steps before and after expansion.
+
+| Case | Minimum purity | QRSlv reflux | QRSlv duty (kW) | EXPAND duty (kW) | Difference (W) | SQP iterations |
+|---|---:|---:|---:|---:|---:|---:|
+| `mw` | 0.965 methanol | 1.112549 | 124.106320 | 124.106319 | −0.001 | 4 + 3 |
+| `c567` | 0.700 n-pentane | 1.204010 | 149.960495 | 149.960784 | +0.289 | 3 + 3 |
+| `simple` | 0.700 n-pentane | 1.204010 | 149.960495 | 149.960784 | +0.289 | 3 + 3 |
+| `abc` | 0.530 acetone | 1.148743 | 150.912192 | 150.912203 | +0.011 | 3 + 2 |
+
+With all phase equations on methanol–water, `PRE` and `OFF` each took
+three iterations and returned 124.106324 kW. The smaller `EXPAND`
+problems were quicker overall despite taking seven iterations.
+
+### Cost of stationarity checks
+
+The methanol–water `EXPAND` run visits nine complete points across the
+two OPT problems. Convergence tests and statistics used to request 23
+multiplier fits and 23 gradient projections. Reusing both results at
+the same point and activity tolerance reduced each count to nine.
+
+Indexing the active Jacobian by column also made each fit cheaper.
+The first fit on the full problem with phase disappearance took 31.0
+CPU seconds at `35206a41` and 1.73 after the change. The fitted
+multipliers matched on all 19 saved evaluations from the two `EXPAND`
+runs and the first full evaluation.
+
+These are single local runs of `column.py --case mw` with
+`MALLOC_DEBUG=0` and one BLAS thread. CPU time includes A4SQP presolve,
+expansion and POST checks. It excludes initialisation and the independent
+QRSlv checks. Reflux, purity, duty and iteration counts matched in each
+pair.
+
+| Decomposition | Phase disappearance | Iterations | CPU s at `35206a41` | CPU s after changes |
+|---|---|---:|---:|---:|
+| EXPAND | Disabled | 7 | 7.85 | 4.04 |
+| EXPAND | Enabled | 7 | 31.04 | 5.61 |
+| PRE | Enabled | 3 | 215.56 | 12.25 |
+| OFF | Enabled | 3 | 315.20 | 17.08 |
+
+### Cost of a zero objective Hessian
+
+The gradient fallback once recovered missing curvature. In a replay of
+`b682454a`, ASCEND returned a zero Hessian for Rosenbrock at `(-1.2, 1)`.
+Differencing gradients recovered the diagonal entries 1,330 and 200.
+Disabling the fallback broke that test. Applying just the integer-power
+reverse AD fix from `2224c4b2` let all 18 active tests from that revision
+pass with the fallback disabled. The current [Rosenbrock
+test](../../../ascend/solver/test/test_a4sqp.c) checks the derivatives
+directly.
+
+The column objective is a single SQP variable divided by 100 kW. Its
+gradient is constant, so its Hessian is exactly zero. Duty varies
+nonlinearly with reflux through the column equations. Differencing the
+objective gradient alone cannot recover that constraint curvature.
+
+The [native adapter](../asc_a4sqp_hessian.c) supplies
+explicit zeros on the diagonal because an empty pattern asks the core
+for the identity matrix. At `0916c2be`, when every supplied entry had
+magnitude at most 1e-18, `EXACT_OBJ` would build a dense Hessian by
+differencing gradients in **every** coordinate, then extract the requested
+sparse entries. Each perturbation caused ASCEND to recalculate all the
+retained residuals and their Jacobian.
+For methanol–water, four steps with 628 variables and two with 629
+account for `4 × (2 × 628 + 1) + 2 × (2 × 629 + 1) = 7,546` extra
+gradient calls, including the calls to restore the original points.
+
+These timings predate the [phase corrections](#phase-disappearance).
+At `84013e28`, the simplified methanol–water model took 37 steps with
+`PRE` or `QUICK` and six with `EXPAND`. In a local instrumented `EXPAND` run, calls to
+[`a4sqp_view_capture_derivatives`](../asc_a4sqp_view.c) fell from
+7,594 to 48 and CPU time from 31.1 to 11.0 seconds.
+All four cases returned identical designs and iteration counts with
+the supplied Hessian. The times below are single runs with
+`MALLOC_DEBUG=0`, including SQP presolve, expansion and POST verification.
+Initialisation and independent QRSlv checks are excluded.
+
+| Case | Mode | Previous CPU s | CPU s with supplied zeros |
+|---|---|---:|---:|
+| `mw` | QUICK | 483.7 | 227.2 |
+| `mw` | EXPAND | 28.2 | 9.6 |
+| `c567` | EXPAND | 65.8 | 31.3 |
+| `simple` | EXPAND | 73.1 | 41.6 |
+| `abc` | EXPAND | 70.7 | 34.4 |
+
+The full `OFF` problem was much slower. Before the change it completed
+six iterations in a 12-minute trial. In a separate one-step run after
+the change, fitting multipliers took 121 CPU seconds and HiGHS took
+5 seconds. That measurement predates the [stationarity changes](#cost-of-stationarity-checks).
+
+### Phase disappearance
+
+The benchmark requires both phases on the 13 equilibrium stages,
+including the reboiler. It fixes the two phase-disappearance slacks per
+stage at zero and excludes their product equations together, as described
+in [thermodynamics.a4l](../../../models/thermodynamics.a4l). The feed
+is unchanged. In QRSlv sweeps from 1 to 1.6 in steps of 0.1 the smaller
+phase fraction on every stage exceeded 0.328. Recheck this assumption
+before applying the simplification to a different operating range.
+
+`--allow-disappearance` retains all 26 slacks and their product equations.
+At `84013e28`, A4SQP reported convergence on methanol–water after one
+iteration at 128.590 kW. QRSlv found 124.106 kW at the purity limit.
+The QP left the tray 2 vapour slack at zero. A second-order correction
+then moved it about 1.10e-7 from its bound in scaled coordinates.
+The implied multiplier was about 1.82e7, giving a complementarity error
+of 2.00 against a tolerance of 5e-6. The old test reported zero.
+
+The [small regression](../../../models/test/a4sqp/phase_slack.a4c)
+reproduces the false stop with decomposition off. Minimise `x` subject
+to `s*(2-x) = 0`, `1 <= x <= 1.8` and `0 <= s <= 1`. At `x = 1.5`,
+`s = 3e-8`, the equality residual is 1.5e-8. An equality multiplier of
+`1/s` cancels the objective gradient in `x`. The remaining gradient
+in `s` is `0.5/s`, which the active lower bound can absorb. Multiplying
+by the actual bound gap gives 0.5 for **any** positive starting slack
+at this value of `x`.
+
+A4SQP now includes the absolute multiplier times the gap in the KKT
+test for both variable bounds and explicit inequalities. When this is
+the only test still failing, the QP keeps the small gaps and the line
+search evaluates even a step below the usual step tolerance. The
+second-order correction retains satisfied equalities with a zero
+right-hand side so that fixing another balance respects their
+linearisation. The small example reaches `x = 1`, `s = 0`.
+
+When both factors are close to zero, even the multiplier products
+can be small. A tiny gradient can still hide a descent direction.
+Near convergence A4SQP screens two-variable equalities whose multipliers
+contribute to stationarity. For a product of distances to bounds, each
+partial derivative times its own signed distance equals the residual.
+If both distances are small and both identities hold, A4SQP tries the
+exact bounds. It checks that the row and both derivatives vanish, all
+constraints remain feasible and the objective has no significant increase.
+It then rechecks stationarity. A failed trial restores the original point.
+
+The C5–C7 case exposed a separate problem with the elastic QP. After
+expansion, HiGHS reached the 12,000-iteration limit. With second-order
+corrections enabled and at most as many rows as step variables, A4SQP
+first tries the QP with all model rows and variable bounds, fixing the
+artificial violation variables at zero. This took 22 and 26 HiGHS
+iterations in isolated replays of the initial and expanded QPs. The
+two omitted variables for a row have reduced costs `penalty ± row_dual`.
+If either is negative, the step is infeasible, or the solve fails,
+A4SQP runs the full elastic QP. Restoration always uses the full QP.
+
+### Crossing a phase boundary
+
+Both phases remain present at the column optima. The
+[ethanol–water flash](../../../models/test/a4sqp/phase_flash.a4c)
+uses the original thermodynamics equations at one atmosphere. QRSlv
+provides an initial state. A4SQP then minimises the squared temperature
+error. At 350 K the vapour disappears and its slack reaches 0.12897149.
+At 360 K the liquid disappears and its slack reaches 0.09235965. Both
+agree with independent fixed-temperature QRSlv solves.
+
+The two-phase start is at 354.3901 K with 50% vapour. With the old
+defaults both fits reached the 200-step limit near their starting
+temperature. Selecting only `EXACT_OBJ` also exhausted that limit.
+The [native defaults](../../../A4SQP.md#native-complementarity-models)
+now recognise the phase-fraction times slack equations and enable up
+to eight second-order corrections. The one-variable quadratic target
+also selects `EXACT_OBJ`. Each of the following cases passed six
+consecutive solves on the same simulation.
+
+| Model | Initial state | Target (K) | Explicit A4SQP options | Steps |
+|---|---|---:|---|---:|
+| `a4sqp_cool_flash` | Two phases | 350 | `decomp='PRE'` | 10 |
+| `a4sqp_heat_flash` | Two phases | 360 | `decomp='PRE'` | 8 |
+| `a4sqp_heat_from_liquid` | Liquid at 350 K | 360 | None | 17 |
+| `a4sqp_cool_from_vapour` | Vapour at 360 K | 350 | None | 18 |
+| `a4sqp_cool_bfgs` | Vapour at 360 K | 350 | `hessian='BFGS'` | 44 |
+
+The two fits from the two-phase state also took 10 and 8 steps with
+`decomp='OFF'`. Two other effects matter when crossing both boundaries.
+
+- At 350 K the liquid molar volume is just 4.16e-5 m³/mol. Using this
+  as the step scale left the heating run at 354.56 K after 200 steps.
+  The overall volume occurs in one balance and its scaled derivative
+  is about 0.17% of the largest in that row. Automatic scaling increases
+  its step scale by a factor of 100 and leaves the model nominal intact.
+  Enable `progress_log` to see this adjustment.
+- With BFGS, cooling from vapour used to stall near 353.50 K. Rounding
+  small residuals to zero led to repeated zero steps with a nonzero
+  stationarity error. With second-order corrections and KKT checks
+  enabled, a zero step at a feasible, nonstationary point now causes
+  the next QP to retain the actual gaps. The usual convergence tests
+  still apply.
+
+The single-phase starts also illustrate why POST bounds matter. With
+`CHECK`, the first OPT problem contains just temperature. The POST solve
+follows the original phase branch to a negative slack and the check
+fails. With `EXPAND`, the same violation brings 31 variables and their
+equations back into OPT, leaving 28 outputs in POST. Heating then takes
+six steps in total and cooling takes 13. To reproduce either run, set
+`OPTION decomp 'EXPAND';` after selecting A4SQP in the starting method.
+
+The setup method discards any previously built equation list before
+enabling equilibrium. This lets QRSlv see the two equations selected
+by the `equilibrated` WHEN even if a solver was selected before loading
+the starting values.
+
+To inspect the two phase transitions and run the regression tests from
+a built tree, use the following commands. The original component data
+also produce the `Tt` messages described above.
+
+```sh
+./a4 run models/test/a4sqp/phase_flash.a4c -m a4sqp_cool_from_vapour \
+    -r self_test --progress -p state.T "state.phase_fraction['vapor']"
+./a4 run models/test/a4sqp/phase_flash.a4c -m a4sqp_heat_from_liquid \
+    -r self_test --progress -p state.T "state.phase_fraction['vapor']"
+./a4 cutest -- --list-failures solver_a4sqp.a4sqp_phase_slack \
+    solver_a4sqp.a4sqp_product_corner solver_a4sqp.a4sqp_phase_flash
+```
+
+## Native pressure swing adsorption
+
+[psa.a4c](../../../models/test/a4sqp/psa.a4c) varies the high pressure in
+the [physical PSA cycle](../../../models/psa/psa_part1_physical.md).
+It uses the adiabatic zero-equalisation case with the nonlinear purge
+closure. QRSlv first closes the cycle at 225 psia, giving 88.4677% H₂
+recovery. The bed geometry, 31.1 mol/s feed (95% H₂) and 15 psia low
+pressure stay fixed. The illustrative 150–625 psia range brackets a
+recovery maximum while keeping the purge sweep positive. It is a study
+range, with no assessment of equipment pressure ratings.
+
+* **Maximise recovery.** The maximum is about **91.13567% at 591.56 psia**,
+  giving 26.9260 mol/s net H₂. The peak is flat. The pressures returned
+  by A4SQP differ by less than 0.02 psi from the QRSlv reference, with
+  recovery fractions agreeing within 3 × 10⁻¹¹.
+* **Minimise pressure.** Use the reported 90% recovery as a lower bound
+  on the calculated recovery. The first crossing is **309.07682 psia**
+  with 26.5905 mol/s net H₂. The target is a design requirement here,
+  independent of the recovery implied by the published flow table.
+
+Both cases use the original component and energy balances. The cycle
+assumes pure H₂ product and complete regeneration. The period accounts
+for throughput. Scheduling, compression costs and equipment economics
+are outside this comparison.
+
+### Reproducing the pressure study
+
+From a built tree with ascpy, QRSlv, A4SQP and HiGHS, run
+
+```sh
+./a4 script solvers/a4sqp/benchmarks/psa.py
+./a4 script solvers/a4sqp/benchmarks/psa.py --reference
+./a4 script solvers/a4sqp/benchmarks/psa.py --case pressure --decomp EXPAND --progress
+./a4 run models/test/a4sqp/psa.a4c -m a4sqp_psa_recovery -r self_test -p PH recovery Fproduct
+./a4 run models/test/a4sqp/psa.a4c -m a4sqp_psa_pressure -r self_test -p PH recovery Fproduct
+./a4 cutest -- --list-failures solver_a4sqp.a4sqp_psa
+./a4 pytest -q models/psa/test/test_psa_part1_physical.py
+```
+
+The [driver](psa.py) runs both designs in all five modes by default.
+It samples the original square model at 25 psi intervals with QRSlv,
+refines the sampled peak and solves for pressure at fixed recovery on
+the rising branch. It then replays every returned pressure in that model.
+The Python regression also checks the designs by independent scalar
+cycle marching and samples either side of the maximum.
+
+### Effect of the partition
+
+The native examples select `EXPAND` locally and enable second-order
+correction. Both use nominal values of 2 MPa for high-side pressures,
+1500 mol for the large feed and product amounts and 20 J/(mol K) for
+blowdown gas heat capacity. The recovery case allows eight correction
+iterations. The pressure case sets both feasibility and step tolerances
+to 10⁻⁹. Each mode starts from a fresh simulation.
+These are median CPU times from five local runs with one
+BLAS thread. They include A4SQP presolve, progress reporting, retries
+and POST checks. Initialisation and QRSlv reference solves are excluded.
+
+| Design | Mode | PRE | Final OPT vars × equations | POST | Iterations | CPU (s) |
+|---|---|---:|---:|---:|---:|---:|
+| Recovery | OFF | 0 | 94 × 93 | 0 | 11 | 0.319 |
+| | PRE | 13 | 81 × 80 | 0 | 11 | 0.280 |
+| | QUICK | 13 | 81 × 80 | 0 | 11 | 0.281 |
+| | CHECK | 13 | 60 × 59 | 21 | 17 | 0.338 |
+| | EXPAND | 13 | 60 × 59 | 21 | 17 | 0.338 |
+| Pressure | OFF | 0 | 94 × 93 | 0 | 11 | 0.123 |
+| | PRE | 13 | 81 × 80 | 0 | 11 | 0.105 |
+| | QUICK | 13 | 81 × 80 | 0 | 11 | 0.105 |
+| | CHECK | 13 | 1 × 0 | 80 | 1, rejected | 0.002 |
+| | EXPAND | 13 | 60 × 59 | 21 | 1 + 16 | 0.122 |
+
+PRE removes 13 equations including the carbon mass, bed heat capacity
+and adiabatic heat specifications. QUICK keeps the remaining bounded
+outputs in OPT. For maximum recovery, CHECK and EXPAND defer another
+21 equations, including product flow, period, exhaust composition and
+heat accounting. The smaller OPT system took six extra iterations.
+
+For minimum pressure, CHECK and EXPAND initially see only the pressure
+variable. At 150 psia the deferred cycle gives **85.2375%** recovery.
+CHECK correctly rejects this point and restores the old outputs.
+The driver verifies this rejection, labels the row `post_rejected` and
+leaves the A4SQP product and recovery fields blank. The `qr_recovery`
+column shows the independent result at 150 psia.
+
+EXPAND promotes the violated recovery bound and its dependencies in
+one retry. That brings **59 variables and 59 equations** back into OPT
+and leaves the same 21 outputs deferred as in the recovery design.
+PRE and QUICK were about 12–14% faster than OFF on these two designs.
+EXPAND recovered the active bound automatically, with total CPU time
+close to OFF in the pressure case.
+
+### Two numerical checks from the PSA study
+
+* Converting a scaled step back to model units could round the recovery
+  to 0.8999999999999998 at its 0.9 lower bound. The line search now
+  snaps such a trial to the bound before calling the model.
+  The POST check still tests the actual bound.
+* Near the flat maximum, a failed line search could repeatedly return
+  the same feasible point with a stationarity error above tolerance.
+  If the next search fails to move again, A4SQP reduces the trust radius.
+  This leaves the first zero step available for testing convergence and
+  refining complementarity rows. With this change, 150 consecutive
+  recovery solves on the same simulation converged in 17–27 iterations.

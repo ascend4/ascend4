@@ -1,0 +1,101 @@
+REQUIRE "atoms.a4l";
+IMPORT "a4sqp";
+
+(* A positive phase fraction requires zero slack. A tiny positive start
+   admits spurious stationarity with multipliers proportional to 1/s. *)
+MODEL a4sqp_phase_slack;
+	x, s IS_A generic_real;
+	product: s * (2 - x) = 0;
+	cost: MINIMIZE x;
+METHODS
+METHOD on_load;
+	x.lower_bound := 1;
+	x.upper_bound := 1.8;
+	x := 1.5;
+	s.lower_bound := 0;
+	s.upper_bound := 1;
+	s := 3e-8;
+	SOLVER A4SQP;
+END on_load;
+METHOD self_test;
+	ASSERT abs(x - 1) < 1e-7;
+	ASSERT abs(s) < 1e-7;
+END self_test;
+END a4sqp_phase_slack;
+
+(* The product multiplier is unnecessary here. Moving x to the bound
+   would disturb a genuine optimum within the activity tolerance. *)
+MODEL a4sqp_phase_optimum;
+	x, s IS_A generic_real;
+	product: x * s = 0;
+	cost: MINIMIZE 1000*(x - 1e-8)^2;
+METHODS
+METHOD on_load;
+	x.lower_bound := 0;
+	s.lower_bound := 0;
+	x := 1e-8;
+	s := 0;
+	SOLVER A4SQP;
+END on_load;
+METHOD self_test;
+	ASSERT abs(x - 1e-8) < 1e-12;
+	ASSERT abs(s) < 1e-12;
+END self_test;
+END a4sqp_phase_optimum;
+
+(* The first QP moves x from 0 to 1 with y = s = 0. A correction
+   must move y alone, preserving the already satisfied product. *)
+MODEL a4sqp_phase_correction;
+	x, y, s IS_A generic_real;
+	balance: y + s = x^2;
+	product: s * (2 - x) = 0;
+	cost: MINIMIZE -2*x;
+METHODS
+METHOD on_load;
+	x := 0;
+	x.upper_bound := 1;
+	y := 0;
+	s.lower_bound := 0;
+	s := 0;
+	SOLVER A4SQP;
+	OPTION scaleopt 'NONE';
+	OPTION max_iter 1;
+	OPTION second_order_correction TRUE;
+	OPTION soc_max_iter 1;
+END on_load;
+METHOD self_test;
+	ASSERT abs(x - 1) < 1e-7;
+	ASSERT abs(y - 1) < 1e-7;
+	ASSERT abs(s) < 1e-7;
+END self_test;
+END a4sqp_phase_correction;
+
+(* The same correction also needs to work with a dependent row. *)
+MODEL a4sqp_dependent_correction REFINES a4sqp_phase_correction;
+	duplicate: 2 * s * (2 - x) = 0;
+END a4sqp_dependent_correction;
+
+(* The QP must keep the actual gaps to the lower bound and the
+   equivalent inequality, even for a step below the step tolerance. *)
+MODEL a4sqp_small_bound_step;
+	x, y IS_A generic_real;
+	floor: y >= 0;
+	cost: MINIMIZE 10*(x + y);
+METHODS
+METHOD on_load;
+	x.lower_bound := 0;
+	x.upper_bound := 1;
+	x := 3e-8;
+	y.lower_bound := -1;
+	y.upper_bound := 1;
+	y := 3e-8;
+	SOLVER A4SQP;
+	OPTION scaleopt 'NONE';
+	OPTION step_tol 1e-7;
+	OPTION max_iter 3;
+END on_load;
+METHOD self_test;
+	ASSERT abs(x) < 1e-11;
+	ASSERT abs(y) < 1e-11;
+END self_test;
+END a4sqp_small_bound_step;

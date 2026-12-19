@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <memory>
 
 #include "symchar.h"
 #include "type.h"
@@ -26,6 +27,7 @@ class IncidenceMatrix;
 class SolverReporter;
 class Matrix;
 class SolverHooks;
+struct StoredSolverConfig;
 
 /**
 	A class to contain singularity information as returned by the DOF
@@ -68,6 +70,7 @@ class Simulation : public Instanc{
 	friend class IncidenceMatrix;
 	friend class SolverStatus;
 	friend class Integrator;
+	friend class SolverHooks;
 	friend class System;
 private:
 	Instanc simroot;
@@ -77,6 +80,8 @@ private:
 	SingularityInfo *sing; /// will be used to store this iff singularity found
 	int activeblock;
 	SolverHooks *solverhooks;
+	std::shared_ptr<StoredSolverConfig> solver_config;
+	void restoreSolverParameters();
 protected:
 	slv_system_t getSystem();
 	Instanc getRoot();
@@ -125,10 +130,14 @@ public:
 	void write(const char *fname,const char *type=NULL) const;
 
 	void setSolver(Solver &s);
+	bool hasSolver() const;
 	const Solver getSolver() const;
 
 	SolverParameters getParameters() const;
 	void setParameters(SolverParameters &);
+	/// Retain an explicitly edited solver option across engine switches and rebuilds.
+	void rememberParameter(const std::string &name);
+	bool hasRememberedParameter(const std::string &name) const;
 
 	IncidenceMatrix getIncidenceMatrix();
 
